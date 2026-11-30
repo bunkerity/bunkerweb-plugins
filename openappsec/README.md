@@ -132,7 +132,9 @@ a shared network:
   declarative mode) or an `AGENT_TOKEN` from the open-appsec SaaS management
   portal. The judge listens on port `80`, so hostnames in the policy's
   `specific-rules` match without a port suffix (open-appsec only matches
-  host rules on ports 80 and 443 unless the rule names the port).
+  host rules on ports 80 and 443 unless the rule names the port). The judge
+  also needs outbound network access to load its policy: on a network
+  without it the policy never loads and the judge answers `200` to everything.
 - **`hashicorp/http-echo`** - the always-`200` upstream the judge proxies to.
   It must be named `bw-openappsec-echo` (the judge configuration proxies to
   `http://bw-openappsec-echo:5678`), or edit the `set $echo` line. The judge
@@ -238,8 +240,11 @@ The judge's NGINX answers as soon as the container starts, but the open-appsec
 attachment only registers with the agent about 20 seconds later and **fails
 open until then**: during that window the judge returns `200` for everything.
 The same happens if the agent's transaction handler dies while NGINX keeps
-running. The `healthcheck` above sends a known-bad request and expects `403`,
-the only answer that proves enforcement; the plugin page's status card turns
+running. A second window was observed on tags 1.1.36 and 1.1.37: roughly one
+minute after container start, an enforcing judge answered `200` again for
+about 8 seconds, then went back to `403`. The `healthcheck` above sends a
+known-bad request and expects `403`, the only answer that proves
+enforcement; the plugin page's status card turns
 red as soon as the judge stops answering. Docker marks the container
 `unhealthy` but does not restart it on its own: pair it with a restart policy
 and an auto-heal mechanism (or an orchestrator that acts on health) if you
@@ -266,9 +271,33 @@ the same namespace). The pieces:
   with `command: ["/cp-nano-agent"]`, env `autoPolicyLoad=true`,
   `registered_server=NGINX`, the ConfigMap mounted at
   `/etc/nginx/conf.d/default.conf` (`subPath`) and `/ext/appsec/local_policy.yaml`
-  (`subPath`), PVCs for `/etc/cp/conf` and `/etc/cp/data`, a `readinessProbe`
-  that runs the same known-bad `curl ... | grep -q 403` as the compose
-  healthcheck, and **Service `bw-openappsec`** on port 80.
+  (`subPath`), PVCs for `/etc/cp/conf` and `/etc/cp/data`,
+  **`automountServiceAccountToken: false`**, a `readinessProbe` that runs the
+  compose healthcheck command, and **Service `bw-openappsec`** on port 80.
+  With a service account token mounted (the Kubernetes default) the agent
+  registers in its Kubernetes mode, ignores `/ext/appsec/local_policy.yaml`,
+  loads an empty policy and still reports `Policy load status: Success`: the
+  judge answers `200` to everything and the readiness probe never passes
+  (seen on Kubernetes v1.35.0 with agent-unified 1.1.36 and 1.1.37). Without
+  the token it registers as `Embedded` and enforces about 20 seconds after
+  start. The two settings people get wrong, in the judge pod spec:
+
+  ```yaml
+  spec:
+    automountServiceAccountToken: false
+    containers:
+      - name: judge
+        readinessProbe:
+          exec:
+            command:
+              - /bin/sh
+              - -c
+              - |-
+                curl -s -o /dev/null -w '%{http_code}' -H 'Host: healthcheck.invalid' 'http://127.0.0.1/?id=/etc/passwd' | grep -q 403
+          initialDelaySeconds: 20
+          periodSeconds: 10
+  ```
+
 - **Deployment + Service `bw-openappsec-echo`** (`hashicorp/http-echo`, port 5678).
 - The plugin itself is mounted into the scheduler at `/data/plugins/openappsec`
   (a ConfigMap or an init container that clones this repository), exactly as
@@ -462,7 +491,9 @@ puts on its block response, the same value it logs as `eventReferenceId`.
   in `prevent-learn` (or `prevent`) mode - `detect-learn` logs and never
   blocks - and that the judge got the plugin's `default.conf` (a stock
   `agent-unified` answers with its own default site, which carries no marker
-  and would deny everything instead).
+  and would deny everything instead). The judge also needs outbound network
+  access to load its policy: without it `open-appsec-ctl --status` shows
+  `Policy load status: Error` and the judge answers `200` to everything.
 - **Every request is denied.** The judge answers, but without the
   `X-Openappsec-Judge: pass` marker or with a non-`200` status: the judge
   configuration is not mounted (the deny reason then reads
@@ -483,6 +514,14 @@ puts on its block response, the same value it logs as `eventReferenceId`.
   registered, transaction handler dead, policy in `detect-learn` or
   `inactive` mode, or the canary host caught by an exception). Check
   `docker compose logs bw-openappsec` and the policy mode.
+- **On Kubernetes the judge answers 200 to everything while the agent reports
+  the policy as loaded.** The agent registered in its Kubernetes mode because
+  the pod has a service account token, and loaded an empty policy instead of
+  `local_policy.yaml`. Check with
+  `kubectl exec <judge-pod> -- grep -o '"Type": "[A-Z0-9a-z]*"' /etc/cp/conf/orchestration_status.json`:
+  `"Type": "K8S"` is the problem, `"Type": "Embedded"` is expected. Set
+  `automountServiceAccountToken: false` on the judge pod spec (see
+  [Kubernetes / Helm](#kubernetes--helm)).
 - **The plugin page shows no events / the policy is read-only.** The shared
   volumes are not mounted into `bw-ui` at the paths in `OPENAPPSEC_EVENTS_DIR`
   and `OPENAPPSEC_POLICY_PATH`, the policy directory is not writable by uid
