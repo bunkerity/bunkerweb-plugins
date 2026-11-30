@@ -1,0 +1,28 @@
+openappsec/README.md
+  s_2eac2d7f4df412::t_09988443314700 135-137
+  s_2eac2d7f4df412::t_5d4b2e84820cb6 494-496
+  s_2eac2d7f4df412::t_317c0038ecd0b2 243-244
+  s_2eac2d7f4df412::t_4b36de391324bd 517-522
+  s_2eac2d7f4df412::t_a4ff8c3d02c5b6 245-247
+  s_2eac2d7f4df412::t_8804894306b5f7 300
+  s_2eac2d7f4df412::t_6cb8184c5c417d 523-524
+  s_2eac2d7f4df412::t_99f4e0ffae39d4 274-299
+AGENTS.md
+  s_2eac2d7f4df412::t_f423ae325894e6 122
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b2aa3839503950601395ff721301e31a9f848753",
+  "prompts": {},
+  "sessions": {
+    "s_2eac2d7f4df412": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e51680c8-d04b-4a8c-96cd-3a52dc7b4568",
+        "model": "claude-sonnet-5-5"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
