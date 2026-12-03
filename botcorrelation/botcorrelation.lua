@@ -37,36 +37,30 @@ local function secret_for(dict)
 	return dict:get("secret")
 end
 
--- No yielding while holding the lock.
--- Contention or exhausted capacity intentionally drops evidence, never blocks traffic.
-local function record(dict, key, ip, window, resource, ua)
+-- No yielding while holding the lock. Failed writes never authorize a denial.
+local function record(dict, key, ip, now, window, repeats)
 	local lock = "lock:" .. key
 	local locked, lock_err = dict:safe_add(lock, true, 1)
 	if not locked then
-		return nil, nil, lock_err == "exists" and "contention" or "storage"
+		return nil, lock_err == "exists" and "contention" or "storage"
 	end
-	local ok, n, r = pcall(function()
+	local ok, stats = pcall(function()
 		local state = json.decode(dict:get(key) or "null")
 		if type(state) ~= "table" then
 			state = nil
 		end
-		local updated, count, resources
-		if ua then
-			updated, count, resources = engine.update_cross(state, ip, ua, ngx.now(), window, 64)
-		else
-			updated, count, resources = engine.update(state, ip, ngx.now(), window, resource, 64)
-		end
+		local updated, result = engine.update(state, ip, now, window, 64, repeats)
 		local encoded = json.encode(updated)
 		if not encoded or not dict:safe_set(key, encoded, window) then
 			return nil
 		end
-		return count, resources
+		return result
 	end)
 	dict:delete(lock)
-	if ok and n then
-		return n, r
+	if ok and stats then
+		return stats
 	end
-	return nil, nil, "storage"
+	return nil, "storage"
 end
 
 function bot:enabled()
@@ -81,23 +75,21 @@ end
 function bot:config()
 	local v = self.variables
 	return {
-		window = number(v.BOT_CORRELATION_WINDOW, 60, 5, 600),
+		window = number(v.BOT_CORRELATION_WINDOW, 10, 5, 600),
 		min_ips = number(v.BOT_CORRELATION_MIN_IPS, 5, 3, 64),
-		weight = number(v.BOT_CORRELATION_USER_AGENT_WEIGHT, 60, 0, 100),
-		report = number(v.BOT_CORRELATION_REPORT_SCORE, 50, 1, 250),
-		block = number(v.BOT_CORRELATION_BLOCK_SCORE, 100, 1, 250),
-		ttl = number(v.BOT_CORRELATION_BLOCK_TIME, 600, 5, 3600),
+		min_requests = number(v.BOT_CORRELATION_MIN_REQUESTS, 100, 1, 1000000),
+		repeats = number(v.BOT_CORRELATION_MIN_REPEATS, 3, 2, 10),
 		slow = number(v.BOT_CORRELATION_SLOW_WINDOW, 600, 60, 3600),
-		heartbeat = number(v.BOT_CORRELATION_HEARTBEAT, 60, 0, 3600),
+		slow_ips = number(v.BOT_CORRELATION_SLOW_MIN_IPS, 10, 3, 64),
+		slow_requests = number(v.BOT_CORRELATION_SLOW_MIN_REQUESTS, 1000, 1, 1000000),
 	}
 end
 
 function bot:request_data()
 	local dict = ngx.shared.botcorrelation_state
 	local ua = ngx.var.http_user_agent
-	local uri = ngx.var.request_uri
 	local ip = self.ctx.bw.remote_addr
-	if not dict or not ua or ua == "" or #ua > 1024 or not uri or #uri > 8192 or not ip then
+	if not dict or not ua or ua == "" or #ua > 1024 or not ip then
 		return nil
 	end
 	local secret = secret_for(dict)
@@ -105,36 +97,30 @@ function bot:request_data()
 		return nil
 	end
 	local service = self.ctx.bw.server_name
-	local sid, app, resource = engine.context(uri, ngx.var.http_referer)
-	local ref = ngx.var.http_referer
-	local normalized = (ngx.var.uri or "/"):gsub(";[^/]*", "")
+	local path = ngx.var.uri
+	local method = ngx.req.get_method()
 	return {
 		dict = dict,
 		ip = digest(secret, "ip", ip),
-		session = sid and digest(secret, "session", service, ua, app, sid),
-		referer = not sid and resource and ref and #ref <= 4096 and ref:match("^https?://") and digest(
-			secret,
-			"referer",
-			service,
-			ua,
-			ref
-		) or nil,
-		cross = sid and digest(secret, "v3-cross", service, app, sid),
-		slow = sid and digest(secret, "v3-slow", service, ua, app, sid),
-		ua_key = digest(secret, "ua", ua),
-		service = service,
-		path = normalized:gsub("[%c]", "?"):sub(1, 256),
+		group = digest(secret, "v4-group", service, ua),
+		route = path and #path <= 4096 and digest(secret, "v4-route", service, ua, method, path) or nil,
 		ua = ua:gsub("[%c]", "?"):sub(1, 256),
-		resource = resource,
 	}
 end
 
-function bot:report_event(d, key, score, reasons, ips, cfg)
-	if score < cfg.report then
-		return
-	end
-	if d.dict:safe_add("report:" .. key, true, cfg.window) then
-		self.logger:log(ngx.WARN, string.format("score=%d ips=%d reasons=%s user_agent=%s", score, ips, reasons, d.ua))
+local function report_event(self, d, key, stats, window, reason)
+	if d.dict:safe_add("report:" .. key, true, window) then
+		self.logger:log(
+			ngx.WARN,
+			string.format(
+				"reason=%s ips=%d requests=%d window=%ds user_agent=%s",
+				reason,
+				stats.ips,
+				stats.requests,
+				window,
+				d.ua
+			)
+		)
 	end
 end
 
@@ -167,94 +153,63 @@ function bot:access()
 		return self:ret(true, "no correlation data")
 	end
 	local contention, storage = 0, 0
-	local function observe(...)
-		local count, resources, err = record(...)
+	local now = ngx.now()
+	local function observe(key, window)
+		local stats, err = record(d.dict, key, d.ip, now, window, cfg.repeats)
 		if err == "contention" then
 			contention = contention + 1
 		elseif err then
 			storage = storage + 1
 		end
-		return count, resources
+		return stats
 	end
-	local score, reasons, n = 0, "", 0
-	local blockable, observed = false, false
-	if d.session then
-		local r
-		n, r = observe(d.dict, d.session, d.ip, cfg.window, d.resource)
-		if n then
-			score, reasons = engine.score_session(n, r, cfg.min_ips, cfg.weight)
-			blockable = n >= cfg.min_ips and r >= cfg.min_ips
-			self:report_event(d, d.session, score, reasons, n, cfg)
-			if blockable and score >= cfg.block then
-				d.dict:safe_add("verdict:" .. d.session, score, cfg.ttl)
-			end
-		else
-			n = 0
-		end
-		local verdict = d.dict:get("verdict:" .. d.session)
-		if verdict and verdict >= cfg.block then
-			blockable = true
-			if verdict > score then
-				score, reasons = verdict, "confirmed_session_group"
-			end
+	local suffix = ":" .. cfg.window .. ":" .. cfg.repeats
+	local group_key = d.group .. suffix
+	local group = observe(group_key, cfg.window)
+	local route
+	if d.route then
+		route = observe(d.route .. suffix, cfg.window)
+	end
+	local suspicious = engine.qualifies(group, cfg.min_ips, cfg.min_requests)
+	if suspicious then
+		report_event(self, d, group_key, group, cfg.window, "distributed_user_agent_burst")
+	end
+	if self.variables.BOT_CORRELATION_OBSERVE_SLOW == "yes" and cfg.slow > cfg.window then
+		local key = d.group .. ":slow:" .. cfg.slow .. ":" .. cfg.repeats
+		local slow = observe(key, cfg.slow)
+		if engine.qualifies(slow, cfg.slow_ips, cfg.slow_requests) then
+			suspicious = true
+			report_event(self, d, key, slow, cfg.slow, "distributed_user_agent_sustained")
 		end
 	end
-	if d.referer and self.variables.BOT_CORRELATION_OBSERVE_REFERERS == "yes" then
-		local count = observe(d.dict, d.referer, d.ip, cfg.window, true)
-		if count and count >= cfg.min_ips then
-			observed = cfg.weight + 30 >= cfg.report
-			self:report_event(d, d.referer, cfg.weight + 30, "distributed_referer_observation", count, cfg)
-		end
-	end
-	if d.slow and self.variables.BOT_CORRELATION_OBSERVE_SLOW == "yes" and cfg.slow > cfg.window then
-		local count = observe(d.dict, d.slow, d.ip, cfg.slow, false)
-		if count and count >= cfg.min_ips and score < cfg.report and cfg.weight + 50 >= cfg.report then
-			observed = true
-			self:report_event(d, d.slow, cfg.weight + 50, "slow_shared_session_observation", count, cfg)
-		end
-	end
-	if d.cross and self.variables.BOT_CORRELATION_OBSERVE_CROSS_UA == "yes" then
-		local count, agents = observe(d.dict, d.cross, d.ip, math.max(cfg.slow, cfg.window), false, d.ua_key)
-		if count and agents and count >= cfg.min_ips and agents >= 2 and cfg.report <= 50 then
-			observed = true
-			self:report_event(d, d.cross, 50, "cross_user_agent_session_observation", count, cfg)
-		end
-	end
-	local eligible = blockable and score >= cfg.block and utils.get_security_mode(self.ctx) == "block"
+	local eligible = engine.blockable(group, route, cfg.min_ips, cfg.min_requests)
+		and utils.get_security_mode(self.ctx) == "block"
 	local blocked = eligible and self.variables.BOT_CORRELATION_MODE == "block"
-	monitor.finish(service, started, true, score >= cfg.report or observed, eligible, blocked, contention, storage)
-	if eligible and self.variables.BOT_CORRELATION_MODE == "detect" then
-		self.logger:log(
-			ngx.WARN,
-			string.format(
-				"shadow_would_block=true score=%d reasons=%s path=%s user_agent=%s",
-				score,
-				reasons,
-				d.path,
-				d.ua
+	monitor.finish(service, started, group ~= nil, suspicious, eligible, blocked, contention, storage)
+	if eligible then
+		local reason = blocked and "blocked=true" or "shadow_would_block=true"
+		local key = "decision:" .. d.route .. suffix .. ":" .. reason
+		if d.dict:safe_add(key, true, cfg.window) then
+			self.logger:log(
+				ngx.WARN,
+				string.format(
+					"%s ips=%d requests=%d repeated_ips=%d user_agent=%s",
+					reason,
+					route.ips,
+					route.requests,
+					route.repeated,
+					d.ua
+				)
 			)
-		)
+		end
 	end
 	if blocked then
-		-- Core access handler sets the native report reason for HTTP 429; metrics:log persists it.
-		-- Do not mark allowed observations as denied or write duplicate reports.
-		self.logger:log(
-			ngx.WARN,
-			string.format(
-				"blocked=true score=%d ips=%d reasons=%s path=%s user_agent=%s",
-				score,
-				n,
-				reasons,
-				d.path,
-				d.ua
-			)
-		)
 		return self:ret(
 			true,
 			"distributed bot correlation",
 			429,
 			nil,
-			{ score = score, reasons = reasons, unique_ips = n, user_agent = d.ua }
+			{ requests = route.requests, unique_ips = route.ips, repeated_ips = route.repeated }
 		)
 	end
 	return self:ret(true, "correlation checked")

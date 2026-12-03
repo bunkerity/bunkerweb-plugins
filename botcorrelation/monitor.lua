@@ -19,7 +19,7 @@ local function clamp(v, default, min, max)
 	return math.max(min, math.min(max, math.floor(tonumber(v) or default)))
 end
 local function prefix(service)
-	return "v31:" .. service .. ":"
+	return "v4:" .. service .. ":"
 end
 local function incr(dict, key, value)
 	if value == 0 then

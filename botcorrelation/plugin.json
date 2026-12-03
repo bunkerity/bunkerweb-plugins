@@ -1,7 +1,7 @@
 {
   "id": "botcorrelation",
   "name": "Bot Correlation",
-  "description": "Detect distributed bot activity using user agent and request context.",
+  "description": "Detect distributed request bursts across IPs using user-agent correlation.",
   "version": "1.14",
   "stream": "no",
   "settings": {
@@ -17,7 +17,7 @@
     "BOT_CORRELATION_MODE": {
       "context": "multisite",
       "default": "detect",
-      "help": "Detect only or block correlated sessions.",
+      "help": "Detect only or block corroborated distributed request bursts.",
       "id": "bot-correlation-mode",
       "label": "Mode",
       "regex": "^(detect|block)$",
@@ -26,7 +26,7 @@
     },
     "BOT_CORRELATION_WINDOW": {
       "context": "multisite",
-      "default": "60",
+      "default": "10",
       "help": "Sliding window in seconds (5–600).",
       "id": "bot-correlation-window",
       "label": "Window",
@@ -42,64 +42,10 @@
       "regex": "^[0-9]{1,4}$",
       "type": "text"
     },
-    "BOT_CORRELATION_USER_AGENT_WEIGHT": {
-      "context": "multisite",
-      "default": "60",
-      "help": "Weight for matching user agents in a correlated group (0–100).",
-      "id": "bot-correlation-user-agent-weight",
-      "label": "User Agent Weight",
-      "regex": "^[0-9]{1,4}$",
-      "type": "text"
-    },
-    "BOT_CORRELATION_REPORT_SCORE": {
-      "context": "multisite",
-      "default": "50",
-      "help": "Minimum report score (1–250).",
-      "id": "bot-correlation-report-score",
-      "label": "Report Score",
-      "regex": "^[0-9]{1,4}$",
-      "type": "text"
-    },
-    "BOT_CORRELATION_BLOCK_SCORE": {
-      "context": "multisite",
-      "default": "100",
-      "help": "Minimum blocking score (1–250).",
-      "id": "bot-correlation-block-score",
-      "label": "Block Score",
-      "regex": "^[0-9]{1,4}$",
-      "type": "text"
-    },
-    "BOT_CORRELATION_BLOCK_TIME": {
-      "context": "multisite",
-      "default": "600",
-      "help": "Fixed verdict lifetime in seconds (5–3600).",
-      "id": "bot-correlation-block-time",
-      "label": "Block Time",
-      "regex": "^[0-9]{1,4}$",
-      "type": "text"
-    },
-    "BOT_CORRELATION_OBSERVE_REFERERS": {
-      "context": "multisite",
-      "default": "no",
-      "help": "Report distributed resource requests with matching user agent and referer, even without a session. Never blocks by itself.",
-      "id": "bot-correlation-observe-referers",
-      "label": "Observe Referer Groups",
-      "regex": "^(yes|no)$",
-      "type": "check"
-    },
-    "BOT_CORRELATION_OBSERVE_CROSS_UA": {
-      "context": "multisite",
-      "default": "yes",
-      "help": "Observe shared sessions across changing user agents; report only.",
-      "id": "bot-correlation-observe-cross-ua",
-      "label": "Observe Cross UA",
-      "regex": "^(yes|no)$",
-      "type": "check"
-    },
     "BOT_CORRELATION_OBSERVE_SLOW": {
       "context": "multisite",
       "default": "yes",
-      "help": "Observe shared sessions over a longer window; report only.",
+      "help": "Observe sustained distributed user-agent traffic; report only.",
       "id": "bot-correlation-observe-slow",
       "label": "Observe Slow",
       "regex": "^(yes|no)$",
@@ -130,6 +76,42 @@
       "id": "bot-correlation-perf-sample",
       "label": "Performance Sample Interval",
       "regex": "^[0-9]{1,4}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_MIN_REQUESTS": {
+      "context": "multisite",
+      "default": "100",
+      "help": "Minimum group and route requests in the short window (1–1000000).",
+      "id": "bot-correlation-min-requests",
+      "label": "Minimum Requests",
+      "regex": "^[0-9]{1,7}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_MIN_REPEATS": {
+      "context": "multisite",
+      "default": "3",
+      "help": "Minimum repeated requests per IP on the same route (2–10).",
+      "id": "bot-correlation-min-repeats",
+      "label": "Minimum Repeats",
+      "regex": "^[0-9]{1,7}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_SLOW_MIN_IPS": {
+      "context": "multisite",
+      "default": "10",
+      "help": "Distinct IP threshold for sustained observation (3–64).",
+      "id": "bot-correlation-slow-min-ips",
+      "label": "Slow Minimum IPs",
+      "regex": "^[0-9]{1,7}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_SLOW_MIN_REQUESTS": {
+      "context": "multisite",
+      "default": "1000",
+      "help": "Minimum sustained requests (1–1000000).",
+      "id": "bot-correlation-slow-min-requests",
+      "label": "Slow Minimum Requests",
+      "regex": "^[0-9]{1,7}$",
       "type": "text"
     }
   }

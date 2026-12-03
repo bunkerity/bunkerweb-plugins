@@ -5,9 +5,9 @@
 ```mermaid
 flowchart TD
     accTitle: Distributed bot correlation
-    accDescr: Requests are correlated locally and only strong session and resource evidence can trigger a denial.
+    accDescr: Requests are correlated locally and only repeated distributed route bursts can trigger a denial.
     client([Client]) --> checks["Whitelist and service configuration"]
-    checks --> correlation["Correlate user agent, application and URL session"]
+    checks --> correlation["Correlate user agent, IPs and request rate"]
     correlation <--> state[("Bounded shared memory")]
     correlation --> verdict{"Eligible and blocking enabled?"}
     verdict -->|No| upstream([Upstream])
@@ -19,59 +19,60 @@ flowchart TD
     class deny deny;
 ```
 
-Detect distributed automated traffic using request correlation rather than IP reputation. The plugin is disabled by default and has no external service dependencies.
+Version 4 detection engine. Detect distributed automated traffic using exact user-agent correlation within each BunkerWeb service. No session identifiers, cookies, query parameters, HTTP response status codes or application-specific paths are required. The collection manifest retains version 1.14.
 
 ## Setup
 
-Install as an external BunkerWeb HTTP plugin. Enable it per service using:
+Install as an external BunkerWeb HTTP plugin. Start in detect mode:
 
 ```ini
 USE_BOT_CORRELATION=yes
 BOT_CORRELATION_MODE=detect
+BOT_CORRELATION_WINDOW=10
+BOT_CORRELATION_MIN_IPS=5
+BOT_CORRELATION_MIN_REQUESTS=100
+BOT_CORRELATION_MIN_REPEATS=3
 ```
 
-For earlier visibility into requests denied by other plugins, place `botcorrelation` after `whitelist` and before `dnsbl` in the existing `PLUGINS_ORDER_ACCESS` list. Preserve the rest of the configured order. Ensure the real client IP is correctly established by trusted proxies. Enable `USE_METRICS=yes` for native denial reports.
+Place the plugin after the whitelist in the configured access order if earlier observation is needed. Configure trusted proxies correctly and enable `USE_METRICS=yes` for native denial reports.
 
-## Request flow
+## Detection and blocking
 
-The exact user agent, service, application (first path segment) and first URL session token form a group. Session tokens may also be taken from a matching application referer. A matching group with enough distinct IPs scores the configured weight plus 50; distributed static resource retrieval adds 30. Both IP and resource-IP thresholds must be met before a blocking verdict is established. The verdict expires after a fixed TTL. Additional URL session parameters do not increase the score. No HTTP status codes are used as evidence.
+The short window counts requests and distinct IPs per exact user agent and service. The optional long window independently observes sustained traffic and is report-only. Identical user agents alone are not evidence of malicious activity. Short-window group bursts are reported when both configured thresholds are reached.
 
-Slow and cross-user-agent observations, as well as optional referer-only groups, are report-only. An identical user agent alone never triggers blocking. Actual HTTP 429 denial requires both plugin and BunkerWeb security modes to be block. In detect mode, eligible requests are logged with `shadow_would_block=true`. No global IP bans are issued.
+Blocking also requires the same thresholds on the exact normalized path and HTTP method, repeated requests from at least the minimum number of IPs on that route, and repeated requests by the current client. No group-wide bans or cached blocking verdicts are used. Denial requires both plugin and core security modes to be block. Popular endpoints can still produce false positives; tune thresholds in detect mode first.
+
+Rolling request totals use bounded time buckets and discard the oldest partial bucket conservatively. Each group tracks at most 64 IPs and up to the configured repeat count of timestamps per IP. Excess clients contribute to request totals but not distinct or repeated IP counts. Failed writes or lock contention cannot authorize a denial.
 
 ## Settings
 
-| Setting                             | Default  | Context   | Multiple | Description                                                                                                                |
-| ----------------------------------- | -------- | --------- | -------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `USE_BOT_CORRELATION`               | `no`     | multisite | no       | Enable distributed bot correlation.                                                                                        |
-| `BOT_CORRELATION_MODE`              | `detect` | multisite | no       | Detect only or block correlated sessions.                                                                                  |
-| `BOT_CORRELATION_WINDOW`            | `60`     | multisite | no       | Sliding window in seconds (5–600).                                                                                         |
-| `BOT_CORRELATION_MIN_IPS`           | `5`      | multisite | no       | Distinct IP threshold (3–64).                                                                                              |
-| `BOT_CORRELATION_USER_AGENT_WEIGHT` | `60`     | multisite | no       | Weight for matching user agents in a correlated group (0–100).                                                             |
-| `BOT_CORRELATION_REPORT_SCORE`      | `50`     | multisite | no       | Minimum report score (1–250).                                                                                              |
-| `BOT_CORRELATION_BLOCK_SCORE`       | `100`    | multisite | no       | Minimum blocking score (1–250).                                                                                            |
-| `BOT_CORRELATION_BLOCK_TIME`        | `600`    | multisite | no       | Fixed verdict lifetime in seconds (5–3600).                                                                                |
-| `BOT_CORRELATION_OBSERVE_REFERERS`  | `no`     | multisite | no       | Report distributed resource requests with matching user agent and referer, even without a session. Never blocks by itself. |
-| `BOT_CORRELATION_OBSERVE_CROSS_UA`  | `yes`    | multisite | no       | Observe shared sessions across changing user agents; report only.                                                          |
-| `BOT_CORRELATION_OBSERVE_SLOW`      | `yes`    | multisite | no       | Observe shared sessions over a longer window; report only.                                                                 |
-| `BOT_CORRELATION_SLOW_WINDOW`       | `600`    | multisite | no       | Long observation window in seconds (60–3600).                                                                              |
-| `BOT_CORRELATION_HEARTBEAT`         | `60`     | multisite | no       | Timer-based status interval in seconds (0 disables, otherwise 10–3600).                                                    |
-| `BOT_CORRELATION_PERF_SAMPLE`       | `10`     | multisite | no       | Measure CPU time for every Nth analyzed request per worker (0 disables, 1 measures all).                                   |
+- `USE_BOT_CORRELATION` (default `no`): Enable distributed bot correlation.
+- `BOT_CORRELATION_MODE` (default `detect`): Detect only or block corroborated distributed request bursts.
+- `BOT_CORRELATION_WINDOW` (default `10`): Sliding window in seconds (5–600).
+- `BOT_CORRELATION_MIN_IPS` (default `5`): Distinct IP threshold (3–64).
+- `BOT_CORRELATION_OBSERVE_SLOW` (default `yes`): Observe sustained distributed user-agent traffic; report only.
+- `BOT_CORRELATION_SLOW_WINDOW` (default `600`): Long observation window in seconds (60–3600).
+- `BOT_CORRELATION_HEARTBEAT` (default `60`): Timer-based status interval in seconds (0 disables, otherwise 10–3600).
+- `BOT_CORRELATION_PERF_SAMPLE` (default `10`): Measure CPU time for every Nth analyzed request per worker (0 disables, 1 measures all).
+- `BOT_CORRELATION_MIN_REQUESTS` (default `100`): Minimum group and route requests in the short window (1–1000000).
+- `BOT_CORRELATION_MIN_REPEATS` (default `3`): Minimum repeated requests per IP on the same route (2–10).
+- `BOT_CORRELATION_SLOW_MIN_IPS` (default `10`): Distinct IP threshold for sustained observation (3–64).
+- `BOT_CORRELATION_SLOW_MIN_REQUESTS` (default `1000`): Minimum sustained requests (1–1000000).
 
 ## Monitoring
 
-Search the NGINX error log for `[BOTCORRELATION]`. A timer emits per-service cumulative counters at the configured interval, including during idle periods. `seen` counts enabled non-whitelisted requests; `analyzed` excludes invalid or missing request data. `suspicious`, `block_eligible` and `blocked` count plugin decisions, not gateway totals. `blocked=true` records a denial decision. Actual denials use the core access dispatcher and metrics hook; native dashboard rendering requires integration verification.
+Search the NGINX error log for `[BOTCORRELATION]`. A timer emits per-service cumulative counters at the configured interval, including during idle periods. `seen` counts enabled non-whitelisted requests; `analyzed` counts requests with a successful short-window group update. `suspicious`, `block_eligible` and `blocked` count plugin decisions, not gateway totals. `blocked=true` records a denial decision. Actual denials use the core access dispatcher and metrics hook; native dashboard rendering requires integration verification.
 
 Performance sampling measures process CPU time during correlation, excluding final telemetry updates and logging, not HTTP wall latency. The heartbeat reports sampled average and maximum CPU microseconds, free shared-memory pages, lock contention and storage errors. Counters are approximate during reloads and may reset after a full restart.
 
 ## Limitations and privacy
 
-- HTTP only; URL session tokens only, not cookie-based sessions.
-- 32 MiB evidence zone plus 1 MiB telemetry per instance; no cross-instance storage.
-- HMAC-SHA1 with a locally generated secret pseudonymizes keys. Distinct IP and UA sets are bounded to 64 per group. Full storage or lock contention may drop evidence.
-- Referrers and user agents are client-controlled. Shared session evidence is heuristic, not proof of malicious activity.
-- NGINX can append raw request and referer information to logs. Apply appropriate access controls, retention and pseudonymization before exporting logs.
-- Start in detect mode and review representative traffic before enabling blocking.
-- Initial standalone implementation was version 0.3.1; the manifest follows the collection's shared version. Production heartbeat was observed on BunkerWeb 1.6.18; full collection compatibility and native reporting require integration validation.
+- HTTP only; no external services or cross-instance coordination.
+- 32 MiB evidence zone plus 1 MiB telemetry per instance. Full storage drops evidence rather than evicting active groups.
+- HMAC-SHA1 with a locally generated secret pseudonymizes group keys, IPs and paths. User agents appear in warning logs; NGINX may append raw request information. Apply appropriate access controls and retention.
+- Exact user-agent matching can miss bots that rotate user agents. Exact normalized route matching may miss attacks spreading across different paths; these remain reportable at group level.
+- Version 4 removes the previous session-specific settings, score weights and fixed blocking TTL. Blocking now depends on current window evidence. Review existing settings before upgrading.
+- Version 4 thresholds are initial defaults, not production-validated values. Native reports and real deployment behavior still require dedicated integration validation.
 
 ## Tests
 
