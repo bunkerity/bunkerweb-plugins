@@ -31,8 +31,14 @@ function M.context(uri, referer)
 		sid = M.session(refpath)
 	end
 	local resource = path:lower():match("%.([%w]+)$")
-	return sid, M.app(path), resource == "js" or resource == "css" or resource == "png"
-		or resource == "jpg" or resource == "svg" or resource == "woff2"
+	return sid,
+		M.app(path),
+		resource == "js"
+			or resource == "css"
+			or resource == "png"
+			or resource == "jpg"
+			or resource == "svg"
+			or resource == "woff2"
 end
 
 function M.update(state, ip, now, window, resource, cap)
