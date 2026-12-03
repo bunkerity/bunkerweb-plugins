@@ -1,10 +1,10 @@
-local class = require "middleclass"
-local plugin = require "bunkerweb.plugin"
-local utils = require "bunkerweb.utils"
-local engine = require "botcorrelation/botcorrelation_helpers"
-local json = require "cjson.safe"
-local random = require "resty.random"
-local monitor = require "botcorrelation/monitor"
+local class = require("middleclass")
+local engine = require("botcorrelation/botcorrelation_helpers")
+local json = require("cjson.safe")
+local monitor = require("botcorrelation/monitor")
+local plugin = require("bunkerweb.plugin")
+local random = require("resty.random")
+local utils = require("bunkerweb.utils")
 local bot = class("botcorrelation", plugin)
 local ngx = ngx
 
@@ -17,16 +17,22 @@ local function number(v, default, low, high)
 end
 
 local function digest(secret, ...)
-	local parts = {...}
-	for i, part in ipairs(parts) do parts[i] = #part .. ":" .. part end
+	local parts = { ... }
+	for i, part in ipairs(parts) do
+		parts[i] = #part .. ":" .. part
+	end
 	return ngx.encode_base64(ngx.hmac_sha1(secret, table.concat(parts)), true)
 end
 
 local function secret_for(dict)
 	local secret = dict:get("secret")
-	if secret then return secret end
+	if secret then
+		return secret
+	end
 	local fresh = random.bytes(32, true)
-	if not fresh then return nil end
+	if not fresh then
+		return nil
+	end
 	dict:safe_add("secret", fresh)
 	return dict:get("secret")
 end
@@ -36,10 +42,14 @@ end
 local function record(dict, key, ip, window, resource, ua)
 	local lock = "lock:" .. key
 	local locked, lock_err = dict:safe_add(lock, true, 1)
-	if not locked then return nil, nil, lock_err == "exists" and "contention" or "storage" end
+	if not locked then
+		return nil, nil, lock_err == "exists" and "contention" or "storage"
+	end
 	local ok, n, r = pcall(function()
 		local state = json.decode(dict:get(key) or "null")
-		if type(state) ~= "table" then state = nil end
+		if type(state) ~= "table" then
+			state = nil
+		end
 		local updated, count, resources
 		if ua then
 			updated, count, resources = engine.update_cross(state, ip, ua, ngx.now(), window, 64)
@@ -47,17 +57,25 @@ local function record(dict, key, ip, window, resource, ua)
 			updated, count, resources = engine.update(state, ip, ngx.now(), window, resource, 64)
 		end
 		local encoded = json.encode(updated)
-		if not encoded or not dict:safe_set(key, encoded, window) then return nil end
+		if not encoded or not dict:safe_set(key, encoded, window) then
+			return nil
+		end
 		return count, resources
 	end)
 	dict:delete(lock)
-	if ok and n then return n, r end
+	if ok and n then
+		return n, r
+	end
 	return nil, nil, "storage"
 end
 
 function bot:enabled()
-	return not self.is_loading and self.ctx and self.ctx.bw and self.ctx.bw.server_name ~= "_"
-		and self.variables.USE_BOT_CORRELATION == "yes" and not utils.is_whitelisted(self.ctx)
+	return not self.is_loading
+		and self.ctx
+		and self.ctx.bw
+		and self.ctx.bw.server_name ~= "_"
+		and self.variables.USE_BOT_CORRELATION == "yes"
+		and not utils.is_whitelisted(self.ctx)
 end
 
 function bot:config()
@@ -79,29 +97,42 @@ function bot:request_data()
 	local ua = ngx.var.http_user_agent
 	local uri = ngx.var.request_uri
 	local ip = self.ctx.bw.remote_addr
-	if not dict or not ua or ua == "" or #ua > 1024 or not uri or #uri > 8192 or not ip then return nil end
+	if not dict or not ua or ua == "" or #ua > 1024 or not uri or #uri > 8192 or not ip then
+		return nil
+	end
 	local secret = secret_for(dict)
-	if not secret then return nil end
+	if not secret then
+		return nil
+	end
 	local service = self.ctx.bw.server_name
 	local sid, app, resource = engine.context(uri, ngx.var.http_referer)
 	local ref = ngx.var.http_referer
 	local normalized = (ngx.var.uri or "/"):gsub(";[^/]*", "")
 	return {
-		dict = dict, ip = digest(secret, "ip", ip),
+		dict = dict,
+		ip = digest(secret, "ip", ip),
 		session = sid and digest(secret, "session", service, ua, app, sid),
-		referer = not sid and resource and ref and #ref <= 4096 and ref:match("^https?://")
-			and digest(secret, "referer", service, ua, ref) or nil,
+		referer = not sid and resource and ref and #ref <= 4096 and ref:match("^https?://") and digest(
+			secret,
+			"referer",
+			service,
+			ua,
+			ref
+		) or nil,
 		cross = sid and digest(secret, "v3-cross", service, app, sid),
 		slow = sid and digest(secret, "v3-slow", service, ua, app, sid),
 		ua_key = digest(secret, "ua", ua),
 		service = service,
 		path = normalized:gsub("[%c]", "?"):sub(1, 256),
-		ua = ua:gsub("[%c]", "?"):sub(1, 256), resource = resource,
+		ua = ua:gsub("[%c]", "?"):sub(1, 256),
+		resource = resource,
 	}
 end
 
 function bot:report_event(d, key, score, reasons, ips, cfg)
-	if score < cfg.report then return end
+	if score < cfg.report then
+		return
+	end
 	if d.dict:safe_add("report:" .. key, true, cfg.window) then
 		self.logger:log(ngx.WARN, string.format("score=%d ips=%d reasons=%s user_agent=%s", score, ips, reasons, d.ua))
 	end
@@ -109,16 +140,24 @@ end
 
 -- BunkerWeb calls init_workers in each worker. One worker schedules heartbeats.
 function bot:init_workers()
-	if self.is_loading or ngx.worker.id() ~= 0 then return self:ret(true, "monitor skipped") end
+	if self.is_loading or ngx.worker.id() ~= 0 then
+		return self:ret(true, "monitor skipped")
+	end
 	local variables, err = self.internalstore:get("variables", true)
-	if not variables then return self:ret(false, err or "monitor configuration unavailable") end
+	if not variables then
+		return self:ret(false, err or "monitor configuration unavailable")
+	end
 	local ok, timer_err = monitor.start(variables)
-	if not ok then return self:ret(false, timer_err) end
+	if not ok then
+		return self:ret(false, timer_err)
+	end
 	return self:ret(true, "monitor initialized")
 end
 
 function bot:access()
-	if not self:enabled() then return self:ret(true, "disabled or whitelisted") end
+	if not self:enabled() then
+		return self:ret(true, "disabled or whitelisted")
+	end
 	local cfg = self:config()
 	local service = self.ctx.bw.server_name
 	local started = monitor.begin(self.variables.BOT_CORRELATION_PERF_SAMPLE)
@@ -130,8 +169,11 @@ function bot:access()
 	local contention, storage = 0, 0
 	local function observe(...)
 		local count, resources, err = record(...)
-		if err == "contention" then contention = contention + 1
-		elseif err then storage = storage + 1 end
+		if err == "contention" then
+			contention = contention + 1
+		elseif err then
+			storage = storage + 1
+		end
 		return count, resources
 	end
 	local score, reasons, n = 0, "", 0
@@ -146,11 +188,15 @@ function bot:access()
 			if blockable and score >= cfg.block then
 				d.dict:safe_add("verdict:" .. d.session, score, cfg.ttl)
 			end
-		else n = 0 end
+		else
+			n = 0
+		end
 		local verdict = d.dict:get("verdict:" .. d.session)
 		if verdict and verdict >= cfg.block then
 			blockable = true
-			if verdict > score then score, reasons = verdict, "confirmed_session_group" end
+			if verdict > score then
+				score, reasons = verdict, "confirmed_session_group"
+			end
 		end
 	end
 	if d.referer and self.variables.BOT_CORRELATION_OBSERVE_REFERERS == "yes" then
@@ -178,18 +224,38 @@ function bot:access()
 	local blocked = eligible and self.variables.BOT_CORRELATION_MODE == "block"
 	monitor.finish(service, started, true, score >= cfg.report or observed, eligible, blocked, contention, storage)
 	if eligible and self.variables.BOT_CORRELATION_MODE == "detect" then
-		self.logger:log(ngx.WARN, string.format(
-			"shadow_would_block=true score=%d reasons=%s path=%s user_agent=%s", score, reasons, d.path, d.ua
-		))
+		self.logger:log(
+			ngx.WARN,
+			string.format(
+				"shadow_would_block=true score=%d reasons=%s path=%s user_agent=%s",
+				score,
+				reasons,
+				d.path,
+				d.ua
+			)
+		)
 	end
 	if blocked then
 		-- Core access handler sets the native report reason for HTTP 429; metrics:log persists it.
 		-- Do not mark allowed observations as denied or write duplicate reports.
-		self.logger:log(ngx.WARN, string.format(
-			"blocked=true score=%d ips=%d reasons=%s path=%s user_agent=%s", score, n, reasons, d.path, d.ua
-		))
-		return self:ret(true, "distributed bot correlation", 429, nil,
-			{ score = score, reasons = reasons, unique_ips = n, user_agent = d.ua })
+		self.logger:log(
+			ngx.WARN,
+			string.format(
+				"blocked=true score=%d ips=%d reasons=%s path=%s user_agent=%s",
+				score,
+				n,
+				reasons,
+				d.path,
+				d.ua
+			)
+		)
+		return self:ret(
+			true,
+			"distributed bot correlation",
+			429,
+			nil,
+			{ score = score, reasons = reasons, unique_ips = n, user_agent = d.ua }
+		)
 	end
 	return self:ret(true, "correlation checked")
 end
