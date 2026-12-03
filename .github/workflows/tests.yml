@@ -6,7 +6,8 @@ permissions: read-all
 
 on:
   push:
-    branches: [dev, main]
+    branches: [dev, main, 'feat/**']
+  workflow_dispatch:
 
 concurrency:
   group: tests-${{ github.ref }}
@@ -59,8 +60,6 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-      - name: Check the resolved tag is declared compatible
-        run: python3 misc/check_compatibility.py "${{ steps.tag.outputs.bw_tag }}"
 
   lint:
     runs-on: ubuntu-latest
@@ -206,6 +205,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Login to Docker Hub
+        if: github.repository == 'bunkerity/bunkerweb-plugins'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
@@ -215,10 +215,23 @@ jobs:
       - name: Run ${{ matrix.plugin }} tests
         run: bash .tests/${{ matrix.plugin }}.sh
 
+  compatibility:
+    needs: [tag, integration]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Check the tested tag is declared compatible
+        env:
+          BW_TAG: ${{ needs.tag.outputs.bw_tag }}
+        run: python3 misc/check_compatibility.py "$BW_TAG"
+
   build-push:
     # Publishing is gated on Plumber too: a pipeline that fails its own
     # supply-chain scan must not push an image to Docker Hub.
-    needs: [plumber, tag, integration]
+    needs: [plumber, tag, integration, compatibility]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
