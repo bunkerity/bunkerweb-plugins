@@ -65,8 +65,8 @@ Block malicious requests before they reach the upstream.
 
 ## Distributed bot detection
 
-| Plugin | What it does |
-| --- | --- |
+| Plugin                              | What it does                                                                                                   |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | [Bot Correlation](./botcorrelation) | Detects distributed bot activity through cross-IP session and resource correlation, without external services. |
 
 ## Authentication
