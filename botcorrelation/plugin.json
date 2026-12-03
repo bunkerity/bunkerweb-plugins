@@ -22,10 +22,7 @@
       "label": "Mode",
       "regex": "^(detect|block)$",
       "type": "select",
-      "select": [
-        "detect",
-        "block"
-      ]
+      "select": ["detect", "block"]
     },
     "BOT_CORRELATION_WINDOW": {
       "context": "multisite",
