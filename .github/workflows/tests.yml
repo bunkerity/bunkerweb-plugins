@@ -90,7 +90,7 @@ jobs:
         # repo's pinned package-lock.json via npx.
         run: npm ci
       - name: Run pre-commit
-        run: pre-commit run --all-files
+        run: pre-commit run --all-files --show-diff-on-failure
 
   unit:
     runs-on: ubuntu-latest
