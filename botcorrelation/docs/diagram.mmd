@@ -1,0 +1,14 @@
+flowchart TD
+    accTitle: Distributed bot correlation
+    accDescr: Requests are correlated locally and only corroborated distributed bursts can trigger a denial.
+    client([Client]) --> checks["Whitelist and service configuration"]
+    checks --> correlation["Correlate user agent, IPs and request rate"]
+    correlation <--> state[("Bounded shared memory")]
+    correlation --> verdict{"Eligible and blocking enabled?"}
+    verdict -->|No| upstream([Upstream])
+    verdict -->|Yes| deny["HTTP 429 and native metrics"]
+    state --> heartbeat["Periodic heartbeat"]
+    classDef ok fill:#eafaf0,stroke:#27ae60,color:#14532d;
+    classDef deny fill:#fdecea,stroke:#e74c3c,color:#7f1d1d;
+    class upstream ok;
+    class deny deny;

@@ -63,6 +63,12 @@ Block malicious requests before they reach the upstream.
 | [Coraza](https://github.com/bunkerity/bunkerweb-plugins/tree/main/coraza)          | Runs the Coraza web application firewall with the OWASP Core Rule Set to block malicious requests before they reach the upstream. |
 | [open-appsec](https://github.com/bunkerity/bunkerweb-plugins/tree/main/openappsec) | Lets BunkerWeb consult open-appsec, Check Point's open-source machine-learning WAF, before a request reaches the upstream.        |
 
+## Distributed bot detection
+
+| Plugin                              | What it does                                                                                                          |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| [Bot Correlation](./botcorrelation) | Detects distributed bot activity through cross-IP user-agent and request-rate correlation, without external services. |
+
 ## Authentication
 
 Put a login in front of any site.

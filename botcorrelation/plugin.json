@@ -1,0 +1,181 @@
+{
+  "id": "botcorrelation",
+  "name": "Bot Correlation",
+  "description": "Detect distributed request bursts across IPs using user-agent correlation.",
+  "version": "1.14",
+  "stream": "no",
+  "settings": {
+    "USE_BOT_CORRELATION": {
+      "context": "multisite",
+      "default": "no",
+      "help": "Enable distributed bot correlation.",
+      "id": "use-bot-correlation",
+      "label": "Use Bot Correlation",
+      "regex": "^(yes|no)$",
+      "type": "check"
+    },
+    "BOT_CORRELATION_MODE": {
+      "context": "multisite",
+      "default": "detect",
+      "help": "Detect only or block corroborated distributed request bursts.",
+      "id": "bot-correlation-mode",
+      "label": "Mode",
+      "regex": "^(detect|block)$",
+      "type": "select",
+      "select": ["detect", "block"]
+    },
+    "BOT_CORRELATION_WINDOW": {
+      "context": "multisite",
+      "default": "10",
+      "help": "Sliding window in seconds (5–600).",
+      "id": "bot-correlation-window",
+      "label": "Window",
+      "regex": "^[0-9]{1,4}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_MIN_IPS": {
+      "context": "multisite",
+      "default": "5",
+      "help": "Distinct IP threshold (3–64).",
+      "id": "bot-correlation-min-ips",
+      "label": "Minimum IPs",
+      "regex": "^[0-9]{1,4}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_OBSERVE_SLOW": {
+      "context": "multisite",
+      "default": "yes",
+      "help": "Observe sustained distributed user-agent traffic; report only.",
+      "id": "bot-correlation-observe-slow",
+      "label": "Observe Slow",
+      "regex": "^(yes|no)$",
+      "type": "check"
+    },
+    "BOT_CORRELATION_SLOW_WINDOW": {
+      "context": "multisite",
+      "default": "600",
+      "help": "Long observation window in seconds (60–3600).",
+      "id": "bot-correlation-slow-window",
+      "label": "Slow Window",
+      "regex": "^[0-9]{1,4}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_HEARTBEAT": {
+      "context": "multisite",
+      "default": "60",
+      "help": "Timer-based status interval in seconds (0 disables, otherwise 10–3600).",
+      "id": "bot-correlation-heartbeat",
+      "label": "Heartbeat",
+      "regex": "^[0-9]{1,4}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_PERF_SAMPLE": {
+      "context": "multisite",
+      "default": "10",
+      "help": "Measure CPU time for every Nth analyzed request per worker (0 disables, 1 measures all).",
+      "id": "bot-correlation-perf-sample",
+      "label": "Performance Sample Interval",
+      "regex": "^[0-9]{1,4}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_MIN_REQUESTS": {
+      "context": "multisite",
+      "default": "100",
+      "help": "Minimum group and route requests in the short window (1–1000000).",
+      "id": "bot-correlation-min-requests",
+      "label": "Minimum Requests",
+      "regex": "^[0-9]{1,7}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_MIN_REPEATS": {
+      "context": "multisite",
+      "default": "3",
+      "help": "Minimum repeated requests per IP on the same route (2–10).",
+      "id": "bot-correlation-min-repeats",
+      "label": "Minimum Repeats",
+      "regex": "^[0-9]{1,7}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_SLOW_MIN_IPS": {
+      "context": "multisite",
+      "default": "10",
+      "help": "Distinct IP threshold for sustained observation (3–64).",
+      "id": "bot-correlation-slow-min-ips",
+      "label": "Slow Minimum IPs",
+      "regex": "^[0-9]{1,7}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_SLOW_MIN_REQUESTS": {
+      "context": "multisite",
+      "default": "1000",
+      "help": "Minimum sustained requests (1–1000000).",
+      "id": "bot-correlation-slow-min-requests",
+      "label": "Slow Minimum Requests",
+      "regex": "^[0-9]{1,7}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_OBSERVE_ROTATION": {
+      "context": "multisite",
+      "default": "yes",
+      "help": "Observe highly distributed application bursts.",
+      "id": "bot-correlation-observe-rotation",
+      "label": "Observe IP Rotation",
+      "regex": "^(yes|no)$",
+      "type": "check"
+    },
+    "BOT_CORRELATION_ROTATION_WINDOW": {
+      "context": "multisite",
+      "default": "10",
+      "help": "Observation window in seconds (5–600).",
+      "id": "bot-correlation-rotation-window",
+      "label": "Rotation Window",
+      "regex": "^[0-9]{1,4}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_ROTATION_MIN_IPS": {
+      "context": "multisite",
+      "default": "12",
+      "help": "Minimum distinct IPs (3–64).",
+      "id": "bot-correlation-rotation-min-ips",
+      "label": "Rotation Minimum IPs",
+      "regex": "^[0-9]{1,2}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_ROTATION_MIN_REQUESTS": {
+      "context": "multisite",
+      "default": "15",
+      "help": "Minimum requests (1–1000000).",
+      "id": "bot-correlation-rotation-min-requests",
+      "label": "Rotation Minimum Requests",
+      "regex": "^[0-9]{1,7}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_ROTATION_MIN_IP_RATIO": {
+      "context": "multisite",
+      "default": "85",
+      "help": "Minimum distinct IP to request ratio in percent (1–100).",
+      "id": "bot-correlation-rotation-min-ip-ratio",
+      "label": "Rotation Minimum IP Ratio",
+      "regex": "^[0-9]{1,3}$",
+      "type": "text"
+    },
+    "BOT_CORRELATION_BLOCK_ROTATION": {
+      "context": "multisite",
+      "default": "no",
+      "help": "Allow corroborated resource rotation to block in block mode; requires rotation observation.",
+      "id": "bot-correlation-block-rotation",
+      "label": "Block IP Rotation",
+      "regex": "^(yes|no)$",
+      "type": "check"
+    },
+    "BOT_CORRELATION_ROTATION_CONFIRM_IPS": {
+      "context": "multisite",
+      "default": "5",
+      "help": "Minimum distinct resource IPs sharing a normalized referring page (3–64).",
+      "id": "bot-correlation-rotation-confirm-ips",
+      "label": "Rotation Confirmation IPs",
+      "regex": "^[0-9]{1,2}$",
+      "type": "text"
+    }
+  }
+}
