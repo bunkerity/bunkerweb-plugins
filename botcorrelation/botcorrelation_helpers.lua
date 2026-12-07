@@ -64,4 +64,18 @@ function M.blockable(group, route, min_ips, min_requests)
 		and route.client_repeated
 end
 
+-- Generic first path segment; ignore matrix parameters without inspecting their names.
+function M.application(path)
+	if not path or #path > 4096 then
+		return nil
+	end
+	path = path:gsub("^/apps_ext/", "/")
+	local segment = path:match("^/+([^/]+)") or ""
+	return (segment:gsub(";.*$", ""))
+end
+
+function M.rotation(stats, min_ips, min_requests, min_ratio)
+	return M.qualifies(stats, min_ips, min_requests) and stats.ips * 100 >= min_ratio * stats.requests
+end
+
 return M

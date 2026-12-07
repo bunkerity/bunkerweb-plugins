@@ -75,4 +75,44 @@ describe("botcorrelation v4 helpers", function()
 		end
 		assert.is_true(buckets <= 61)
 	end)
+
+	it("groups generic application paths without session dependence", function()
+		assert.equals("example", e.application("/apps_ext/example/path"))
+		assert.equals("example", e.application("/example;param=abc/path"))
+		assert.equals("", e.application("/"))
+		assert.is_nil(e.application(nil))
+		assert.is_nil(e.application(string.rep("x", 4097)))
+	end)
+
+	it("observes highly distributed bursts without authorizing denial", function()
+		local state, stats
+		for i = 1, 14 do
+			state, stats = e.update(state, tostring(i), 100, 10, 64, 2)
+			assert.is_false(e.rotation(stats, 12, 15, 85))
+		end
+		state, stats = e.update(state, "15", 101, 10, 64, 2)
+		assert.is_true(e.rotation(stats, 12, 15, 85))
+		assert.is_false(e.blockable(stats, stats, 5, 100))
+		for _ = 1, 10 do
+			state, stats = e.update(state, "15", 102, 10, 64, 2)
+		end
+		assert.is_false(e.rotation(stats, 12, 15, 85))
+		local _
+		_, stats = e.update(state, "16", 112, 10, 64, 2)
+		assert.equals(1, stats.ips)
+		assert.equals(1, stats.requests)
+		assert.is_false(e.rotation(stats, 12, 15, 85))
+		assert.is_false(e.rotation(nil, 12, 15, 85))
+	end)
+
+	it("preserves the previous blocking predicate for repeated route bursts", function()
+		local state, stats
+		for i = 1, 5 do
+			for _ = 1, 20 do
+				state, stats = e.update(state, tostring(i), 200, 10, 64, 3)
+			end
+		end
+		assert.is_true(e.blockable(stats, stats, 5, 100))
+		assert.is_false(e.rotation(stats, 12, 15, 85))
+	end)
 end)

@@ -79,6 +79,10 @@ function bot:config()
 		min_ips = number(v.BOT_CORRELATION_MIN_IPS, 5, 3, 64),
 		min_requests = number(v.BOT_CORRELATION_MIN_REQUESTS, 100, 1, 1000000),
 		repeats = number(v.BOT_CORRELATION_MIN_REPEATS, 3, 2, 10),
+		rotation_window = number(v.BOT_CORRELATION_ROTATION_WINDOW, 10, 5, 600),
+		rotation_ips = number(v.BOT_CORRELATION_ROTATION_MIN_IPS, 12, 3, 64),
+		rotation_requests = number(v.BOT_CORRELATION_ROTATION_MIN_REQUESTS, 15, 1, 1000000),
+		rotation_ratio = number(v.BOT_CORRELATION_ROTATION_MIN_IP_RATIO, 85, 1, 100),
 		slow = number(v.BOT_CORRELATION_SLOW_WINDOW, 600, 60, 3600),
 		slow_ips = number(v.BOT_CORRELATION_SLOW_MIN_IPS, 10, 3, 64),
 		slow_requests = number(v.BOT_CORRELATION_SLOW_MIN_REQUESTS, 1000, 1, 1000000),
@@ -99,10 +103,13 @@ function bot:request_data()
 	local service = self.ctx.bw.server_name
 	local path = ngx.var.uri
 	local method = ngx.req.get_method()
+	local app = self.variables.BOT_CORRELATION_OBSERVE_ROTATION == "yes" and engine.application(path) or nil
 	return {
 		dict = dict,
 		ip = digest(secret, "ip", ip),
 		group = digest(secret, "v4-group", service, ua),
+		rotation = app and digest(secret, "v41-rotation", service, ua, app) or nil,
+		application = app and app:gsub("[%c]", "?"):sub(1, 128) or nil,
 		route = path and #path <= 4096 and digest(secret, "v4-route", service, ua, method, path) or nil,
 		ua = ua:gsub("[%c]", "?"):sub(1, 256),
 	}
@@ -154,8 +161,8 @@ function bot:access()
 	end
 	local contention, storage = 0, 0
 	local now = ngx.now()
-	local function observe(key, window)
-		local stats, err = record(d.dict, key, d.ip, now, window, cfg.repeats)
+	local function observe(key, window, repeats)
+		local stats, err = record(d.dict, key, d.ip, now, window, repeats or cfg.repeats)
 		if err == "contention" then
 			contention = contention + 1
 		elseif err then
@@ -180,6 +187,28 @@ function bot:access()
 		if engine.qualifies(slow, cfg.slow_ips, cfg.slow_requests) then
 			suspicious = true
 			report_event(self, d, key, slow, cfg.slow, "distributed_user_agent_sustained")
+		end
+	end
+	-- Observation only: this branch cannot affect the denial predicate.
+	if d.rotation then
+		local key = d.rotation .. ":" .. cfg.rotation_window
+		local stats = observe(key, cfg.rotation_window, 2)
+		if engine.rotation(stats, cfg.rotation_ips, cfg.rotation_requests, cfg.rotation_ratio) then
+			suspicious = true
+			if d.dict:safe_add("report:" .. key, true, cfg.rotation_window) then
+				self.logger:log(
+					ngx.WARN,
+					string.format(
+						"reason=distributed_ip_rotation_observation application=%s ips=%d requests=%d ip_ratio=%.1f window=%ds user_agent=%s",
+						d.application,
+						stats.ips,
+						stats.requests,
+						100 * stats.ips / stats.requests,
+						cfg.rotation_window,
+						d.ua
+					)
+				)
+			end
 		end
 	end
 	local eligible = engine.blockable(group, route, cfg.min_ips, cfg.min_requests)

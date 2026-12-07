@@ -19,7 +19,7 @@ flowchart TD
     class deny deny;
 ```
 
-Version 4 detection engine. Detect distributed automated traffic using exact user-agent correlation within each BunkerWeb service. No session identifiers, cookies, query parameters, HTTP response status codes or application-specific paths are required. The collection manifest retains version 1.14.
+Version 4.1 detection engine. Detect distributed automated traffic using exact user-agent correlation within each BunkerWeb service. No session identifiers, cookies, query parameters, HTTP response status codes or application-specific paths are required. The collection manifest retains version 1.14.
 
 ## Setup
 
@@ -58,6 +58,16 @@ Rolling request totals use bounded time buckets and discard the oldest partial b
 - `BOT_CORRELATION_MIN_REPEATS` (default `3`): Minimum repeated requests per IP on the same route (2–10).
 - `BOT_CORRELATION_SLOW_MIN_IPS` (default `10`): Distinct IP threshold for sustained observation (3–64).
 - `BOT_CORRELATION_SLOW_MIN_REQUESTS` (default `1000`): Minimum sustained requests (1–1000000).
+
+## IP rotation observation (4.1)
+
+Enabled by default with `BOT_CORRELATION_OBSERVE_ROTATION=yes`. The detector groups exact user agents by service and generic first URL path segment (optional `/apps_ext/` prefix removed). It ignores matrix parameters and query strings and does not inspect session identifiers or HTTP status codes. The default thresholds are 15 requests, 12 distinct IPs and an IP/request ratio of at least 85% in 10 seconds. Evidence is bounded to 64 distinct IPs, so high-volume ratios may be underestimated. Reports are rate-limited per group and window. The existing blocking predicate is unchanged, even in block mode. The extra shared-memory operation may increase CPU time and contention. Disable the detector if needed.
+
+- `BOT_CORRELATION_OBSERVE_ROTATION` (default `yes`): Observe highly distributed application bursts; never blocks by itself.
+- `BOT_CORRELATION_ROTATION_WINDOW` (default `10`): Observation window in seconds (5–600).
+- `BOT_CORRELATION_ROTATION_MIN_IPS` (default `12`): Minimum distinct IPs (3–64).
+- `BOT_CORRELATION_ROTATION_MIN_REQUESTS` (default `15`): Minimum requests (1–1000000).
+- `BOT_CORRELATION_ROTATION_MIN_IP_RATIO` (default `85`): Minimum distinct IP to request ratio in percent (1–100).
 
 ## Monitoring
 
