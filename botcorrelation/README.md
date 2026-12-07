@@ -5,7 +5,7 @@
 ```mermaid
 flowchart TD
     accTitle: Distributed bot correlation
-    accDescr: Requests are correlated locally and only repeated distributed route bursts can trigger a denial.
+    accDescr: Requests are correlated locally and only corroborated distributed bursts can trigger a denial.
     client([Client]) --> checks["Whitelist and service configuration"]
     checks --> correlation["Correlate user agent, IPs and request rate"]
     correlation <--> state[("Bounded shared memory")]
@@ -19,7 +19,7 @@ flowchart TD
     class deny deny;
 ```
 
-Version 4.1 detection engine. Detect distributed automated traffic using exact user-agent correlation within each BunkerWeb service. No session identifiers, cookies, query parameters, HTTP response status codes or application-specific paths are required. The collection manifest retains version 1.14.
+Version 4.2 detection engine. Detect distributed automated traffic using exact user-agent correlation within each BunkerWeb service. No session identifiers, cookies, query parameters, HTTP response status codes or application-specific paths are required. The collection manifest retains version 1.14.
 
 ## Setup
 
@@ -40,34 +40,41 @@ Place the plugin after the whitelist in the configured access order if earlier o
 
 The short window counts requests and distinct IPs per exact user agent and service. The optional long window independently observes sustained traffic and is report-only. Identical user agents alone are not evidence of malicious activity. Short-window group bursts are reported when both configured thresholds are reached.
 
-Blocking also requires the same thresholds on the exact normalized path and HTTP method, repeated requests from at least the minimum number of IPs on that route, and repeated requests by the current client. No group-wide bans or cached blocking verdicts are used. Denial requires both plugin and core security modes to be block. Popular endpoints can still produce false positives; tune thresholds in detect mode first.
+The original route-based blocking detector also requires the same thresholds on the exact normalized path and HTTP method, repeated requests from at least the minimum number of IPs on that route, and repeated requests by the current client. No group-wide bans or cached blocking verdicts are used. Denial requires both plugin and core security modes to be block. Popular endpoints can still produce false positives; tune thresholds in detect mode first.
 
 Rolling request totals use bounded time buckets and discard the oldest partial bucket conservatively. Each group tracks at most 64 IPs and up to the configured repeat count of timestamps per IP. Excess clients contribute to request totals but not distinct or repeated IP counts. Failed writes or lock contention cannot authorize a denial.
 
 ## Settings
 
-- `USE_BOT_CORRELATION` (default `no`): Enable distributed bot correlation.
-- `BOT_CORRELATION_MODE` (default `detect`): Detect only or block corroborated distributed request bursts.
-- `BOT_CORRELATION_WINDOW` (default `10`): Sliding window in seconds (5–600).
-- `BOT_CORRELATION_MIN_IPS` (default `5`): Distinct IP threshold (3–64).
-- `BOT_CORRELATION_OBSERVE_SLOW` (default `yes`): Observe sustained distributed user-agent traffic; report only.
-- `BOT_CORRELATION_SLOW_WINDOW` (default `600`): Long observation window in seconds (60–3600).
-- `BOT_CORRELATION_HEARTBEAT` (default `60`): Timer-based status interval in seconds (0 disables, otherwise 10–3600).
-- `BOT_CORRELATION_PERF_SAMPLE` (default `10`): Measure CPU time for every Nth analyzed request per worker (0 disables, 1 measures all).
-- `BOT_CORRELATION_MIN_REQUESTS` (default `100`): Minimum group and route requests in the short window (1–1000000).
-- `BOT_CORRELATION_MIN_REPEATS` (default `3`): Minimum repeated requests per IP on the same route (2–10).
-- `BOT_CORRELATION_SLOW_MIN_IPS` (default `10`): Distinct IP threshold for sustained observation (3–64).
-- `BOT_CORRELATION_SLOW_MIN_REQUESTS` (default `1000`): Minimum sustained requests (1–1000000).
+| Setting                                 | Default  | Context   | Multiple | Description                                                                                 |
+| --------------------------------------- | -------- | --------- | -------- | ------------------------------------------------------------------------------------------- |
+| `USE_BOT_CORRELATION`                   | `no`     | multisite | no       | Enable distributed bot correlation.                                                         |
+| `BOT_CORRELATION_MODE`                  | `detect` | multisite | no       | Detect only or block corroborated distributed request bursts.                               |
+| `BOT_CORRELATION_WINDOW`                | `10`     | multisite | no       | Sliding window in seconds (5–600).                                                          |
+| `BOT_CORRELATION_MIN_IPS`               | `5`      | multisite | no       | Distinct IP threshold (3–64).                                                               |
+| `BOT_CORRELATION_OBSERVE_SLOW`          | `yes`    | multisite | no       | Observe sustained distributed user-agent traffic; report only.                              |
+| `BOT_CORRELATION_SLOW_WINDOW`           | `600`    | multisite | no       | Long observation window in seconds (60–3600).                                               |
+| `BOT_CORRELATION_HEARTBEAT`             | `60`     | multisite | no       | Timer-based status interval in seconds (0 disables, otherwise 10–3600).                     |
+| `BOT_CORRELATION_PERF_SAMPLE`           | `10`     | multisite | no       | Measure CPU time for every Nth analyzed request per worker (0 disables, 1 measures all).    |
+| `BOT_CORRELATION_MIN_REQUESTS`          | `100`    | multisite | no       | Minimum group and route requests in the short window (1–1000000).                           |
+| `BOT_CORRELATION_MIN_REPEATS`           | `3`      | multisite | no       | Minimum repeated requests per IP on the same route (2–10).                                  |
+| `BOT_CORRELATION_SLOW_MIN_IPS`          | `10`     | multisite | no       | Distinct IP threshold for sustained observation (3–64).                                     |
+| `BOT_CORRELATION_SLOW_MIN_REQUESTS`     | `1000`   | multisite | no       | Minimum sustained requests (1–1000000).                                                     |
+| `BOT_CORRELATION_OBSERVE_ROTATION`      | `yes`    | multisite | no       | Observe highly distributed application bursts.                                              |
+| `BOT_CORRELATION_ROTATION_WINDOW`       | `10`     | multisite | no       | Observation window in seconds (5–600).                                                      |
+| `BOT_CORRELATION_ROTATION_MIN_IPS`      | `12`     | multisite | no       | Minimum distinct IPs (3–64).                                                                |
+| `BOT_CORRELATION_ROTATION_MIN_REQUESTS` | `15`     | multisite | no       | Minimum requests (1–1000000).                                                               |
+| `BOT_CORRELATION_ROTATION_MIN_IP_RATIO` | `85`     | multisite | no       | Minimum distinct IP to request ratio in percent (1–100).                                    |
+| `BOT_CORRELATION_BLOCK_ROTATION`        | `no`     | multisite | no       | Allow corroborated resource rotation to block in block mode; requires rotation observation. |
+| `BOT_CORRELATION_ROTATION_CONFIRM_IPS`  | `5`      | multisite | no       | Minimum distinct resource IPs sharing a normalized referring page (3–64).                   |
 
-## IP rotation observation (4.1)
+## IP rotation detection (4.2)
 
-Enabled by default with `BOT_CORRELATION_OBSERVE_ROTATION=yes`. The detector groups exact user agents by service and generic first URL path segment (optional `/apps_ext/` prefix removed). It ignores matrix parameters and query strings and does not inspect session identifiers or HTTP status codes. The default thresholds are 15 requests, 12 distinct IPs and an IP/request ratio of at least 85% in 10 seconds. Evidence is bounded to 64 distinct IPs, so high-volume ratios may be underestimated. Reports are rate-limited per group and window. The existing blocking predicate is unchanged, even in block mode. The extra shared-memory operation may increase CPU time and contention. Disable the detector if needed.
+Rotation observation is enabled by default. It groups requests by service, exact user agent and generic first URL path segment. The defaults remain 15 requests, 12 distinct IPs and at least 85% distinct IPs per request within 10 seconds.
 
-- `BOT_CORRELATION_OBSERVE_ROTATION` (default `yes`): Observe highly distributed application bursts; never blocks by itself.
-- `BOT_CORRELATION_ROTATION_WINDOW` (default `10`): Observation window in seconds (5–600).
-- `BOT_CORRELATION_ROTATION_MIN_IPS` (default `12`): Minimum distinct IPs (3–64).
-- `BOT_CORRELATION_ROTATION_MIN_REQUESTS` (default `15`): Minimum requests (1–1000000).
-- `BOT_CORRELATION_ROTATION_MIN_IP_RATIO` (default `85`): Minimum distinct IP to request ratio in percent (1–100).
+Optional active blocking requires `BOT_CORRELATION_BLOCK_ROTATION=yes`, observation enabled, plugin block mode and core block mode. A qualifying application burst alone is insufficient. The current request must be a JS or CSS resource with an HTTP(S) referring page in the same application, and at least five distinct IPs must have requested resources with the same normalized referring page within the same window and IP ratio threshold. Query strings, fragments and matrix parameters are excluded; the referer authority and normalized path are hashed, not stored verbatim. Referers can be spoofed and popular pages may have legitimate concurrent visits. This is a conservative heuristic, not proof of automation. No session identifiers are inspected and no user-agent-wide ban is created. Requests without corroboration remain observation-only. The existing route-based blocking predicate is unchanged.
+
+Start with plugin detect mode and rotation blocking enabled to see shadow decisions. After reviewing false positives, switch to block mode. Rotation blocking is off by default. Evidence is bounded to 64 distinct IPs; failed evidence writes cannot authorize rotation denial. Additional confirmation tracking may increase CPU time and contention.
 
 ## Monitoring
 

@@ -44,12 +44,13 @@ function M.update(state, ip, now, window, cap, repeats)
 			repeated = repeated + 1
 		end
 	end
-	return state, {
-		requests = requests,
-		ips = distinct,
-		repeated = repeated,
-		client_repeated = state.ips[ip] ~= nil and #state.ips[ip] >= repeats,
-	}
+	return state,
+		{
+			requests = requests,
+			ips = distinct,
+			repeated = repeated,
+			client_repeated = state.ips[ip] ~= nil and #state.ips[ip] >= repeats,
+		}
 end
 
 function M.qualifies(stats, min_ips, min_requests)
@@ -76,6 +77,34 @@ end
 
 function M.rotation(stats, min_ips, min_requests, min_ratio)
 	return M.qualifies(stats, min_ips, min_requests) and stats.ips * 100 >= min_ratio * stats.requests
+end
+
+-- Only static resource requests with an HTTP(S) referer in the same application.
+-- Strip query, fragment and matrix parameters generically; never inspect session IDs.
+function M.resource_referer(path, referer)
+	if not path or not referer or #referer > 8192 or #path > 4096 then
+		return nil
+	end
+	local extension = path:lower():match("%.([a-z0-9]+)$")
+	if extension ~= "js" and extension ~= "css" then
+		return nil
+	end
+	local authority, refpath = referer:match("^https?://([^/%?#]+)(/[^?#]*)")
+	if not authority or not refpath then
+		return nil
+	end
+	refpath = refpath:gsub(";[^/]*", "")
+	refpath = refpath:gsub("^/apps_ext/", "/")
+	local app = M.application(path)
+	if not app or app == "" or M.application(refpath) ~= app then
+		return nil
+	end
+	return authority:lower() .. refpath
+end
+
+function M.rotation_blockable(stats, confirmation, min_ips, min_requests, min_ratio, confirm_ips)
+	return M.rotation(stats, min_ips, min_requests, min_ratio)
+		and M.rotation(confirmation, confirm_ips, confirm_ips, min_ratio)
 end
 
 return M

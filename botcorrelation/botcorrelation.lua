@@ -83,6 +83,7 @@ function bot:config()
 		rotation_ips = number(v.BOT_CORRELATION_ROTATION_MIN_IPS, 12, 3, 64),
 		rotation_requests = number(v.BOT_CORRELATION_ROTATION_MIN_REQUESTS, 15, 1, 1000000),
 		rotation_ratio = number(v.BOT_CORRELATION_ROTATION_MIN_IP_RATIO, 85, 1, 100),
+		rotation_confirm_ips = number(v.BOT_CORRELATION_ROTATION_CONFIRM_IPS, 5, 3, 64),
 		slow = number(v.BOT_CORRELATION_SLOW_WINDOW, 600, 60, 3600),
 		slow_ips = number(v.BOT_CORRELATION_SLOW_MIN_IPS, 10, 3, 64),
 		slow_requests = number(v.BOT_CORRELATION_SLOW_MIN_REQUESTS, 1000, 1, 1000000),
@@ -104,12 +105,20 @@ function bot:request_data()
 	local path = ngx.var.uri
 	local method = ngx.req.get_method()
 	local app = self.variables.BOT_CORRELATION_OBSERVE_ROTATION == "yes" and engine.application(path) or nil
+	local confirmation
+	if app and self.variables.BOT_CORRELATION_BLOCK_ROTATION == "yes" then
+		local referer = engine.resource_referer(path, ngx.var.http_referer)
+		if referer then
+			confirmation = digest(secret, "v42-confirm", service, ua, app, referer)
+		end
+	end
 	return {
 		dict = dict,
 		ip = digest(secret, "ip", ip),
 		group = digest(secret, "v4-group", service, ua),
 		rotation = app and digest(secret, "v41-rotation", service, ua, app) or nil,
 		application = app and app:gsub("[%c]", "?"):sub(1, 128) or nil,
+		confirmation = confirmation,
 		route = path and #path <= 4096 and digest(secret, "v4-route", service, ua, method, path) or nil,
 		ua = ua:gsub("[%c]", "?"):sub(1, 256),
 	}
@@ -189,17 +198,24 @@ function bot:access()
 			report_event(self, d, key, slow, cfg.slow, "distributed_user_agent_sustained")
 		end
 	end
-	-- Observation only: this branch cannot affect the denial predicate.
+	local rotation_evidence, confirmation_evidence
+	-- Corroboration is scoped to resource requests sharing an exact referring page.
 	if d.rotation then
 		local key = d.rotation .. ":" .. cfg.rotation_window
 		local stats = observe(key, cfg.rotation_window, 2)
+		if d.confirmation then
+			local confirmation_key = d.confirmation .. ":" .. cfg.rotation_window
+			confirmation_evidence = observe(confirmation_key, cfg.rotation_window, 2)
+		end
+		rotation_evidence = stats
 		if engine.rotation(stats, cfg.rotation_ips, cfg.rotation_requests, cfg.rotation_ratio) then
 			suspicious = true
 			if d.dict:safe_add("report:" .. key, true, cfg.rotation_window) then
 				self.logger:log(
 					ngx.WARN,
 					string.format(
-						"reason=distributed_ip_rotation_observation application=%s ips=%d requests=%d ip_ratio=%.1f window=%ds user_agent=%s",
+						"reason=distributed_ip_rotation_observation application=%s ips=%d requests=%d"
+							.. " ip_ratio=%.1f window=%ds user_agent=%s",
 						d.application,
 						stats.ips,
 						stats.requests,
@@ -211,11 +227,38 @@ function bot:access()
 			end
 		end
 	end
-	local eligible = engine.blockable(group, route, cfg.min_ips, cfg.min_requests)
-		and utils.get_security_mode(self.ctx) == "block"
+	local rotation_eligible = self.variables.BOT_CORRELATION_BLOCK_ROTATION == "yes"
+		and engine.rotation_blockable(
+			rotation_evidence,
+			confirmation_evidence,
+			cfg.rotation_ips,
+			cfg.rotation_requests,
+			cfg.rotation_ratio,
+			cfg.rotation_confirm_ips
+		)
+	local route_eligible = engine.blockable(group, route, cfg.min_ips, cfg.min_requests)
+	local eligible = (route_eligible or rotation_eligible) and utils.get_security_mode(self.ctx) == "block"
 	local blocked = eligible and self.variables.BOT_CORRELATION_MODE == "block"
 	monitor.finish(service, started, group ~= nil, suspicious, eligible, blocked, contention, storage)
-	if eligible then
+	if eligible and rotation_eligible and not route_eligible then
+		local reason = blocked and "blocked=true" or "shadow_would_block=true"
+		local key = "decision:" .. d.confirmation .. ":" .. cfg.rotation_window .. ":" .. reason
+		if d.dict:safe_add(key, true, cfg.rotation_window) then
+			self.logger:log(
+				ngx.WARN,
+				string.format(
+					"%s reason=distributed_ip_rotation application=%s ips=%d requests=%d"
+						.. " confirmed_ips=%d user_agent=%s",
+					reason,
+					d.application,
+					rotation_evidence.ips,
+					rotation_evidence.requests,
+					confirmation_evidence.ips,
+					d.ua
+				)
+			)
+		end
+	elseif eligible then
 		local reason = blocked and "blocked=true" or "shadow_would_block=true"
 		local key = "decision:" .. d.route .. suffix .. ":" .. reason
 		if d.dict:safe_add(key, true, cfg.window) then
@@ -231,6 +274,20 @@ function bot:access()
 				)
 			)
 		end
+	end
+	if blocked and rotation_eligible and not route_eligible then
+		return self:ret(
+			true,
+			"distributed IP rotation",
+			429,
+			nil,
+			{
+				requests = rotation_evidence.requests,
+				unique_ips = rotation_evidence.ips,
+				confirmed_ips = confirmation_evidence.ips,
+				reason = "distributed_ip_rotation",
+			}
+		)
 	end
 	if blocked then
 		return self:ret(

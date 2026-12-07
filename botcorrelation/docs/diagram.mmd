@@ -1,6 +1,6 @@
 flowchart TD
     accTitle: Distributed bot correlation
-    accDescr: Requests are correlated locally and only repeated distributed route bursts can trigger a denial.
+    accDescr: Requests are correlated locally and only corroborated distributed bursts can trigger a denial.
     client([Client]) --> checks["Whitelist and service configuration"]
     checks --> correlation["Correlate user agent, IPs and request rate"]
     correlation <--> state[("Bounded shared memory")]

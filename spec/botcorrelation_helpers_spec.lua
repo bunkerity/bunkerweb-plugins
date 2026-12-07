@@ -115,4 +115,35 @@ describe("botcorrelation v4 helpers", function()
 		assert.is_true(e.blockable(stats, stats, 5, 100))
 		assert.is_false(e.rotation(stats, 12, 15, 85))
 	end)
+
+	it("requires resource corroboration before blocking IP rotation", function()
+		local stats = { ips = 15, requests = 15 }
+		assert.is_false(e.rotation_blockable(stats, nil, 12, 15, 85, 5))
+		assert.is_false(e.rotation_blockable(stats, { ips = 4, requests = 4 }, 12, 15, 85, 5))
+		assert.is_false(e.rotation_blockable(stats, { ips = 5, requests = 10 }, 12, 15, 85, 5))
+		assert.is_true(e.rotation_blockable(stats, { ips = 5, requests = 5 }, 12, 15, 85, 5))
+		assert.is_false(e.rotation_blockable({ ips = 10, requests = 15 }, stats, 12, 15, 85, 5))
+	end)
+
+	it("only corroborates resources with a same-application referring page", function()
+		local page = "https://example.org/apps_ext/calendar/page;param=value?0#fragment"
+		assert.equals("example.org/calendar/page", e.resource_referer("/calendar/a.js", page))
+		assert.equals("example.org/calendar/page", e.resource_referer("/calendar/a.css", page))
+		assert.is_nil(e.resource_referer("/calendar/page", page))
+		assert.is_nil(e.resource_referer("/other/a.js", page))
+		assert.is_nil(e.resource_referer("/calendar/a.js", nil))
+		assert.is_nil(e.resource_referer("/calendar/a.js", "not-a-url"))
+	end)
+
+	it("expires resource corroboration in the rolling window", function()
+		local state, stats
+		for i = 1, 5 do
+			state, stats = e.update(state, tostring(i), 100, 10, 64, 2)
+		end
+		local group = { ips = 15, requests = 15 }
+		assert.is_true(e.rotation_blockable(group, stats, 12, 15, 85, 5))
+		local _
+		_, stats = e.update(state, "new", 110, 10, 64, 2)
+		assert.is_false(e.rotation_blockable(group, stats, 12, 15, 85, 5))
+	end)
 end)
