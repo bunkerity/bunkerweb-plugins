@@ -34,9 +34,10 @@ local split_headers = helpers.split_headers
 
 local LOCATIONS_KEY = "plugin_authentik_locations"
 
--- "o" keeps the compiled pattern in the worker.
+-- "o" keeps the compiled pattern in the worker, "j" makes a pathological one ten times cheaper.
+-- nginx caps the length of a URI and PCRE the work of a match: past it, the request is protected.
 local function cached_match(subject, pattern, options)
-	return re_match(subject, pattern, "o" .. options)
+	return re_match(subject, pattern, "jo" .. options)
 end
 
 function authentik:initialize(ctx)
@@ -279,7 +280,7 @@ function authentik:api()
 		if too_slow then
 			return nil, "too slow"
 		end
-		return re_match(subject, pattern, options)
+		return re_match(subject, pattern, "j" .. options)
 	end)
 	if too_slow then
 		return self:ret(true, { error = "These regexes are too slow: simplify them or test fewer URIs" }, HTTP_OK)

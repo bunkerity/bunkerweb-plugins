@@ -275,7 +275,7 @@ function _M.dry_run(payload, regex_match)
 		return nil, "rules and uris must be lists"
 	end
 	if payload.outpost_path ~= nil and not is_short_string(payload.outpost_path) then
-		return nil, "outpost_path must be a string of at most " .. MAX_LENGTH .. " characters"
+		return nil, "outpost_path must be a string of at most " .. MAX_LENGTH .. " bytes"
 	end
 	if #payload.uris == 0 then
 		return nil, "at least one URI is required"
@@ -286,7 +286,7 @@ function _M.dry_run(payload, regex_match)
 	local entries = {}
 	for _, rule in ipairs(payload.rules) do
 		if type(rule) ~= "table" or not is_short_string(rule.url) or type(rule.protect) ~= "boolean" then
-			return nil, "a rule needs a url of at most " .. MAX_LENGTH .. " characters and a boolean protect"
+			return nil, "a rule needs a url of at most " .. MAX_LENGTH .. " bytes and a boolean protect"
 		end
 		if rule.url ~= "" then
 			entries[#entries + 1] = { url = rule.url, protect = rule.protect }
@@ -297,7 +297,7 @@ function _M.dry_run(payload, regex_match)
 	local results = {}
 	for _, uri in ipairs(payload.uris) do
 		if not is_short_string(uri) or sub(uri, 1, 1) ~= "/" then
-			return nil, "a URI must start with / and hold at most " .. MAX_LENGTH .. " characters"
+			return nil, "a URI must start with / and hold at most " .. MAX_LENGTH .. " bytes"
 		end
 		local protect, reason, url
 		local path, above_root = _M.normalize_uri(uri)
