@@ -42,6 +42,12 @@ set services = data.get("services", []) %}
         Changes here are not saved. Once a rule does what you want, copy it to
         the service settings.
       </p>
+      <p id="authentik-shared" class="small text-muted mt-2 mb-0 d-none">
+        <span class="badge bg-label-secondary">Global</span>
+        This number is also set for all services. To close the location on one
+        service, turn on Protect there: leaving the rule out keeps the global
+        one.
+      </p>
     </div>
   </div>
   <div class="col-12 col-lg-6">
@@ -86,6 +92,9 @@ set services = data.get("services", []) %}
       spellcheck="false"
       data-url
     />
+    <span class="badge bg-label-secondary flex-shrink-0 d-none" data-shared
+      >Global</span
+    >
     <div class="form-check form-switch mb-0 flex-shrink-0">
       <label class="form-check-label">
         <input
@@ -132,10 +141,13 @@ set services = data.get("services", []) %}
     const service = () => services[Number(byId("service").value)];
     const saved = () => service().rules;
 
-    function addRule({ url, protect }) {
+    function addRule({ url, protect, shared = false }) {
       const row = byId("rule").content.firstElementChild.cloneNode(true);
       row.querySelector("[data-url]").value = url;
+      row.querySelector("[data-url]").readOnly = shared;
       row.querySelector("[data-protect]").checked = protect;
+      row.querySelector("[data-shared]").classList.toggle("d-none", !shared);
+      row.querySelector("[data-remove]").classList.toggle("invisible", shared);
       rules.append(row);
       return row;
     }
@@ -143,6 +155,10 @@ set services = data.get("services", []) %}
     function showRules() {
       rules.replaceChildren();
       saved().forEach(addRule);
+      byId("shared").classList.toggle(
+        "d-none",
+        !saved().some(({ shared }) => shared),
+      );
     }
 
     function showService() {

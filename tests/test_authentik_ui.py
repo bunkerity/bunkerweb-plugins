@@ -91,7 +91,11 @@ def test_rules_are_sorted_and_inherit_global_values():
         "a.example.com_AUTHENTIK_LOCATION_URL_10": "/ten",
     }
     assert services(config) == [
-        {"name": "a.example.com", "rules": [{"url": "/inherited", "protect": False}, {"url": "/ten", "protect": True}], "outpost_path": OUTPOST}
+        {
+            "name": "a.example.com",
+            "rules": [{"url": "/inherited", "protect": False, "shared": True}, {"url": "/ten", "protect": True, "shared": False}],
+            "outpost_path": OUTPOST,
+        }
     ]
 
 
@@ -105,7 +109,7 @@ def test_a_global_exemption_never_applies_to_the_url_of_a_service():
         "a.example.com_AUTHENTIK_LOCATION_URL_5": "/admin",
         "a.example.com_AUTHENTIK_LOCATION_PROTECT_5": "no",
     }
-    assert services(config) == [{"name": "a.example.com", "rules": [{"url": "/admin", "protect": True}], "outpost_path": OUTPOST}]
+    assert services(config) == [{"name": "a.example.com", "rules": [{"url": "/admin", "protect": True, "shared": True}], "outpost_path": OUTPOST}]
 
 
 def test_single_site_config_uses_unprefixed_settings():
@@ -116,7 +120,7 @@ def test_single_site_config_uses_unprefixed_settings():
         "AUTHENTIK_LOCATION_URL": "= /health",
         "AUTHENTIK_LOCATION_PROTECT": "no",
     }
-    assert services(config) == [{"name": "a.example.com", "rules": [{"url": "= /health", "protect": False}], "outpost_path": OUTPOST}]
+    assert services(config) == [{"name": "a.example.com", "rules": [{"url": "= /health", "protect": False, "shared": False}], "outpost_path": OUTPOST}]
 
 
 def test_outpost_path_follows_the_service():

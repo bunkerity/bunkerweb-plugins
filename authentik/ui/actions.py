@@ -24,7 +24,9 @@ def _rules(config, service):
             exempt = value_of(protect_name) == "no"
             # A service URL on the number of a global exemption: see collect_entries().
             ambiguous = config.get(protect_name) == "no" and url != config.get(f"AUTHENTIK_LOCATION_URL{suffix}")
-            rules.append({"url": url, "protect": not exempt or ambiguous})
+            # Leaving a rule out of the service does not remove the global one of the same number.
+            shared = config.get("MULTISITE", "no") == "yes" and bool(config.get(f"AUTHENTIK_LOCATION_URL{suffix}"))
+            rules.append({"url": url, "protect": not exempt or ambiguous, "shared": shared})
     return rules
 
 
