@@ -66,11 +66,31 @@ describe("authentik helpers", function()
 			assert.same({ "prefix", "/api/public", "" }, parsed('"/api/public"'))
 			assert.same({ "regex", "^/api", "" }, parsed("~ '^/api'"))
 		end)
+		it("accepts spaces, and ignores the ones nginx ignores", function()
+			assert.same({ "prefix", "/my docs", "" }, parsed("/my docs"))
+			assert.same({ "regex", "^/(admin|team docs)", "" }, parsed("~  ^/(admin|team docs) "))
+		end)
 		it("keeps the original value for logs and the web UI", function()
 			assert.equals("= /health", helpers.parse_location("= /health").url)
 		end)
 		it("rejects a path that nginx could never match", function()
-			for _, url in ipairs({ "api/public", "/a?x=1", "= /a#b", "@named" }) do
+			for _, url in ipairs({
+				"api/public",
+				"/a?x=1",
+				"= /a#b",
+				"@named",
+				-- Rules are compared with the decoded, normalised URI.
+				"/my%20docs",
+				"~ ^/my%20docs",
+				"//admin",
+				"/a/../admin",
+				-- A modifier glued to its value would silently become part of it.
+				"~^/admin$",
+				"^~/admin",
+				"=/admin",
+				"~",
+				"= ",
+			}) do
 				local rule, err = helpers.parse_location(url)
 				assert.is_nil(rule, url)
 				assert.is_string(err, url)
@@ -141,6 +161,8 @@ describe("authentik helpers", function()
 			assert.is_true(decide(ruleset({ "/a", false }, { "/a", true }), "/a")[1])
 			assert.is_true(decide(ruleset({ "/a", true }, { "/a", false }), "/a")[1])
 			assert.is_true(decide(ruleset({ "= /a", false }, { "= /a", true }), "/a")[1])
+			assert.is_true(decide(ruleset({ "/a", false }, { "^~ /a", true }), "/a")[1])
+			assert.same({ true, "rule", "^/a" }, decide(ruleset({ "~ ^/a", false }, { "^/a", true }), "/a"))
 		end)
 		it("passes the case-insensitive option of ~*", function()
 			decide(ruleset({ "~* png", false }), "/a.png")
@@ -167,6 +189,10 @@ describe("authentik helpers", function()
 				["/api/public/..\\admin"] = "/api/public/..%5cadmin",
 				["/api/public/%2e%2e/admin"] = "/api/public/%252e%252e/admin",
 				["/api/public/y"] = "/api/public/x/../y",
+				-- "." in a protecting regex does not match a newline.
+				["/api/public/x\n5"] = "/api/public/x%0a5",
+				-- Overlong UTF-8 for a dot, which old servers still decode.
+				["/api/public/\192\174\192\174/admin"] = "/api/public/%c0%ae%c0%ae/admin",
 			}) do
 				assert.same({ true, "suspicious", "/api/public" }, decide(rules, uri, request_uri))
 			end
@@ -212,6 +238,31 @@ describe("authentik helpers", function()
 					global_vars
 				)
 			)
+		end)
+	end)
+
+	describe("collect_entries with a number shared by a global rule", function()
+		local global_vars = { AUTHENTIK_LOCATION_URL_5 = "/open", AUTHENTIK_LOCATION_PROTECT_5 = "no" }
+
+		-- BunkerWeb hands over service values already merged with the global ones.
+		it("never applies the global exemption to the URL of a service", function()
+			assert.same(
+				{ { url = "/admin", protect = true, ambiguous = true } },
+				helpers.collect_entries(
+					{ AUTHENTIK_LOCATION_URL_5 = "/admin", AUTHENTIK_LOCATION_PROTECT_5 = "no" },
+					global_vars
+				)
+			)
+		end)
+		it("still inherits the global rule itself", function()
+			assert.same(
+				{ { url = "/open", protect = false } },
+				helpers.collect_entries(
+					{ AUTHENTIK_LOCATION_URL_5 = "/open", AUTHENTIK_LOCATION_PROTECT_5 = "no" },
+					global_vars
+				)
+			)
+			assert.same({ { url = "/open", protect = false } }, helpers.collect_entries(global_vars, global_vars))
 		end)
 	end)
 

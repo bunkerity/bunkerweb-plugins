@@ -19,7 +19,11 @@ def _rules(config, service):
     for suffix in sorted(suffixes, key=lambda suffix: int(suffix[1:] or 0)):
         url = value_of(f"AUTHENTIK_LOCATION_URL{suffix}")
         if url:
-            rules.append({"url": url, "protect": value_of(f"AUTHENTIK_LOCATION_PROTECT{suffix}") != "no"})
+            protect_name = f"AUTHENTIK_LOCATION_PROTECT{suffix}"
+            exempt = value_of(protect_name) == "no"
+            # A service URL on the number of a global exemption: see collect_entries().
+            ambiguous = config.get(protect_name) == "no" and url != config.get(f"AUTHENTIK_LOCATION_URL{suffix}")
+            rules.append({"url": url, "protect": not exempt or ambiguous})
     return rules
 
 

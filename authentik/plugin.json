@@ -29,7 +29,7 @@
       "help": "URL or regex this rule applies to, same syntax as REVERSE_PROXY_URL. Leave empty to ignore the rule.",
       "id": "authentik-location-url",
       "label": "Location URL",
-      "regex": "^$|^(?!(?:~\\*|~|\\^~|=)$)(?:(?:~\\*|~|\\^~|=) )?[^\\s;]+$",
+      "regex": "^.*$",
       "type": "text",
       "multiple": "authentik-location"
     },

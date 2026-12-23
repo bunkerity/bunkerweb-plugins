@@ -152,7 +152,9 @@ location_cases="200 /api/public/x
 302 /api/v2/users
 302 /api/public/..;/admin
 302 /api/public;/admin
-302 /api/public/%2e%2e/admin"
+302 /api/public/%2e%2e/admin
+302 /api/public/secret
+302 /api/public/x%0ay"
 echo "ℹ️ T9: location rules decide which URIs need authentik ..."
 while read -r expected uri ; do
 	code="$(docker compose exec -T client curl -s --path-as-is -o /dev/null -w "%{http_code}" -H "Host: locations.example.com" "http://bunkerweb:8080$uri" </dev/null)"
@@ -181,26 +183,32 @@ else
 	echo "❌ T11 failed ($body)" ; fail=1
 fi
 
-# T12: a rewrite from a custom configuration makes the request internal. It still needs auth.
-echo "ℹ️ T12: a rewritten request is still gated ..."
-code="$(docker compose exec -T client curl -s -o /dev/null -w "%{http_code}" -H "Host: locations.example.com" http://bunkerweb:8080/old)"
-if [ "$code" = "302" ] ; then
-	echo "✔️ T12 ok"
-else
-	echo "❌ T12 failed (/old -> $code)" ; fail=1
-fi
+# T12: a rewrite from a custom configuration makes the request internal. It still needs auth,
+# unless both the requested URI and the rewritten one are exempt (/closed ends up on an exempt
+# location). The outpost path is no way around authentik either.
+echo "ℹ️ T12: rewritten requests and the outpost path are still gated ..."
+for uri in "/old" "/closed" "/outpost.goauthentik.io/alias" "/outpost.goauthentik.io/..;/admin" ; do
+	code="$(docker compose exec -T client curl -s --path-as-is -o /dev/null -w "%{http_code}" -H "Host: locations.example.com" "http://bunkerweb:8080$uri")"
+	if [ "$code" = "302" ] ; then
+		echo "✔️ T12 ok ($uri)"
+	else
+		echo "❌ T12 failed ($uri -> $code)" ; fail=1
+	fi
+done
 
 # T15: a service inherits a global exemption and can close it. BunkerWeb discards a service
 # value equal to the plugin default, so this fails if "yes" ever becomes the default again.
 echo "ℹ️ T15: global location rules are inherited and can be closed ..."
-for case in "200 app.example.com" "302 locations.example.com" ; do
-	code="$(docker compose exec -T client curl -s -o /dev/null -w "%{http_code}" -H "Host: ${case#* }" http://bunkerweb:8080/inherited)"
-	if [ "$code" = "${case%% *}" ] ; then
-		echo "✔️ T15 ok (${case#* } -> $code)"
+while read -r expected host uri ; do
+	code="$(docker compose exec -T client curl -s -o /dev/null -w "%{http_code}" -H "Host: $host" "http://bunkerweb:8080$uri" </dev/null)"
+	if [ "$code" = "$expected" ] ; then
+		echo "✔️ T15 ok ($host$uri -> $code)"
 	else
-		echo "❌ T15 failed (${case#* } -> $code, expected ${case%% *})" ; fail=1
+		echo "❌ T15 failed ($host$uri -> $code, expected $expected)" ; fail=1
 	fi
-done
+done <<< "200 app.example.com /inherited
+302 locations.example.com /inherited
+302 noheaders.example.com /own"
 
 # The dry run behind the web UI, on BunkerWeb's internal API.
 dry_run() {
@@ -210,7 +218,7 @@ dry_run() {
 
 # T13: the dry run gives, URI by URI, the verdict T9 observed on real requests.
 echo "ℹ️ T13: the dry run agrees with real requests ..."
-rules='[{"url":"/api/public","protect":false},{"url":"= /health","protect":false},{"url":"~ ^/api/v[0-9]+/docs","protect":false},{"url":"/api/public/admin","protect":true}]'
+rules='[{"url":"/api/public","protect":false},{"url":"= /health","protect":false},{"url":"~ ^/api/v[0-9]+/docs","protect":false},{"url":"/api/public/admin","protect":true},{"url":"~ ^/api/public/(secret|team docs)","protect":true}]'
 payload="$(echo "$location_cases" | jq -Rnc --argjson rules "$rules" '{rules: $rules, uris: [inputs | split(" ")[1]]}')"
 answer="$(dry_run "$payload")"
 verdicts="$(echo "$answer" | head -n 1 | jq -r '.msg.results[] | "\(if .protect then 302 else 200 end) \(.uri)"' 2>/dev/null)"

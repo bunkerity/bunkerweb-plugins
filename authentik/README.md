@@ -228,8 +228,11 @@ AUTHENTIK_LOCATION_PROTECT_2: "yes"
 In multisite mode, a service inherits the global rules. To close a location that is
 open globally, set `AUTHENTIK_LOCATION_PROTECT_n` to `yes` on the service, with the
 same number. An empty URL is not enough: BunkerWeb ignores it and the service keeps
-the global rule. For a rule of its own, a service should use a number that no global
-rule uses.
+the global rule.
+
+For a rule of its own, a service should use a number that no global rule uses. If it
+reuses the number of a globally open location, its rule always protects, even with
+`no`, and a warning in the log names it.
 
 ## Which rule wins
 
@@ -256,11 +259,15 @@ If two rules have the same URL, the one that protects wins.
   working while Authentik is down.
 - **Ambiguous paths stay protected.** NGINX and the application may not resolve
   `/api/public/..;/admin` to the same place, so an exemption is refused when the
-  requested path contains `/..`, a backslash, a `;` or a double-encoded character.
+  requested path contains `/..`, a backslash, a `;`, a control character or a
+  double-encoded character.
   An open location called with `;jsessionid=...` therefore asks for a login.
-- **An invalid rule closes everything.** If a regex does not compile, or a path does
-  not start with `/`, all the exemptions of the service are disabled and the error
-  log names the rule: `invalid AUTHENTIK_LOCATION_URL ...`.
+- **Rules use the decoded path.** Write `/my docs`, not `/my%20docs`.
+- **An invalid rule closes everything.** If a regex does not compile, or a path is
+  encoded, does not start with `/` or contains `//`, all the exemptions of the service
+  are disabled and the error log names the rule: `invalid AUTHENTIK_LOCATION_URL ...`.
+- **With a custom `rewrite`, both URIs count.** The one the client asked for and the one
+  it is rewritten to must both be open.
 
 ## Trying rules from the web UI
 
@@ -269,7 +276,9 @@ saved rules of a service. Edit them, enter some URIs, and see which ones need
 Authentik and which rule decided. Nothing is saved: copy the rules you want to keep
 to the service settings.
 
-A BunkerWeb instance computes the answer with the code that handles real requests.
+A BunkerWeb instance computes the answer with the code that handles real requests. It
+only knows the location rules: a custom `rewrite` or a whitelisted IP is not taken into
+account.
 The page needs an administrator account, `USE_METRICS=yes` and at least one instance
 that is up.
 

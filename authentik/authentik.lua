@@ -71,7 +71,20 @@ function authentik:init()
 	end
 	local rulesets = {}
 	for server, vars in pairs(variables) do
-		local ruleset = helpers.build_ruleset(helpers.collect_entries(vars, variables["global"] or {}), cached_match)
+		local entries = helpers.collect_entries(vars, variables["global"] or {})
+		for _, entry in ipairs(entries) do
+			if entry.ambiguous then
+				self.logger:log(
+					WARN,
+					"AUTHENTIK_LOCATION_URL "
+						.. entry.url
+						.. " of "
+						.. server
+						.. " uses the number of a global exemption, protecting it : use another number"
+				)
+			end
+		end
+		local ruleset = helpers.build_ruleset(entries, cached_match)
 		if ruleset.invalid then
 			self.logger:log(
 				ERR,
@@ -79,7 +92,9 @@ function authentik:init()
 					.. ruleset.invalid
 					.. " for "
 					.. server
-					.. ", all exemptions are disabled"
+					.. " ("
+					.. ruleset.err
+					.. "), all exemptions are disabled"
 			)
 		end
 		rulesets[server] = ruleset
@@ -135,15 +150,24 @@ function authentik:access()
 	end
 
 	-- Outpost endpoints (start, callback, sign_out, ...) handle their own flow,
-	-- and the /auth/nginx subrequest must not loop into us. Pass through.
-	local uri = self.ctx.bw.uri or ngx.var.uri or ""
-	if uri == outpost_path or starts_with(uri, outpost_path .. "/") then
+	-- and the /auth/nginx subrequest must not loop into us. Pass through, but only what the
+	-- outpost really gets: not a URI rewritten to another place, nor a path that another
+	-- location could hand to an upstream reading it differently.
+	local served_uri = ngx.var.uri or ""
+	local uri = self.ctx.bw.uri or served_uri
+	local request_uri = ngx.var.request_uri or uri
+	if
+		(served_uri == outpost_path or starts_with(served_uri, outpost_path .. "/"))
+		and not helpers.is_suspicious_path(request_uri)
+	then
 		return self:ret(true, "outpost endpoint, no auth check")
 	end
 
-	-- ngx.var.uri, not ctx.bw.uri: after a rewrite only the former is the URI being served.
-	local request_uri = ngx.var.request_uri or uri
-	local protected, location = self:is_protected(ngx.var.uri or uri, request_uri)
+	-- After a rewrite, both the URI being served and the one the client asked for must be exempt.
+	local protected, location = self:is_protected(served_uri, request_uri)
+	if not protected and uri ~= served_uri then
+		protected, location = self:is_protected(uri, request_uri)
+	end
 	if not protected then
 		return self:ret(true, "location " .. location .. " is exempt from authentik")
 	end

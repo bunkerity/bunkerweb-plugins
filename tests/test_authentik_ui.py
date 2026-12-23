@@ -90,6 +90,19 @@ def test_rules_are_sorted_and_inherit_global_values():
     assert services(config) == [{"name": "a.example.com", "rules": [{"url": "/inherited", "protect": False}, {"url": "/ten", "protect": True}]}]
 
 
+def test_a_global_exemption_never_applies_to_the_url_of_a_service():
+    config = {
+        "MULTISITE": "yes",
+        "SERVER_NAME": "a.example.com",
+        "USE_AUTHENTIK": "yes",
+        "AUTHENTIK_LOCATION_URL_5": "/open",
+        "AUTHENTIK_LOCATION_PROTECT_5": "no",
+        "a.example.com_AUTHENTIK_LOCATION_URL_5": "/admin",
+        "a.example.com_AUTHENTIK_LOCATION_PROTECT_5": "no",
+    }
+    assert services(config) == [{"name": "a.example.com", "rules": [{"url": "/admin", "protect": True}]}]
+
+
 def test_single_site_config_uses_unprefixed_settings():
     config = {
         "MULTISITE": "no",

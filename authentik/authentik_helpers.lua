@@ -61,15 +61,21 @@ end
 local KINDS = { ["="] = "exact", ["^~"] = "priority", ["~"] = "regex", ["~*"] = "regex" }
 
 function _M.parse_location(url)
-	local modifier, value = match(url, "^(%S+) (.+)$")
+	local trimmed = match(url, "^%s*(.-)%s*$")
+	local modifier, value = match(trimmed, "^(%S+)%s+(.+)$")
 	local kind = KINDS[modifier or ""]
 	if not kind then
-		value = url
-		kind = (sub(url, 1, 1) == "^" or sub(url, -1) == "$") and "regex" or "prefix"
+		value = trimmed
+		if find(value, "^[~=]") or find(value, "^%^~") then
+			return nil, "a modifier needs a space and a value after it"
+		end
+		kind = (sub(value, 1, 1) == "^" or sub(value, -1) == "$") and "regex" or "prefix"
 	end
 	value = match(value, '^"(.*)"$') or match(value, "^'(.*)'$") or value
-	if kind ~= "regex" and not match(value, "^/[^?#]*$") then
-		return nil, "a path must start with / and carry no query string"
+	-- URIs are compared once decoded and normalised: written any other way, a rule would
+	-- never match and would silently protect nothing.
+	if find(value, "%%%x%x") or (kind ~= "regex" and _M.normalize_uri(value) ~= value) then
+		return nil, "write the path decoded, from its first /, without //, /../ or query string"
 	end
 	return { kind = kind, value = value, options = modifier == "~*" and "i" or "", url = url }
 end
@@ -104,7 +110,15 @@ function _M.collect_entries(vars, global_vars)
 	for _, suffix in ipairs(suffixes) do
 		local url = value_of("AUTHENTIK_LOCATION_URL" .. suffix)
 		if url ~= "" then
-			entries[#entries + 1] = { url = url, protect = value_of("AUTHENTIK_LOCATION_PROTECT" .. suffix) ~= "no" }
+			local protect_name = "AUTHENTIK_LOCATION_PROTECT" .. suffix
+			local exempt = value_of(protect_name) == "no"
+			-- BunkerWeb merges the global values into the service ones. When a service gives its
+			-- own URL to the number of a global exemption, nothing tells whether it asked for the
+			-- "no" or inherited it: protect.
+			local ambiguous = exempt
+				and global_vars[protect_name] == "no"
+				and url ~= global_vars["AUTHENTIK_LOCATION_URL" .. suffix]
+			entries[#entries + 1] = { url = url, protect = not exempt or ambiguous, ambiguous = ambiguous or nil }
 		end
 	end
 	return entries
@@ -113,7 +127,7 @@ end
 -- One bad rule marks the whole set invalid: skipping it alone could expose the very URI it
 -- was written to protect.
 function _M.build_ruleset(entries, regex_match)
-	local rules = {}
+	local rules, by_location = {}, {}
 	for _, entry in ipairs(entries) do
 		local rule, err = _M.parse_location(entry.url)
 		if rule and rule.kind == "regex" then
@@ -121,10 +135,18 @@ function _M.build_ruleset(entries, regex_match)
 			_, err = regex_match("", rule.value, rule.options)
 		end
 		if err then
-			return { rules = {}, invalid = entry.url }
+			return { rules = {}, invalid = entry.url, err = err }
 		end
 		rule.protect = entry.protect
-		rules[#rules + 1] = rule
+		-- The same location written twice is one rule, which protects if either does.
+		local location = rule.kind .. rule.options .. " " .. rule.value
+		local twin = by_location[location]
+		if not twin then
+			by_location[location] = rule
+			rules[#rules + 1] = rule
+		elseif rule.protect and not twin.protect then
+			twin.protect, twin.url = true, rule.url
+		end
 	end
 	return { rules = rules }
 end
@@ -137,10 +159,12 @@ end
 
 -- A path nginx and the upstream may not resolve to the same place: Tomcat reads /a/..;/b as
 -- /b and /a;/b as /a/b, IIS reads a backslash as a slash, and a leftover %XX may be decoded
--- a second time. An exemption granted on nginx's reading would then open another URI.
+-- a second time. A control character escapes the "." of a protecting regex, and \192 or \193
+-- only occur in overlong UTF-8, which old servers read as ASCII. An exemption granted on
+-- nginx's reading would then open another URI.
 function _M.is_suspicious_path(request_uri)
 	local path = decode(match(request_uri, "^[^?]*"))
-	return find(path, "/..", 1, true) ~= nil or find(path, "[\\;]") ~= nil or find(path, "%%%x%x") ~= nil
+	return find(path, "/..", 1, true) ~= nil or find(path, "[\\;%c\192\193]") ~= nil or find(path, "%%%x%x") ~= nil
 end
 
 -- nginx's $uri for a raw request target. Real requests use ngx.var.uri; only the dry run of
@@ -162,10 +186,6 @@ function _M.normalize_uri(raw)
 	return uri
 end
 
-local function stricter(current, rule)
-	return current and current.protect and current or rule
-end
-
 -- Returns whether the request needs Authentik, why, and the URL of the rule that decided.
 function _M.decide(ruleset, uri, request_uri, regex_match)
 	if ruleset.invalid then
@@ -175,13 +195,14 @@ function _M.decide(ruleset, uri, request_uri, regex_match)
 	for _, rule in ipairs(ruleset.rules) do
 		if rule.kind == "exact" then
 			if uri == rule.value then
-				exact = stricter(exact, rule)
+				exact = rule
 			end
 		elseif rule.kind ~= "regex" and _M.starts_with(uri, rule.value) then
 			if not prefix or #rule.value > #prefix.value then
 				prefix, priority = rule, rule.kind == "priority"
 			elseif #rule.value == #prefix.value then
-				prefix, priority = stricter(prefix, rule), priority or rule.kind == "priority"
+				-- "/a" and "^~ /a": the one that protects wins.
+				prefix, priority = prefix.protect and prefix or rule, true
 			end
 		end
 	end
