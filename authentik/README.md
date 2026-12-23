@@ -326,6 +326,12 @@ handshaking to upstream` in the error log.** An HTTPS `AUTHENTIK_URL` whose
 
 # Notes
 
+- **`SECURITY_MODE=detect` does not block.** As with the other BunkerWeb checks, the login is
+  not guaranteed in that mode. Use `block`, the default, on a protected service.
+
+- **Whitelisted clients skip the login.** BunkerWeb ends its checks as soon as the
+  whitelist matches, before this plugin runs.
+
 - **Identity headers downstream (opt-in).** By default this plugin only gates
   access and forwards nothing about the user to the upstream. If your backend
   uses trusted-header authentication (Nextcloud, Grafana header-auth,
