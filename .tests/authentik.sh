@@ -142,6 +142,54 @@ else
 	echo "❌ T8 failed (Location: $loc)" ; fail=1
 fi
 
+# T9: per-location rules. Expected status of an unauthenticated request, then its URI.
+location_cases="200 /api/public/x
+200 /health
+200 /api/v2/docs
+302 /
+302 /api/public/admin
+302 /health/db
+302 /api/v2/users
+302 /api/public/..;/admin
+302 /api/public;/admin
+302 /api/public/%2e%2e/admin"
+echo "ℹ️ T9: location rules decide which URIs need authentik ..."
+while read -r expected uri ; do
+	code="$(docker compose exec -T client curl -s --path-as-is -o /dev/null -w "%{http_code}" -H "Host: locations.example.com" "http://bunkerweb:8080$uri" </dev/null)"
+	if [ "$code" = "$expected" ] ; then
+		echo "✔️ T9 ok ($uri -> $code)"
+	else
+		echo "❌ T9 failed ($uri -> $code, expected $expected)" ; fail=1
+	fi
+done <<< "$location_cases"
+
+# T10: an exempt location is not a way to smuggle an identity to the upstream.
+echo "ℹ️ T10: spoofed identity headers are stripped on an exempt location ..."
+body="$(docker compose exec -T client curl -s -w "status=%{http_code}" -H "Host: locations.example.com" -H "X-authentik-username: hacker" -H "X_authentik_username: hacker" http://bunkerweb:8080/api/public/x)"
+if echo "$body" | grep -q "status=200" && ! echo "$body" | grep -q "hacker" ; then
+	echo "✔️ T10 ok"
+else
+	echo "❌ T10 failed ($body)" ; fail=1
+fi
+
+# T11: neither is a whitelisted IP, for which BunkerWeb skips every later access() hook.
+echo "ℹ️ T11: spoofed identity headers are stripped for a whitelisted client ..."
+body="$(docker compose exec -T client curl -s -w "status=%{http_code}" -H "Host: wl.example.com" -H "X-authentik-username: hacker" http://bunkerweb:8080)"
+if echo "$body" | grep -q "status=200" && ! echo "$body" | grep -q "hacker" ; then
+	echo "✔️ T11 ok"
+else
+	echo "❌ T11 failed ($body)" ; fail=1
+fi
+
+# T12: a rewrite from a custom configuration makes the request internal. It still needs auth.
+echo "ℹ️ T12: a rewritten request is still gated ..."
+code="$(docker compose exec -T client curl -s -o /dev/null -w "%{http_code}" -H "Host: locations.example.com" http://bunkerweb:8080/old)"
+if [ "$code" = "302" ] ; then
+	echo "✔️ T12 ok"
+else
+	echo "❌ T12 failed (/old -> $code)" ; fail=1
+fi
+
 if [ "$fail" -ne 0 ] ; then
 	docker compose logs
 	docker compose down -v

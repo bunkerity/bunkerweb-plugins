@@ -21,7 +21,7 @@ services:
     environment:
       - BUNKERWEB_INSTANCES=bunkerweb
       - MULTISITE=yes
-      - SERVER_NAME=app.example.com noheaders.example.com tls.example.com
+      - SERVER_NAME=app.example.com noheaders.example.com tls.example.com locations.example.com wl.example.com
       - API_WHITELIST_IP=127.0.0.0/8 172.16.0.0/12 192.168.0.0/16
       - LOG_LEVEL=info
       - USE_BAD_BEHAVIOR=no
@@ -64,6 +64,33 @@ services:
       - tls.example.com_AUTHENTIK_URL=https://tls-outpost:9443
       - tls.example.com_AUTHENTIK_SSL_VERIFY=no
       - tls.example.com_AUTHENTIK_PASS_IDENTITY_HEADERS=no
+      # locations.example.com : per-location rules. The last one leaves PROTECT out on
+      # purpose (its default is yes), and /old is rewritten by a custom configuration.
+      - locations.example.com_USE_REVERSE_PROXY=yes
+      - locations.example.com_REVERSE_PROXY_HOST=http://echo:8080
+      - locations.example.com_REVERSE_PROXY_URL=/
+      - locations.example.com_REVERSE_PROXY_UNDERSCORES_IN_HEADERS=yes
+      - locations.example.com_USE_AUTHENTIK=yes
+      - locations.example.com_AUTHENTIK_URL=http://mock-outpost:9000
+      - locations.example.com_AUTHENTIK_SSL_VERIFY=no
+      - locations.example.com_AUTHENTIK_PASS_IDENTITY_HEADERS=yes
+      - locations.example.com_AUTHENTIK_LOCATION_URL=/api/public
+      - locations.example.com_AUTHENTIK_LOCATION_PROTECT=no
+      - locations.example.com_AUTHENTIK_LOCATION_URL_1== /health
+      - locations.example.com_AUTHENTIK_LOCATION_PROTECT_1=no
+      - locations.example.com_AUTHENTIK_LOCATION_URL_2=~ ^/api/v[0-9]+/docs
+      - locations.example.com_AUTHENTIK_LOCATION_PROTECT_2=no
+      - locations.example.com_AUTHENTIK_LOCATION_URL_3=/api/public/admin
+      - locations.example.com_CUSTOM_CONF_SERVER_HTTP_rewrite=rewrite ^/old$$ /new last;
+      # wl.example.com : the client is whitelisted, so BunkerWeb never runs authentik:access()
+      - wl.example.com_USE_REVERSE_PROXY=yes
+      - wl.example.com_REVERSE_PROXY_HOST=http://echo:8080
+      - wl.example.com_REVERSE_PROXY_URL=/
+      - wl.example.com_USE_WHITELIST=yes
+      - wl.example.com_WHITELIST_IP=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+      - wl.example.com_USE_AUTHENTIK=yes
+      - wl.example.com_AUTHENTIK_URL=http://mock-outpost:9000
+      - wl.example.com_AUTHENTIK_SSL_VERIFY=no
     networks:
       - bw-universe
 

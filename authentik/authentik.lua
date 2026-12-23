@@ -12,10 +12,11 @@ local WARN = ngx.WARN
 local HTTP_INTERNAL_SERVER_ERROR = ngx.HTTP_INTERNAL_SERVER_ERROR
 local HTTP_MOVED_TEMPORARILY = ngx.HTTP_MOVED_TEMPORARILY
 local http_new = http.new
+local re_match = ngx.re.match
 local has_variable = utils.has_variable
+local get_multiple_variables = utils.get_multiple_variables
 local tostring = tostring
 local tonumber = tonumber
-local lower = string.lower
 
 -- Pure string helpers live in a sibling module so busted can unit-test them
 -- outside OpenResty (see spec/authentik_helpers_spec.lua). BunkerWeb requires
@@ -24,6 +25,13 @@ local helpers = require("authentik/authentik_helpers")
 local starts_with = helpers.starts_with
 local rstrip_slash = helpers.rstrip_slash
 local split_headers = helpers.split_headers
+
+local LOCATIONS_KEY = "plugin_authentik_locations"
+
+-- "o" keeps the compiled pattern in the worker.
+local function cached_match(subject, pattern, options)
+	return re_match(subject, pattern, "o" .. options)
+end
 
 function authentik:initialize(ctx)
 	plugin.initialize(self, "authentik", ctx)
@@ -34,13 +42,81 @@ function authentik:is_needed()
 		return false
 	end
 	if self.is_request and (self.ctx.bw.server_name ~= "_") then
-		return self.variables["USE_AUTHENTIK"] == "yes" and not ngx_req.is_internal()
+		-- No is_internal() check: core already keeps genuine internal requests away from the
+		-- plugins. The internal requests it does hand over were only rewritten by a custom
+		-- configuration, and skipping those would let them in without authentication.
+		return self.variables["USE_AUTHENTIK"] == "yes"
 	end
 	local is_needed, err = has_variable("USE_AUTHENTIK", "yes")
 	if is_needed == nil then
 		self.logger:log(ERR, "can't check USE_AUTHENTIK variable : " .. err)
 	end
 	return is_needed
+end
+
+-- Prepare the location rules of every service. Runs once per configuration load, in the
+-- master, so the workers inherit the result.
+function authentik:init()
+	if not self:is_needed() then
+		return self:ret(true, "init not needed")
+	end
+	local variables, err = get_multiple_variables({ "AUTHENTIK_LOCATION_URL", "AUTHENTIK_LOCATION_PROTECT" })
+	if not variables then
+		return self:ret(false, err)
+	end
+	local rulesets = {}
+	for server, vars in pairs(variables) do
+		local ruleset = helpers.build_ruleset(helpers.collect_entries(vars, variables["global"] or {}), cached_match)
+		if ruleset.invalid then
+			self.logger:log(
+				ERR,
+				"invalid AUTHENTIK_LOCATION_URL "
+					.. ruleset.invalid
+					.. " for "
+					.. server
+					.. ", all exemptions are disabled"
+			)
+		end
+		rulesets[server] = ruleset
+	end
+	local ok
+	ok, err = self.internalstore:set(LOCATIONS_KEY, rulesets, nil, true)
+	if not ok then
+		return self:ret(false, "can't store location rules : " .. err)
+	end
+	return self:ret(true, "location rules loaded")
+end
+
+-- Anti-spoofing: strip EVERY client-supplied X-authentik-* request header, whatever happens
+-- to the request next. A client must never be able to inject its own identity. This can't
+-- wait for access(), which BunkerWeb skips for a whitelisted client.
+function authentik:set()
+	if not self:is_needed() then
+		return self:ret(true, "authentik not activated")
+	end
+	-- get_headers(0) lifts the default 100-header cap so a header flood can't hide an entry
+	-- past the limit.
+	for name in pairs(ngx_req.get_headers(0)) do
+		if helpers.is_identity_header(name) then
+			ngx_req.clear_header(name)
+		end
+	end
+	return self:ret(true, "client identity headers cleared")
+end
+
+-- Whether the current URI needs authentik, and the rule that decided.
+function authentik:is_protected(uri, request_uri)
+	local rulesets, err = self.internalstore:get(LOCATIONS_KEY, true)
+	local ruleset = rulesets and (rulesets[self.ctx.bw.server_name] or rulesets["global"])
+	if not ruleset then
+		self.logger:log(ERR, "can't get location rules, protecting the request : " .. tostring(err))
+		return true
+	end
+	local protect, reason, url = helpers.decide(ruleset, uri, request_uri, cached_match)
+	if reason == "regex_error" then
+		self.logger:log(ERR, "AUTHENTIK_LOCATION_URL " .. url .. " failed to match, protecting the request")
+	end
+	return protect, url
 end
 
 function authentik:access()
@@ -60,6 +136,13 @@ function authentik:access()
 		return self:ret(true, "outpost endpoint, no auth check")
 	end
 
+	-- ngx.var.uri, not ctx.bw.uri: after a rewrite only the former is the URI being served.
+	local request_uri = ngx.var.request_uri or uri
+	local protected, location = self:is_protected(ngx.var.uri or uri, request_uri)
+	if not protected then
+		return self:ret(true, "location " .. location .. " is exempt from authentik")
+	end
+
 	local upstream = rstrip_slash(self.variables["AUTHENTIK_URL"])
 	if upstream == nil or upstream == "" then
 		self.logger:log(WARN, "USE_AUTHENTIK is yes but AUTHENTIK_URL is empty, denying request")
@@ -68,7 +151,6 @@ function authentik:access()
 
 	local scheme = ngx.var.scheme
 	local host = ngx.var.http_host or ngx.var.host
-	local request_uri = ngx.var.request_uri or uri
 	local original_url = scheme .. "://" .. host .. request_uri
 
 	local headers, err = ngx_req.get_headers()
@@ -120,20 +202,9 @@ function authentik:access()
 	end
 
 	if res.status == 200 then
-		-- Anti-spoofing: strip EVERY client-supplied X-authentik-* request header
-		-- before the request reaches the upstream, regardless of whether we forward
-		-- Authentik's own. A client must never be able to inject its own identity.
-		-- get_headers(0) lifts the default 100-header cap so a header flood can't
-		-- hide an entry past the limit.
-		local in_headers = ngx_req.get_headers(0)
-		for name in pairs(in_headers) do
-			if type(name) == "string" and starts_with(lower(name), "x-authentik-") then
-				ngx_req.clear_header(name)
-			end
-		end
 		-- Optionally forward Authentik's identity headers to a trusted-header backend
 		-- (Grafana, Nextcloud, ...) so it knows who the user is. Only values from
-		-- Authentik's auth response are set; client copies were stripped above.
+		-- Authentik's auth response are set; client copies were stripped in set().
 		if self.variables["AUTHENTIK_PASS_IDENTITY_HEADERS"] == "yes" then
 			for _, h in ipairs(split_headers(self.variables["AUTHENTIK_IDENTITY_HEADERS"])) do
 				local value = res.headers[h]
