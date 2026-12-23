@@ -190,6 +190,18 @@ else
 	echo "❌ T12 failed (/old -> $code)" ; fail=1
 fi
 
+# T15: a service inherits a global exemption and can close it. BunkerWeb discards a service
+# value equal to the plugin default, so this fails if "yes" ever becomes the default again.
+echo "ℹ️ T15: global location rules are inherited and can be closed ..."
+for case in "200 app.example.com" "302 locations.example.com" ; do
+	code="$(docker compose exec -T client curl -s -o /dev/null -w "%{http_code}" -H "Host: ${case#* }" http://bunkerweb:8080/inherited)"
+	if [ "$code" = "${case%% *}" ] ; then
+		echo "✔️ T15 ok (${case#* } -> $code)"
+	else
+		echo "❌ T15 failed (${case#* } -> $code, expected ${case%% *})" ; fail=1
+	fi
+done
+
 # The dry run behind the web UI, on BunkerWeb's internal API.
 dry_run() {
 	docker compose exec -T bw-scheduler curl -s -w "\n%{http_code}" -X POST -H "Host: bwapi" -H "Content-Type: application/json" \

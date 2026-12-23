@@ -28,6 +28,9 @@ services:
       - USE_LIMIT_REQ=no
       - USE_BUNKERNET=no
       - USE_BLACKLIST=no
+      # A global location rule: every service inherits it, locations.example.com closes it.
+      - AUTHENTIK_LOCATION_URL_50=/inherited
+      - AUTHENTIK_LOCATION_PROTECT_50=no
       - USE_GREYLIST=no
       - USE_WHITELIST=no
       - USE_MODSECURITY=no
@@ -65,7 +68,7 @@ services:
       - tls.example.com_AUTHENTIK_SSL_VERIFY=no
       - tls.example.com_AUTHENTIK_PASS_IDENTITY_HEADERS=no
       # locations.example.com : per-location rules. The last one leaves PROTECT out on
-      # purpose (its default is yes), and /old is rewritten by a custom configuration.
+      # purpose (it protects by default), and /old is rewritten by a custom configuration.
       - locations.example.com_USE_REVERSE_PROXY=yes
       - locations.example.com_REVERSE_PROXY_HOST=http://echo:8080
       - locations.example.com_REVERSE_PROXY_URL=/
@@ -81,6 +84,7 @@ services:
       - locations.example.com_AUTHENTIK_LOCATION_URL_2=~ ^/api/v[0-9]+/docs
       - locations.example.com_AUTHENTIK_LOCATION_PROTECT_2=no
       - locations.example.com_AUTHENTIK_LOCATION_URL_3=/api/public/admin
+      - locations.example.com_AUTHENTIK_LOCATION_PROTECT_50=yes
       - locations.example.com_CUSTOM_CONF_SERVER_HTTP_rewrite=rewrite ^/old$$ /new last;
       # wl.example.com : the client is whitelisted, so BunkerWeb never runs authentik:access()
       - wl.example.com_USE_REVERSE_PROXY=yes

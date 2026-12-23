@@ -35,12 +35,13 @@
     },
     "AUTHENTIK_LOCATION_PROTECT": {
       "context": "multisite",
-      "default": "yes",
-      "help": "Require Authentik on this location. Set to no to let it through; URIs that match no rule are always protected.",
+      "default": "default",
+      "help": "Set to yes to require Authentik on this location, or to no to let it through. With default, a service follows the global rule, and the location is protected if there is none.",
       "id": "authentik-location-protect",
       "label": "Protect with Authentik",
-      "regex": "^(yes|no)$",
-      "type": "check",
+      "regex": "^(default|yes|no)$",
+      "type": "select",
+      "select": ["default", "yes", "no"],
       "multiple": "authentik-location"
     },
     "AUTHENTIK_OUTPOST_PATH": {

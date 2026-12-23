@@ -75,7 +75,7 @@ function _M.parse_location(url)
 end
 
 -- The rules of one service, ordered by number. A service inherits every global value it does
--- not set itself, and drops an inherited rule by setting its URL to an empty value.
+-- not set itself. Anything but an explicit "no" protects.
 function _M.collect_entries(vars, global_vars)
 	local function value_of(name)
 		local value = vars[name]
