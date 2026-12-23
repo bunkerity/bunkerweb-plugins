@@ -21,13 +21,17 @@ services:
     environment:
       - BUNKERWEB_INSTANCES=bunkerweb
       - MULTISITE=yes
-      - SERVER_NAME=app.example.com noheaders.example.com tls.example.com
+      - SERVER_NAME=app.example.com noheaders.example.com tls.example.com locations.example.com wl.example.com
       - API_WHITELIST_IP=127.0.0.0/8 172.16.0.0/12 192.168.0.0/16
       - LOG_LEVEL=info
       - USE_BAD_BEHAVIOR=no
       - USE_LIMIT_REQ=no
       - USE_BUNKERNET=no
       - USE_BLACKLIST=no
+      # A global location rule: every service inherits it, locations.example.com closes it,
+      # noheaders.example.com reuses the number for a rule of its own.
+      - AUTHENTIK_LOCATION_URL_50=/inherited
+      - AUTHENTIK_LOCATION_PROTECT_50=no
       - USE_GREYLIST=no
       - USE_WHITELIST=no
       - USE_MODSECURITY=no
@@ -54,6 +58,7 @@ services:
       - noheaders.example.com_AUTHENTIK_URL=http://mock-outpost:9000/
       - noheaders.example.com_AUTHENTIK_SSL_VERIFY=no
       - noheaders.example.com_AUTHENTIK_PASS_IDENTITY_HEADERS=no
+      - noheaders.example.com_AUTHENTIK_LOCATION_URL_50=/own
       # tls.example.com : HTTPS outpost behind an SNI-only front (issue #220).
       # USE_REVERSE_PROXY is what pulls in the core conf that disables SNI at
       # server level, so it has to be on for this to reproduce.
@@ -64,6 +69,41 @@ services:
       - tls.example.com_AUTHENTIK_URL=https://tls-outpost:9443
       - tls.example.com_AUTHENTIK_SSL_VERIFY=no
       - tls.example.com_AUTHENTIK_PASS_IDENTITY_HEADERS=no
+      # locations.example.com : per-location rules. The last one leaves PROTECT out on
+      # purpose (it protects by default), and a custom configuration rewrites some URIs.
+      - locations.example.com_USE_REVERSE_PROXY=yes
+      - locations.example.com_REVERSE_PROXY_HOST=http://echo:8080
+      - locations.example.com_REVERSE_PROXY_URL=/
+      - locations.example.com_REVERSE_PROXY_UNDERSCORES_IN_HEADERS=yes
+      - locations.example.com_USE_AUTHENTIK=yes
+      - locations.example.com_AUTHENTIK_URL=http://mock-outpost:9000
+      - locations.example.com_AUTHENTIK_SSL_VERIFY=no
+      - locations.example.com_AUTHENTIK_PASS_IDENTITY_HEADERS=yes
+      - locations.example.com_AUTHENTIK_LOCATION_URL=/api/public
+      - locations.example.com_AUTHENTIK_LOCATION_PROTECT=no
+      - locations.example.com_AUTHENTIK_LOCATION_URL_1== /health
+      - locations.example.com_AUTHENTIK_LOCATION_PROTECT_1=no
+      - locations.example.com_AUTHENTIK_LOCATION_URL_2=~ ^/api/v[0-9]+/docs
+      - locations.example.com_AUTHENTIK_LOCATION_PROTECT_2=no
+      - locations.example.com_AUTHENTIK_LOCATION_URL_3=/api/public/admin
+      # Not droppable: a protecting rule BunkerWeb refuses would leave its URIs open.
+      - locations.example.com_AUTHENTIK_LOCATION_URL_4=~ ^/api/public/(secret|team docs)
+      - locations.example.com_AUTHENTIK_LOCATION_PROTECT_4=yes
+      # Closes the global /inherited, inside a wider exemption: if its number alone did not keep
+      # the global URL, /inherited would open.
+      - locations.example.com_AUTHENTIK_LOCATION_PROTECT_50=yes
+      - locations.example.com_AUTHENTIK_LOCATION_URL_60=/inherit
+      - locations.example.com_AUTHENTIK_LOCATION_PROTECT_60=no
+      - locations.example.com_CUSTOM_CONF_SERVER_HTTP_rewrite=rewrite ^/old$$ /new last; rewrite ^/closed$$ /api/public/x last; rewrite ^/outpost.goauthentik.io/alias$$ /admin last;
+      # wl.example.com : the client is whitelisted, so BunkerWeb never runs authentik:access()
+      - wl.example.com_USE_REVERSE_PROXY=yes
+      - wl.example.com_REVERSE_PROXY_HOST=http://echo:8080
+      - wl.example.com_REVERSE_PROXY_URL=/
+      - wl.example.com_USE_WHITELIST=yes
+      - wl.example.com_WHITELIST_IP=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+      - wl.example.com_USE_AUTHENTIK=yes
+      - wl.example.com_AUTHENTIK_URL=http://mock-outpost:9000
+      - wl.example.com_AUTHENTIK_SSL_VERIFY=no
     networks:
       - bw-universe
 

@@ -142,6 +142,140 @@ else
 	echo "❌ T8 failed (Location: $loc)" ; fail=1
 fi
 
+# T9: per-location rules. Expected status of an unauthenticated request, then its URI.
+location_cases="200 /api/public/x
+200 /health
+200 /api/v2/docs
+200 /outpost.goauthentik.io/start
+302 /
+302 /api/public/admin
+302 /health/db
+302 /api/v2/users
+302 /api/public/..;/admin
+302 /api/public;/admin
+302 /api/public/%2e%2e/admin
+302 /api/public/secret
+302 /api/public/x%0ay"
+echo "ℹ️ T9: location rules decide which URIs need authentik ..."
+while read -r expected uri ; do
+	code="$(docker compose exec -T client curl -s --path-as-is -o /dev/null -w "%{http_code}" -H "Host: locations.example.com" "http://bunkerweb:8080$uri" </dev/null)"
+	if [ "$code" = "$expected" ] ; then
+		echo "✔️ T9 ok ($uri -> $code)"
+	else
+		echo "❌ T9 failed ($uri -> $code, expected $expected)" ; fail=1
+	fi
+done <<< "$location_cases"
+
+# T10: an exempt location is not a way to smuggle an identity to the upstream.
+echo "ℹ️ T10: spoofed identity headers are stripped on an exempt location ..."
+body="$(docker compose exec -T client curl -s -w "status=%{http_code}" -H "Host: locations.example.com" -H "X-authentik-username: hacker" -H "X_authentik_username: hacker" http://bunkerweb:8080/api/public/x)"
+if echo "$body" | grep -q "status=200" && ! echo "$body" | grep -q "hacker" ; then
+	echo "✔️ T10 ok"
+else
+	echo "❌ T10 failed ($body)" ; fail=1
+fi
+
+# T11: neither is a whitelisted IP, for which BunkerWeb skips every later access() hook.
+echo "ℹ️ T11: spoofed identity headers are stripped for a whitelisted client ..."
+body="$(docker compose exec -T client curl -s -w "status=%{http_code}" -H "Host: wl.example.com" -H "X-authentik-username: hacker" http://bunkerweb:8080)"
+if echo "$body" | grep -q "status=200" && ! echo "$body" | grep -q "hacker" ; then
+	echo "✔️ T11 ok"
+else
+	echo "❌ T11 failed ($body)" ; fail=1
+fi
+
+# T12: a rewrite from a custom configuration makes the request internal. It still needs auth,
+# unless both the requested URI and the rewritten one are exempt (/closed ends up on an exempt
+# location). The outpost path is no way around authentik either.
+echo "ℹ️ T12: rewritten requests and the outpost path are still gated ..."
+for uri in "/old" "/closed" "/outpost.goauthentik.io/alias" "/outpost.goauthentik.io/..;/admin" ; do
+	code="$(docker compose exec -T client curl -s --path-as-is -o /dev/null -w "%{http_code}" -H "Host: locations.example.com" "http://bunkerweb:8080$uri")"
+	if [ "$code" = "302" ] ; then
+		echo "✔️ T12 ok ($uri)"
+	else
+		echo "❌ T12 failed ($uri -> $code)" ; fail=1
+	fi
+done
+
+# T15: a service inherits a global exemption and can close it. BunkerWeb discards a service
+# value equal to the plugin default, so this fails if "yes" ever becomes the default again.
+echo "ℹ️ T15: global location rules are inherited and can be closed ..."
+while read -r expected host uri ; do
+	code="$(docker compose exec -T client curl -s -o /dev/null -w "%{http_code}" -H "Host: $host" "http://bunkerweb:8080$uri" </dev/null)"
+	if [ "$code" = "$expected" ] ; then
+		echo "✔️ T15 ok ($host$uri -> $code)"
+	else
+		echo "❌ T15 failed ($host$uri -> $code, expected $expected)" ; fail=1
+	fi
+done <<< "200 app.example.com /inherited
+302 locations.example.com /inherited
+200 locations.example.com /inherit-other
+302 noheaders.example.com /own"
+
+# T16: nginx picks the site from an absolute request target, not from the Host header. Authentik
+# must be asked about that same site, or access to one application would open another.
+echo "ℹ️ T16: the Host header can't point authentik at another site ..."
+location="$(docker compose exec -T client curl -s -o /dev/null -w "%{redirect_url}" --request-target http://app.example.com/secret -H "Host: noheaders.example.com" http://bunkerweb:8080)"
+if echo "$location" | grep -q "app.example.com%2Fsecret" && ! echo "$location" | grep -q "rd=.*noheaders" ; then
+	echo "✔️ T16 ok"
+else
+	echo "❌ T16 failed ($location)" ; fail=1
+fi
+
+# T18: the outpost finds the application by its host, port included. Without a Host header, or
+# with one that names another site, the name comes from the request target.
+echo "ℹ️ T18: the outpost gets the host of the site, port included ..."
+with_port="$(docker compose exec -T client curl -s -H "Host: app.example.com:8081" http://bunkerweb:8080/outpost.goauthentik.io/start)"
+no_header="$(docker compose exec -T client curl -s --http1.0 -H "Host:" --request-target http://app.example.com/outpost.goauthentik.io/start http://bunkerweb:8080)"
+other_site="$(docker compose exec -T client curl -s -H "Host: noheaders.example.com" --request-target http://app.example.com/outpost.goauthentik.io/start http://bunkerweb:8080)"
+if echo "$with_port" | grep -q "host=app.example.com:8081$" && echo "$no_header" | grep -q "host=app.example.com$" && echo "$other_site" | grep -q "host=app.example.com$" ; then
+	echo "✔️ T18 ok"
+else
+	echo "❌ T18 failed ($with_port / $no_header / $other_site)" ; fail=1
+fi
+
+# The dry run behind the web UI, on BunkerWeb's internal API.
+dry_run() {
+	docker compose exec -T bw-scheduler curl -s -m 15 -w "\n%{http_code}" -X POST -H "Host: bwapi" -H "Content-Type: application/json" \
+		-d "$1" http://bunkerweb:5000/authentik/locations </dev/null
+}
+
+# T13: the dry run gives, URI by URI, the verdict T9 observed on real requests.
+echo "ℹ️ T13: the dry run agrees with real requests ..."
+rules='[{"url":"/api/public","protect":false},{"url":"= /health","protect":false},{"url":"~ ^/api/v[0-9]+/docs","protect":false},{"url":"/api/public/admin","protect":true},{"url":"~ ^/api/public/(secret|team docs)","protect":true}]'
+payload="$(echo "$location_cases" | jq -Rnc --argjson rules "$rules" '{rules: $rules, uris: [inputs | split(" ")[1]]}')"
+answer="$(dry_run "$payload")"
+verdicts="$(echo "$answer" | head -n 1 | jq -r '.msg.results[] | "\(if .protect then 302 else 200 end) \(.uri)"' 2>/dev/null)"
+if [ "$verdicts" = "$location_cases" ] ; then
+	echo "✔️ T13 ok"
+else
+	echo "❌ T13 failed ($answer)" ; fail=1
+fi
+
+# T14: a malformed dry run is refused with a JSON answer.
+echo "ℹ️ T14: malformed dry runs are refused ..."
+long="/$(printf 'a%.0s' $(seq 1 2048))"
+for payload in 'not json' '{"rules":[],"uris":["x"]}' '{"rules":[],"uris":[]}' '{"rules":[{"url":"/a"}],"uris":["/"]}' '{"rules":"x","uris":["/"]}' "{\"rules\":[],\"uris\":[\"$long\"]}" ; do
+	answer="$(dry_run "$payload")"
+	if [ "$(echo "$answer" | tail -n 1)" = "400" ] && [ "$(echo "$answer" | head -n 1 | jq -r .status 2>/dev/null)" = "error" ] ; then
+		echo "✔️ T14 ok (${payload:0:40})"
+	else
+		echo "❌ T14 failed (${payload:0:40} -> $answer)" ; fail=1
+	fi
+done
+
+# T17: slow regexes being tried must not hold up the worker that serves real requests.
+echo "ℹ️ T17: a slow dry run gives up ..."
+payload="$(jq -nc '{rules: [{url: "~ ^/(a+)+[bc]$", protect: false}], uris: [range(100) | "/" + ("a" * 200)]}')"
+start="$(date +%s)"
+answer="$(dry_run "$payload")"
+elapsed="$(($(date +%s) - start))"
+if [ -n "$(echo "$answer" | head -n 1 | jq -r '.msg.error // empty' 2>/dev/null)" ] && [ "$elapsed" -le 8 ] ; then
+	echo "✔️ T17 ok (${elapsed}s)"
+else
+	echo "❌ T17 failed (${elapsed}s, $answer)" ; fail=1
+fi
+
 if [ "$fail" -ne 0 ] ; then
 	docker compose logs
 	docker compose down -v

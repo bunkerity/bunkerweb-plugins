@@ -23,6 +23,27 @@
       "regex": "^(https?://[^ ]+)?$",
       "type": "text"
     },
+    "AUTHENTIK_LOCATION_URL": {
+      "context": "multisite",
+      "default": "",
+      "help": "URL or regex this rule applies to, same syntax as REVERSE_PROXY_URL. Leave empty to ignore the rule.",
+      "id": "authentik-location-url",
+      "label": "Location URL",
+      "regex": "^.*$",
+      "type": "text",
+      "multiple": "authentik-location"
+    },
+    "AUTHENTIK_LOCATION_PROTECT": {
+      "context": "multisite",
+      "default": "default",
+      "help": "Set to yes to require Authentik on this location, or to no to let it through. With default, a service follows the global rule, and the location is protected if there is none.",
+      "id": "authentik-location-protect",
+      "label": "Protect with Authentik",
+      "regex": "^(default|yes|no)$",
+      "type": "select",
+      "select": ["default", "yes", "no"],
+      "multiple": "authentik-location"
+    },
     "AUTHENTIK_OUTPOST_PATH": {
       "context": "multisite",
       "default": "/outpost.goauthentik.io",

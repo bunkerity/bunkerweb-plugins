@@ -5,25 +5,30 @@
 ```mermaid
 flowchart TD
     accTitle: BunkerWeb Authentik plugin request flow
-    accDescr: A client request first passes BunkerWeb core checks, then authentik.lua calls the Authentik outpost auth endpoint. On 200 the request reaches the upstream with optional identity headers while client-supplied identity headers are stripped. On 401 or 403 the client is redirected to the Authentik SSO login.
+    accDescr: Client-supplied identity headers are stripped from every request first. The request then passes BunkerWeb core checks. If a location rule exempts its URI, it goes straight to the upstream without an identity. Otherwise authentik.lua calls the Authentik outpost auth endpoint. On 200 the request reaches the upstream with optional identity headers. On 401 or 403 the client is redirected to the Authentik SSO login.
 
     client([Client / Browser])
 
-    subgraph bw[BunkerWeb access phase]
+    subgraph bw[BunkerWeb]
         direction TB
-        core["1. Core checks first:<br/>rate limit, bad behavior, antibot,<br/>DNSBL, black / whitelist"]
-        lua["2. authentik.lua:<br/>GET AUTHENTIK_URL + /outpost.goauthentik.io/auth/nginx<br/>(forwards cookies)"]
-        core --> lua
+        strip["1. authentik.lua, set phase:<br/>strip client X-authentik-* headers"]
+        core["2. Core checks, access phase:<br/>rate limit, bad behavior, antibot,<br/>DNSBL, black / whitelist"]
+        exempt{"3. Location exempt?"}
+        lua["4. authentik.lua, access phase:<br/>GET AUTHENTIK_URL + /outpost.goauthentik.io/auth/nginx<br/>(forwards cookies)"]
+        strip --> core
+        core --> exempt
+        exempt -->|"no, or in doubt"| lua
     end
 
     verdict{"Outpost verdict"}
-    allow["Allow to upstream:<br/>forward X-authentik-* (opt-in),<br/>client X-authentik-* stripped"]
+    allow["Allow to upstream:<br/>forward X-authentik-* (opt-in)"]
     redirect["302 to /outpost.goauthentik.io/start"]
     upstream([Upstream app:<br/>reverse proxy or served files])
     outpost[["Authentik outpost:<br/>/auth/nginx, /start, /callback, /sign_out"]]
     server([Authentik server:<br/>SSO login flow])
 
-    client -->|request| core
+    client -->|request| strip
+    exempt -->|yes, no identity| upstream
     lua -.->|auth sub-request| outpost
     outpost -.->|status| verdict
     verdict -->|200| allow
@@ -40,7 +45,7 @@ flowchart TD
     class allow,upstream ok;
     class redirect deny;
     class outpost,server ak;
-    class client,core,lua app;
+    class client,strip,core,exempt,lua app;
 ```
 
 This [plugin](https://www.bunkerweb.io/latest/plugins/?utm_campaign=self&utm_source=github)
@@ -62,6 +67,10 @@ Bots and rate-limited clients get denied without ever touching Authentik.
   - [Docker / Swarm](#docker--swarm)
   - [Authentik configuration](#authentik-configuration)
   - [Verifying it works](#verifying-it-works)
+- [Protecting only some locations](#protecting-only-some-locations)
+  - [Which rule wins](#which-rule-wins)
+  - [Good to know](#good-to-know)
+  - [Trying rules from the web UI](#trying-rules-from-the-web-ui)
 - [Settings](#settings)
 - [Troubleshooting](#troubleshooting)
 - [Notes](#notes)
@@ -70,12 +79,16 @@ Bots and rate-limited clients get denied without ever touching Authentik.
 
 For a request to `https://app.example.com/something`:
 
-1. BunkerWeb's access-phase checks run (rate limit, bad behavior, antibot,
+1. Every `X-authentik-*` header sent by the client is removed, whatever happens
+   to the request next.
+2. BunkerWeb's access-phase checks run (rate limit, bad behavior, antibot,
    DNSBL, blacklist, ...). If any of them deny, the request stops here.
-2. `authentik.lua` runs. If the URI is under `AUTHENTIK_OUTPOST_PATH`
+3. `authentik.lua` runs. If the URI is under `AUTHENTIK_OUTPOST_PATH`
    (default `/outpost.goauthentik.io`), it passes through untouched - that's
    the SSO flow itself, served by the outpost.
-3. Otherwise the handler does an HTTP `GET` against
+4. If a [location rule](#protecting-only-some-locations) exempts the URI, the
+   request continues to its normal destination without contacting Authentik.
+5. Otherwise the handler does an HTTP `GET` against
    `<AUTHENTIK_URL>/outpost.goauthentik.io/auth/nginx`, forwarding the
    browser's cookies and `X-Original-URL`.
    - **200** - request continues to its normal destination (reverse proxy,
@@ -83,7 +96,7 @@ For a request to `https://app.example.com/something`:
      relayed to the client so the session refreshes correctly.
    - **401 / 403** - `302` to `<outpost_path>/start?rd=<original_url>`, which
      kicks off the SSO login.
-4. The server-level snippet (`confs/server-http/authentik.conf`) raises
+6. The server-level snippet (`confs/server-http/authentik.conf`) raises
    `proxy_buffers` / `proxy_buffer_size`, sets `port_in_redirect off`, and
    declares the `location <outpost_path>` block that proxies the SSO
    endpoints (`/auth`, `/start`, `/callback`, `/sign_out`, ...) back to the
@@ -176,19 +189,114 @@ In the Authentik admin UI:
    asset), the outpost-path skip isn't matching - double-check
    `AUTHENTIK_OUTPOST_PATH`.
 
+# Protecting only some locations
+
+By default, `USE_AUTHENTIK=yes` protects the whole site. Location rules let some
+URIs through without Authentik. A rule is a pair of settings that share a number:
+
+- `AUTHENTIK_LOCATION_URL_n` is the URL or regex the rule applies to. It takes the
+  same values as `REVERSE_PROXY_URL`, so you can copy one to the other.
+- `AUTHENTIK_LOCATION_PROTECT_n` is `no` to let the location through, or `yes` to
+  require Authentik. Left out, the location is protected.
+
+**A URI that matches no rule stays protected.** To open a few locations:
+
+```yaml
+USE_AUTHENTIK: "yes"
+AUTHENTIK_URL: "http://authentik-server:9000"
+
+AUTHENTIK_LOCATION_URL_1: "/api/public"
+AUTHENTIK_LOCATION_PROTECT_1: "no"
+AUTHENTIK_LOCATION_URL_2: "= /health"
+AUTHENTIK_LOCATION_PROTECT_2: "no"
+AUTHENTIK_LOCATION_URL_3: "~ ^/api/v[0-9]+/docs"
+AUTHENTIK_LOCATION_PROTECT_3: "no"
+# Protected again, inside an open location:
+AUTHENTIK_LOCATION_URL_4: "/api/public/admin"
+AUTHENTIK_LOCATION_PROTECT_4: "yes"
+```
+
+To do the opposite and protect a single location, open `/` first:
+
+```yaml
+AUTHENTIK_LOCATION_URL_1: "/"
+AUTHENTIK_LOCATION_PROTECT_1: "no"
+AUTHENTIK_LOCATION_URL_2: "/admin"
+AUTHENTIK_LOCATION_PROTECT_2: "yes"
+```
+
+In multisite mode, a service inherits the global rules. To close a location that is
+open globally, set `AUTHENTIK_LOCATION_PROTECT_n` to `yes` on the service, with the
+same number. An empty URL is not enough: BunkerWeb ignores it and the service keeps
+the global rule.
+
+For a rule of its own, a service should use a number that no global rule uses. If it
+reuses the number of a globally open location, its rule always protects, even with
+`no`, and a warning in the log names it.
+
+## Which rule wins
+
+The order is the one NGINX uses to pick a `location`, first match first:
+
+| Order | Syntax                                | Matches                                                                         |
+| ----- | ------------------------------------- | ------------------------------------------------------------------------------- |
+| 1     | `= /health`                           | This exact URI only.                                                            |
+| 2     | `^~ /static`                          | URIs that start with `/static`, if no longer prefix matches. Skips the regexes. |
+| 3     | `~ ^/api/v[0-9]+`, `~* \.(png\|jpg)$` | A regex, case-sensitive with `~` or not with `~*`. The lowest number wins.      |
+| 4     | `/api/public`                         | URIs that start with `/api/public`. The longest prefix wins.                    |
+
+If two rules have the same URL, the one that protects wins.
+
+## Good to know
+
+- **A prefix does not stop at a `/`.** `/api/public` also opens `/api/publicdata`,
+  as it would in NGINX. Write `/api/public/` or `~ ^/api/public(/|$)` to avoid it.
+  In a Compose file, write `$$` for each `$`.
+- **Case matters.** If your application treats `/Admin` and `/admin` as the same
+  page, protect it with `~* ^/admin`.
+- **No identity on an open location.** The upstream receives no `X-authentik-*`
+  header there, even when the user is logged in. In return, the location keeps
+  working while Authentik is down.
+- **Ambiguous paths stay protected.** NGINX and the application may not resolve
+  `/api/public/..;/admin` to the same place, so an exemption is refused when the
+  requested path contains `/..`, a backslash, a `;`, a control character or a
+  double-encoded character.
+  An open location called with `;jsessionid=...` therefore asks for a login.
+- **Rules use the decoded path.** Write `/my docs`, not `/my%20docs`.
+- **An invalid rule closes everything.** If a regex does not compile, or a path is
+  encoded, does not start with `/` or contains `//`, all the exemptions of the service
+  are disabled and the error log names the rule: `invalid AUTHENTIK_LOCATION_URL ...`.
+- **With a custom `rewrite`, both URIs count.** The one the client asked for and the one
+  it is rewritten to must both be open.
+
+## Trying rules from the web UI
+
+The Authentik plugin page (_Plugin Page_ button in the plugin's settings) loads the
+saved rules of a service. Edit them, enter some URIs, and see which ones need
+Authentik and which rule decided. Nothing is saved: copy the rules you want to keep
+to the service settings.
+
+A BunkerWeb instance computes the answer with the code that handles real requests. It
+knows the location rules and the outpost path, but not a custom `rewrite` or a
+whitelisted IP. It gives up after about a second when a regex is too slow.
+The page needs an administrator account, `USE_METRICS=yes` and at least one instance
+that is up.
+
 # Settings
 
-| Setting                           | Default                                                                                                               | Context   | Multiple | Description                                                                                            |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------ |
-| `USE_AUTHENTIK`                   | `no`                                                                                                                  | multisite | no       | Activate Authentik forward authentication for this site.                                               |
-| `AUTHENTIK_URL`                   |                                                                                                                       | multisite | no       | Base URL of the Authentik outpost; required when USE_AUTHENTIK is enabled.                             |
-| `AUTHENTIK_OUTPOST_PATH`          | `/outpost.goauthentik.io`                                                                                             | multisite | no       | Local path exposing Authentik outpost endpoints; must start with /.                                    |
-| `AUTHENTIK_SSL_VERIFY`            | `yes`                                                                                                                 | multisite | no       | Verify the Authentik outpost TLS certificate for auth checks and SSO proxying.                         |
-| `AUTHENTIK_TIMEOUT`               | `5000`                                                                                                                | global    | no       | Timeout (ms) for the Lua auth subrequest to the Authentik outpost.                                     |
-| `AUTHENTIK_PROXY_BUFFER_SIZE`     | `32k`                                                                                                                 | multisite | no       | NGINX proxy_buffer_size value for large Authentik response headers.                                    |
-| `AUTHENTIK_PROXY_BUFFERS`         | `8 16k`                                                                                                               | multisite | no       | NGINX proxy_buffers value for large Authentik response headers.                                        |
-| `AUTHENTIK_PASS_IDENTITY_HEADERS` | `no`                                                                                                                  | multisite | no       | Forward Authentik identity headers to upstreams that use trusted-header authentication.                |
-| `AUTHENTIK_IDENTITY_HEADERS`      | `X-authentik-username X-authentik-groups X-authentik-entitlements X-authentik-email X-authentik-name X-authentik-uid` | multisite | no       | Space- or comma-separated identity headers to forward when AUTHENTIK_PASS_IDENTITY_HEADERS is enabled. |
+| Setting                           | Default                                                                                                               | Context   | Multiple | Description                                                                                                                                                                    |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `USE_AUTHENTIK`                   | `no`                                                                                                                  | multisite | no       | Activate Authentik forward authentication for this site.                                                                                                                       |
+| `AUTHENTIK_URL`                   |                                                                                                                       | multisite | no       | Base URL of the Authentik outpost; required when USE_AUTHENTIK is enabled.                                                                                                     |
+| `AUTHENTIK_LOCATION_URL`          |                                                                                                                       | multisite | yes      | URL or regex this rule applies to, same syntax as REVERSE_PROXY_URL. Leave empty to ignore the rule.                                                                           |
+| `AUTHENTIK_LOCATION_PROTECT`      | `default`                                                                                                             | multisite | yes      | Set to yes to require Authentik on this location, or to no to let it through. With default, a service follows the global rule, and the location is protected if there is none. |
+| `AUTHENTIK_OUTPOST_PATH`          | `/outpost.goauthentik.io`                                                                                             | multisite | no       | Local path exposing Authentik outpost endpoints; must start with /.                                                                                                            |
+| `AUTHENTIK_SSL_VERIFY`            | `yes`                                                                                                                 | multisite | no       | Verify the Authentik outpost TLS certificate for auth checks and SSO proxying.                                                                                                 |
+| `AUTHENTIK_TIMEOUT`               | `5000`                                                                                                                | global    | no       | Timeout (ms) for the Lua auth subrequest to the Authentik outpost.                                                                                                             |
+| `AUTHENTIK_PROXY_BUFFER_SIZE`     | `32k`                                                                                                                 | multisite | no       | NGINX proxy_buffer_size value for large Authentik response headers.                                                                                                            |
+| `AUTHENTIK_PROXY_BUFFERS`         | `8 16k`                                                                                                               | multisite | no       | NGINX proxy_buffers value for large Authentik response headers.                                                                                                                |
+| `AUTHENTIK_PASS_IDENTITY_HEADERS` | `no`                                                                                                                  | multisite | no       | Forward Authentik identity headers to upstreams that use trusted-header authentication.                                                                                        |
+| `AUTHENTIK_IDENTITY_HEADERS`      | `X-authentik-username X-authentik-groups X-authentik-entitlements X-authentik-email X-authentik-name X-authentik-uid` | multisite | no       | Space- or comma-separated identity headers to forward when AUTHENTIK_PASS_IDENTITY_HEADERS is enabled.                                                                         |
 
 # Troubleshooting
 
@@ -218,6 +326,12 @@ handshaking to upstream` in the error log.** An HTTPS `AUTHENTIK_URL` whose
 
 # Notes
 
+- **`SECURITY_MODE=detect` does not block.** As with the other BunkerWeb checks, the login is
+  not guaranteed in that mode. Use `block`, the default, on a protected service.
+
+- **Whitelisted clients skip the login.** BunkerWeb ends its checks as soon as the
+  whitelist matches, before this plugin runs.
+
 - **Identity headers downstream (opt-in).** By default this plugin only gates
   access and forwards nothing about the user to the upstream. If your backend
   uses trusted-header authentication (Nextcloud, Grafana header-auth,
@@ -226,9 +340,11 @@ handshaking to upstream` in the error log.** An HTTPS `AUTHENTIK_URL` whose
   Customize the set via `AUTHENTIK_IDENTITY_HEADERS`.
 
   **Security:** _every_ client-supplied `X-authentik-*` request header is
-  stripped before the request reaches the upstream - on every gated request,
-  whether or not forwarding is enabled - so a client can never spoof an
-  identity by sending its own `X-authentik-username` (etc.). When forwarding
+  stripped before the request reaches the upstream - on every request to the
+  site, including open locations and whitelisted clients, whether or not
+  forwarding is enabled - so a client can never spoof an identity by sending
+  its own `X-authentik-username` (etc.). The underscore form
+  (`X_authentik_username`) is stripped too. When forwarding
   is enabled, only the headers Authentik actually returns are re-applied from
   the `AUTHENTIK_IDENTITY_HEADERS` list; missing ones are left absent. The
   default list matches Authentik's nginx forward-auth header set; extend it if
