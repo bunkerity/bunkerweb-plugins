@@ -53,7 +53,8 @@ def pre_render(**kwargs):
 
 
 def _short(value):
-    return isinstance(value, str) and len(value) <= MAX_LENGTH
+    # Lua counts bytes, not characters.
+    return isinstance(value, str) and len(value.encode(errors="surrogatepass")) <= MAX_LENGTH
 
 
 def _check(data):
@@ -67,11 +68,11 @@ def _check(data):
         raise ValueError(f"Test at most {MAX_ITEMS} rules and {MAX_ITEMS} URIs at a time")
     for rule in rules:
         if not isinstance(rule, dict) or not _short(rule.get("url")) or not isinstance(rule.get("protect"), bool):
-            raise ValueError(f"A rule needs a location URL of at most {MAX_LENGTH} characters")
+            raise ValueError(f"A rule needs a location URL of at most {MAX_LENGTH} bytes")
     paths = []
     for uri in uris:
         if not _short(uri):
-            raise ValueError(f"A URI holds at most {MAX_LENGTH} characters")
+            raise ValueError(f"A URI holds at most {MAX_LENGTH} bytes")
         path = re.sub(r"^https?://[^/?#]*", "", uri, flags=re.IGNORECASE)
         if path != uri and not path.startswith("/"):
             path = f"/{path}"

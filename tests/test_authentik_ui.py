@@ -146,6 +146,14 @@ def test_trial_posts_to_the_first_instance_that_answers():
     assert spare.calls == []
 
 
+def test_length_limit_counts_bytes_like_the_plugin():
+    # 1025 characters but 2049 bytes: the instance would refuse it, so say why instead of "no answer".
+    instance = FakeInstance(answered(VERDICT))
+    ret = load_actions().authentik(bw_instances_utils=FakeInstances(instance), data={"rules": RULES, "uris": ["/" + "é" * 1024]})
+    assert ret == {"status": "ko", "message": "A URI holds at most 2048 bytes"}
+    assert instance.calls == []
+
+
 def test_an_instance_that_gives_up_is_the_answer():
     # Trying the next instance would only slow that one down as well.
     slow = FakeInstance((True, {"bunkerweb": {"status": "success", "msg": {"error": "Too slow"}}}))
