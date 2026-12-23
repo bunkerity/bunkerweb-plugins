@@ -89,7 +89,11 @@ services:
       # Not droppable: a protecting rule BunkerWeb refuses would leave its URIs open.
       - locations.example.com_AUTHENTIK_LOCATION_URL_4=~ ^/api/public/(secret|team docs)
       - locations.example.com_AUTHENTIK_LOCATION_PROTECT_4=yes
+      # Closes the global /inherited, inside a wider exemption: if its number alone did not keep
+      # the global URL, /inherited would open.
       - locations.example.com_AUTHENTIK_LOCATION_PROTECT_50=yes
+      - locations.example.com_AUTHENTIK_LOCATION_URL_60=/inherit
+      - locations.example.com_AUTHENTIK_LOCATION_PROTECT_60=no
       - locations.example.com_CUSTOM_CONF_SERVER_HTTP_rewrite=rewrite ^/old$$ /new last; rewrite ^/closed$$ /api/public/x last; rewrite ^/outpost.goauthentik.io/alias$$ /admin last;
       # wl.example.com : the client is whitelisted, so BunkerWeb never runs authentik:access()
       - wl.example.com_USE_REVERSE_PROXY=yes

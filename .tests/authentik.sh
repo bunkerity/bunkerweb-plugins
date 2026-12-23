@@ -209,6 +209,7 @@ while read -r expected host uri ; do
 	fi
 done <<< "200 app.example.com /inherited
 302 locations.example.com /inherited
+200 locations.example.com /inherit-other
 302 noheaders.example.com /own"
 
 # T16: nginx picks the site from an absolute request target, not from the Host header. Authentik
@@ -221,15 +222,16 @@ else
 	echo "❌ T16 failed ($location)" ; fail=1
 fi
 
-# T18: the outpost finds the application by its host, port included. Without a Host header, the
-# name comes from the request target.
+# T18: the outpost finds the application by its host, port included. Without a Host header, or
+# with one that names another site, the name comes from the request target.
 echo "ℹ️ T18: the outpost gets the host of the site, port included ..."
 with_port="$(docker compose exec -T client curl -s -H "Host: app.example.com:8081" http://bunkerweb:8080/outpost.goauthentik.io/start)"
 no_header="$(docker compose exec -T client curl -s --http1.0 -H "Host:" --request-target http://app.example.com/outpost.goauthentik.io/start http://bunkerweb:8080)"
-if echo "$with_port" | grep -q "host=app.example.com:8081$" && echo "$no_header" | grep -q "host=app.example.com$" ; then
+other_site="$(docker compose exec -T client curl -s -H "Host: noheaders.example.com" --request-target http://app.example.com/outpost.goauthentik.io/start http://bunkerweb:8080)"
+if echo "$with_port" | grep -q "host=app.example.com:8081$" && echo "$no_header" | grep -q "host=app.example.com$" && echo "$other_site" | grep -q "host=app.example.com$" ; then
 	echo "✔️ T18 ok"
 else
-	echo "❌ T18 failed ($with_port / $no_header)" ; fail=1
+	echo "❌ T18 failed ($with_port / $no_header / $other_site)" ; fail=1
 fi
 
 # The dry run behind the web UI, on BunkerWeb's internal API.
