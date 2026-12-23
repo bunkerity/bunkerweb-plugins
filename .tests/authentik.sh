@@ -146,6 +146,7 @@ fi
 location_cases="200 /api/public/x
 200 /health
 200 /api/v2/docs
+200 /outpost.goauthentik.io/start
 302 /
 302 /api/public/admin
 302 /health/db
@@ -210,9 +211,19 @@ done <<< "200 app.example.com /inherited
 302 locations.example.com /inherited
 302 noheaders.example.com /own"
 
+# T16: nginx picks the site from an absolute request target, not from the Host header. Authentik
+# must be asked about that same site, or access to one application would open another.
+echo "ℹ️ T16: the Host header can't point authentik at another site ..."
+location="$(docker compose exec -T client curl -s -o /dev/null -w "%{redirect_url}" --request-target http://app.example.com/secret -H "Host: noheaders.example.com" http://bunkerweb:8080)"
+if echo "$location" | grep -q "app.example.com%2Fsecret" && ! echo "$location" | grep -q "rd=.*noheaders" ; then
+	echo "✔️ T16 ok"
+else
+	echo "❌ T16 failed ($location)" ; fail=1
+fi
+
 # The dry run behind the web UI, on BunkerWeb's internal API.
 dry_run() {
-	docker compose exec -T bw-scheduler curl -s -w "\n%{http_code}" -X POST -H "Host: bwapi" -H "Content-Type: application/json" \
+	docker compose exec -T bw-scheduler curl -s -m 15 -w "\n%{http_code}" -X POST -H "Host: bwapi" -H "Content-Type: application/json" \
 		-d "$1" http://bunkerweb:5000/authentik/locations </dev/null
 }
 
@@ -239,6 +250,18 @@ for payload in 'not json' '{"rules":[],"uris":["x"]}' '{"rules":[],"uris":[]}' '
 		echo "❌ T14 failed (${payload:0:40} -> $answer)" ; fail=1
 	fi
 done
+
+# T17: slow regexes being tried must not hold up the worker that serves real requests.
+echo "ℹ️ T17: a slow dry run gives up ..."
+payload="$(jq -nc '{rules: [{url: "~ ^/(a+)+[bc]$", protect: false}], uris: [range(100) | "/" + ("a" * 200)]}')"
+start="$(date +%s)"
+answer="$(dry_run "$payload")"
+elapsed="$(($(date +%s) - start))"
+if [ -n "$(echo "$answer" | head -n 1 | jq -r '.msg.error // empty' 2>/dev/null)" ] && [ "$elapsed" -le 8 ] ; then
+	echo "✔️ T17 ok (${elapsed}s)"
+else
+	echo "❌ T17 failed (${elapsed}s, $answer)" ; fail=1
+fi
 
 if [ "$fail" -ne 0 ] ; then
 	docker compose logs

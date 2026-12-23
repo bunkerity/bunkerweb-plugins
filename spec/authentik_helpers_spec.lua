@@ -285,6 +285,31 @@ describe("authentik helpers", function()
 		end)
 	end)
 
+	describe("site_host", function()
+		it("keeps the Host header, port included, when it names the site", function()
+			assert.equals("app.example.com:8443", helpers.site_host("app.example.com:8443", "app.example.com"))
+			assert.equals("App.Example.com.", helpers.site_host("App.Example.com.", "app.example.com"))
+			assert.equals("[::1]:8443", helpers.site_host("[::1]:8443", "[::1]"))
+		end)
+		it("ignores a Host header that names another site than the one served", function()
+			assert.equals("s6.example.com", helpers.site_host("s5.example.com", "s6.example.com"))
+			assert.equals("s6.example.com", helpers.site_host("s6.example.com.evil", "s6.example.com"))
+			assert.equals("s6.example.com", helpers.site_host("", "s6.example.com"))
+			assert.equals("s6.example.com", helpers.site_host(nil, "s6.example.com"))
+		end)
+	end)
+
+	describe("is_outpost_uri", function()
+		it("covers the path itself and what is below it", function()
+			assert.is_true(helpers.is_outpost_uri("/ak", "/ak", "/ak"))
+			assert.is_true(helpers.is_outpost_uri("/ak/start", "/ak/start?rd=/a;b", "/ak"))
+			assert.is_false(helpers.is_outpost_uri("/akx", "/akx", "/ak"))
+		end)
+		it("refuses a path the upstream may resolve elsewhere", function()
+			assert.is_false(helpers.is_outpost_uri("/ak/..;/admin", "/ak/..;/admin", "/ak"))
+		end)
+	end)
+
 	describe("dry_run", function()
 		local function match(subject, pattern)
 			return (subject:find(pattern))
@@ -296,6 +321,29 @@ describe("authentik helpers", function()
 				{ uri = "/api//public/x?a=1", protect = false, reason = "rule", url = "/api/public" },
 				{ uri = "/", protect = true, reason = "no_rule" },
 			}, helpers.dry_run({ rules = rules, uris = { "/api//public/x?a=1", "/" } }, match))
+		end)
+		it("knows the outpost path is always open", function()
+			local function outcome(outpost_path, uri)
+				return helpers.dry_run({ rules = {}, uris = { uri }, outpost_path = outpost_path }, match)[1].reason
+			end
+			assert.equals("outpost", outcome(nil, "/outpost.goauthentik.io/start"))
+			assert.equals("outpost", outcome("/ak/", "/ak/start"))
+			assert.equals("no_rule", outcome("/ak", "/outpost.goauthentik.io/start"))
+			assert.same(
+				{ { uri = "/ak", protect = false, reason = "outpost" } },
+				helpers.dry_run({ rules = {}, uris = { "/ak" }, outpost_path = "/ak" }, match)
+			)
+		end)
+		it("gives no verdict on a URI nginx refuses", function()
+			for _, uri in ipairs({ "/%zz", "/a%2", "/%00", "/..", "/a/../../b", "/%2e%2e/a" }) do
+				assert.same(
+					{ { uri = uri, protect = true, reason = "refused" } },
+					helpers.dry_run({ rules = { { url = "/", protect = false } }, uris = { uri } }, match)
+				)
+			end
+			for _, uri in ipairs({ "/a/..", "/a?x=%zz", "/a#%zz", "/100%25" }) do
+				assert.is_not.equals("refused", helpers.dry_run({ rules = {}, uris = { uri } }, match)[1].reason)
+			end
 		end)
 		it("names the invalid rule", function()
 			assert.same(
@@ -327,6 +375,7 @@ describe("authentik helpers", function()
 				["URI too long"] = { rules = {}, uris = { too_long } },
 				["rule not an object"] = { rules = { "x" }, uris = { "/" } },
 				["rule too long"] = { rules = { { url = too_long, protect = true } }, uris = { "/" } },
+				["outpost path not a string"] = { rules = {}, uris = { "/" }, outpost_path = 1 },
 				["protect missing"] = { rules = { { url = "/a" } }, uris = { "/" } },
 			}) do
 				local results, err = helpers.dry_run(payload, match)

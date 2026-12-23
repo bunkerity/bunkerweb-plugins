@@ -4,6 +4,7 @@ from traceback import format_exc
 
 MAX_ITEMS = 100
 MAX_LENGTH = 2048
+DEFAULT_OUTPOST_PATH = "/outpost.goauthentik.io"
 LOGGER = getLogger("UI")
 
 
@@ -36,7 +37,11 @@ def pre_render(**kwargs):
             names = names[:1]
         return {
             "services": [
-                {"name": name, "rules": _rules(config, name)}
+                {
+                    "name": name,
+                    "rules": _rules(config, name),
+                    "outpost_path": config.get(f"{name}_AUTHENTIK_OUTPOST_PATH", config.get("AUTHENTIK_OUTPOST_PATH", DEFAULT_OUTPOST_PATH)),
+                }
                 for name in names
                 if config.get(f"{name}_USE_AUTHENTIK", config.get("USE_AUTHENTIK", "no")) == "yes"
             ]
@@ -52,7 +57,7 @@ def _short(value):
 
 
 def _check(data):
-    """Return the rules and URIs to send, or raise ValueError with a message for the page."""
+    """Return the payload to send, or raise ValueError with a message for the page."""
     rules, uris = (data.get("rules"), data.get("uris")) if isinstance(data, dict) else (None, None)
     if not isinstance(rules, list) or not isinstance(uris, list):
         raise ValueError("Rules and URIs must be lists")
@@ -73,21 +78,26 @@ def _check(data):
         if not path.startswith("/"):
             raise ValueError(f"A URI must start with /: {uri}")
         paths.append(path)
-    return [{"url": rule["url"], "protect": rule["protect"]} for rule in rules], paths
+    outpost_path = data.get("outpost_path", DEFAULT_OUTPOST_PATH)
+    if not _short(outpost_path):
+        raise ValueError("The outpost path is not valid")
+    return {"rules": [{"url": rule["url"], "protect": rule["protect"]} for rule in rules], "uris": paths, "outpost_path": outpost_path}
 
 
 def authentik(**kwargs):
     """Try location rules on URIs. Nothing is saved: an instance runs the code that handles real requests."""
     try:
-        rules, uris = _check(kwargs.get("data"))
+        payload = _check(kwargs.get("data"))
     except ValueError as e:
         return {"status": "ko", "message": str(e)}
 
     for instance in kwargs["bw_instances_utils"].get_instances(status="up"):
         try:
-            ok, responses = instance.apiCaller.send_to_apis("POST", "/authentik/locations", data={"rules": rules, "uris": uris}, response=True)
+            ok, responses = instance.apiCaller.send_to_apis("POST", "/authentik/locations", data=payload, response=True)
             if ok:
                 for answer in responses.values():
+                    if "error" in answer["msg"]:
+                        return {"status": "ko", "message": answer["msg"]["error"]}
                     return {"status": "ok", "results": answer["msg"]["results"]}
         except BaseException:
             LOGGER.debug(format_exc())

@@ -18,6 +18,8 @@ local decode = cjson.decode
 local open = io.open
 local http_new = http.new
 local re_match = ngx.re.match
+local now = ngx.now
+local update_time = ngx.update_time
 local has_variable = utils.has_variable
 local get_multiple_variables = utils.get_multiple_variables
 local tostring = tostring
@@ -27,7 +29,6 @@ local tonumber = tonumber
 -- outside OpenResty (see spec/authentik_helpers_spec.lua). BunkerWeb requires
 -- plugins as "<id>/<id>", so the sibling resolves as "authentik/authentik_helpers".
 local helpers = require("authentik/authentik_helpers")
-local starts_with = helpers.starts_with
 local rstrip_slash = helpers.rstrip_slash
 local split_headers = helpers.split_headers
 
@@ -144,22 +145,13 @@ function authentik:access()
 		return self:ret(true, "authentik not activated")
 	end
 
-	local outpost_path = rstrip_slash(self.variables["AUTHENTIK_OUTPOST_PATH"])
-	if outpost_path == nil or outpost_path == "" then
-		outpost_path = "/outpost.goauthentik.io"
-	end
-
-	-- Outpost endpoints (start, callback, sign_out, ...) handle their own flow,
-	-- and the /auth/nginx subrequest must not loop into us. Pass through, but only what the
-	-- outpost really gets: not a URI rewritten to another place, nor a path that another
-	-- location could hand to an upstream reading it differently.
+	-- Outpost endpoints handle their own flow, and the /auth/nginx subrequest must not loop
+	-- into us. Judge the URI being served: one rewritten to another place is not for the outpost.
+	local outpost_path = helpers.outpost_path(self.variables["AUTHENTIK_OUTPOST_PATH"])
 	local served_uri = ngx.var.uri or ""
 	local uri = self.ctx.bw.uri or served_uri
 	local request_uri = ngx.var.request_uri or uri
-	if
-		(served_uri == outpost_path or starts_with(served_uri, outpost_path .. "/"))
-		and not helpers.is_suspicious_path(request_uri)
-	then
+	if helpers.is_outpost_uri(served_uri, request_uri, outpost_path) then
 		return self:ret(true, "outpost endpoint, no auth check")
 	end
 
@@ -179,7 +171,7 @@ function authentik:access()
 	end
 
 	local scheme = ngx.var.scheme
-	local host = ngx.var.http_host or ngx.var.host
+	local host = helpers.site_host(ngx.var.http_host, ngx.var.host)
 	local original_url = scheme .. "://" .. host .. request_uri
 
 	local headers, err = ngx_req.get_headers()
@@ -277,8 +269,21 @@ function authentik:api()
 	if not ok then
 		return self:ret(true, "request body must be JSON", HTTP_BAD_REQUEST)
 	end
-	-- No "o" option here: patterns being tried must not fill the worker's regex cache.
-	local results, err = helpers.dry_run(payload, re_match)
+	-- A slow pattern would hold up every request of this worker: give up after a second. No "o"
+	-- option either: patterns being tried must not fill the worker's regex cache.
+	update_time()
+	local deadline, too_slow = now() + 1, false
+	local results, err = helpers.dry_run(payload, function(subject, pattern, options)
+		update_time()
+		too_slow = too_slow or now() > deadline
+		if too_slow then
+			return nil, "too slow"
+		end
+		return re_match(subject, pattern, options)
+	end)
+	if too_slow then
+		return self:ret(true, { error = "These regexes are too slow: simplify them or test fewer URIs" }, HTTP_OK)
+	end
 	if not results then
 		return self:ret(true, err, HTTP_BAD_REQUEST)
 	end

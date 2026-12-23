@@ -56,6 +56,9 @@ def answered(*results):
     return True, {"bunkerweb": {"status": "success", "msg": {"results": list(results)}}}
 
 
+OUTPOST = "/outpost.goauthentik.io"
+
+
 def services(config):
     return load_actions().pre_render(db=FakeDB(config))["services"]
 
@@ -72,7 +75,7 @@ def test_services_list_only_those_using_authentik():
         "a.example.com_USE_AUTHENTIK": "yes",
         "b.example.com_USE_AUTHENTIK": "no",
     }
-    assert services(config) == [{"name": "a.example.com", "rules": []}]
+    assert services(config) == [{"name": "a.example.com", "rules": [], "outpost_path": OUTPOST}]
 
 
 def test_rules_are_sorted_and_inherit_global_values():
@@ -87,7 +90,9 @@ def test_rules_are_sorted_and_inherit_global_values():
         "a.example.com_AUTHENTIK_LOCATION_URL": "",
         "a.example.com_AUTHENTIK_LOCATION_URL_10": "/ten",
     }
-    assert services(config) == [{"name": "a.example.com", "rules": [{"url": "/inherited", "protect": False}, {"url": "/ten", "protect": True}]}]
+    assert services(config) == [
+        {"name": "a.example.com", "rules": [{"url": "/inherited", "protect": False}, {"url": "/ten", "protect": True}], "outpost_path": OUTPOST}
+    ]
 
 
 def test_a_global_exemption_never_applies_to_the_url_of_a_service():
@@ -100,7 +105,7 @@ def test_a_global_exemption_never_applies_to_the_url_of_a_service():
         "a.example.com_AUTHENTIK_LOCATION_URL_5": "/admin",
         "a.example.com_AUTHENTIK_LOCATION_PROTECT_5": "no",
     }
-    assert services(config) == [{"name": "a.example.com", "rules": [{"url": "/admin", "protect": True}]}]
+    assert services(config) == [{"name": "a.example.com", "rules": [{"url": "/admin", "protect": True}], "outpost_path": OUTPOST}]
 
 
 def test_single_site_config_uses_unprefixed_settings():
@@ -111,7 +116,18 @@ def test_single_site_config_uses_unprefixed_settings():
         "AUTHENTIK_LOCATION_URL": "= /health",
         "AUTHENTIK_LOCATION_PROTECT": "no",
     }
-    assert services(config) == [{"name": "a.example.com", "rules": [{"url": "= /health", "protect": False}]}]
+    assert services(config) == [{"name": "a.example.com", "rules": [{"url": "= /health", "protect": False}], "outpost_path": OUTPOST}]
+
+
+def test_outpost_path_follows_the_service():
+    config = {
+        "MULTISITE": "yes",
+        "SERVER_NAME": "a.example.com b.example.com",
+        "USE_AUTHENTIK": "yes",
+        "AUTHENTIK_OUTPOST_PATH": "/global",
+        "a.example.com_AUTHENTIK_OUTPOST_PATH": "/ak",
+    }
+    assert [service["outpost_path"] for service in services(config)] == ["/ak", "/global"]
 
 
 def test_config_error_is_not_leaked():
@@ -122,11 +138,20 @@ def test_config_error_is_not_leaked():
 
 def test_trial_posts_to_the_first_instance_that_answers():
     down, up, spare = FakeInstance((False, {})), FakeInstance(answered(VERDICT)), FakeInstance(answered(VERDICT))
-    ret = load_actions().authentik(bw_instances_utils=FakeInstances(down, up, spare), data={"rules": RULES, "uris": ["/"]})
+    ret = load_actions().authentik(bw_instances_utils=FakeInstances(down, up, spare), data={"rules": RULES, "uris": ["/"], "outpost_path": "/ak"})
     assert ret == {"status": "ok", "results": [VERDICT]}
-    expected = ("POST", "/authentik/locations", {"rules": RULES, "uris": ["/"]}, True)
+    expected = ("POST", "/authentik/locations", {"rules": RULES, "uris": ["/"], "outpost_path": "/ak"}, True)
     assert down.calls == [expected]
     assert up.calls == [expected]
+    assert spare.calls == []
+
+
+def test_an_instance_that_gives_up_is_the_answer():
+    # Trying the next instance would only slow that one down as well.
+    slow = FakeInstance((True, {"bunkerweb": {"status": "success", "msg": {"error": "Too slow"}}}))
+    spare = FakeInstance(answered(VERDICT))
+    ret = load_actions().authentik(bw_instances_utils=FakeInstances(slow, spare), data={"rules": RULES, "uris": ["/"]})
+    assert ret == {"status": "ko", "message": "Too slow"}
     assert spare.calls == []
 
 
@@ -177,6 +202,8 @@ LONG = "/" + "a" * 2048
         {"rules": [], "uris": [LONG]},
         {"rules": [], "uris": ["api/x"]},
         {"rules": [], "uris": [1]},
+        {"rules": [], "uris": ["/"], "outpost_path": 1},
+        {"rules": [], "uris": ["/"], "outpost_path": LONG},
     ],
 )
 def test_invalid_payloads_are_refused(data):

@@ -49,6 +49,14 @@ function _M.is_identity_header(name)
 	return type(name) == "string" and match(lower(name), "^x[-_]authentik[-_]") ~= nil
 end
 
+-- The Host header, port included, as long as it names the site nginx serves (host, without a
+-- port). nginx picks the site from an absolute request target (GET http://a/) and ignores
+-- "Host: b": asking Authentik about b would let a user of b into a.
+function _M.site_host(http_host, host)
+	local name = gsub(gsub(lower(http_host or ""), ":%d*$", ""), "%.$", "")
+	return name == host and http_host or host
+end
+
 -- Per-location rules --------------------------------------------------------------------
 --
 -- A rule is an AUTHENTIK_LOCATION_URL / AUTHENTIK_LOCATION_PROTECT pair. The URL follows the
@@ -167,13 +175,29 @@ function _M.is_suspicious_path(request_uri)
 	return find(path, "/..", 1, true) ~= nil or find(path, "[\\;%c\192\193]") ~= nil or find(path, "%%%x%x") ~= nil
 end
 
--- nginx's $uri for a raw request target. Real requests use ngx.var.uri; only the dry run of
--- the web UI needs this.
+local DEFAULT_OUTPOST_PATH = "/outpost.goauthentik.io"
+
+function _M.outpost_path(setting)
+	local path = _M.rstrip_slash(setting)
+	return path ~= nil and path ~= "" and path or DEFAULT_OUTPOST_PATH
+end
+
+-- The outpost endpoints (start, callback, sign_out, ...) are the login flow itself: no auth
+-- check. A suspicious path is not one of them, another location could hand it to an upstream
+-- that reads it differently.
+function _M.is_outpost_uri(uri, request_uri, outpost_path)
+	return (uri == outpost_path or _M.starts_with(uri, outpost_path .. "/")) and not _M.is_suspicious_path(request_uri)
+end
+
+-- nginx's $uri for a raw request target, then whether nginx refuses the target (400) for
+-- climbing above the root. Real requests use ngx.var.uri; only the dry run of the web UI and
+-- the check of the rules need this.
 function _M.normalize_uri(raw)
 	local path = decode(match(raw, "^[^?#]*"))
-	local segments = {}
+	local segments, above_root = {}, false
 	for segment in gmatch(path, "[^/]+") do
 		if segment == ".." then
+			above_root = above_root or #segments == 0
 			segments[#segments] = nil
 		elseif segment ~= "." then
 			segments[#segments + 1] = segment
@@ -183,7 +207,13 @@ function _M.normalize_uri(raw)
 	if #segments > 0 and (sub(path, -1) == "/" or find(path, "/%.%.?$")) then
 		uri = uri .. "/"
 	end
-	return uri
+	return uri, above_root
+end
+
+-- The other targets nginx answers with a 400: a % that starts no %XX, and %00.
+local function is_malformed(raw)
+	local path = match(raw, "^[^?#]*")
+	return find(path, "%00", 1, true) ~= nil or find(gsub(path, "%%%x%x", ""), "%", 1, true) ~= nil
 end
 
 -- Returns whether the request needs Authentik, why, and the URL of the rule that decided.
@@ -244,6 +274,9 @@ function _M.dry_run(payload, regex_match)
 	if type(payload) ~= "table" or type(payload.rules) ~= "table" or type(payload.uris) ~= "table" then
 		return nil, "rules and uris must be lists"
 	end
+	if payload.outpost_path ~= nil and not is_short_string(payload.outpost_path) then
+		return nil, "outpost_path must be a string of at most " .. MAX_LENGTH .. " characters"
+	end
 	if #payload.uris == 0 then
 		return nil, "at least one URI is required"
 	end
@@ -260,12 +293,21 @@ function _M.dry_run(payload, regex_match)
 		end
 	end
 	local ruleset = _M.build_ruleset(entries, regex_match)
+	local outpost_path = _M.outpost_path(payload.outpost_path)
 	local results = {}
 	for _, uri in ipairs(payload.uris) do
 		if not is_short_string(uri) or sub(uri, 1, 1) ~= "/" then
 			return nil, "a URI must start with / and hold at most " .. MAX_LENGTH .. " characters"
 		end
-		local protect, reason, url = _M.decide(ruleset, _M.normalize_uri(uri), uri, regex_match)
+		local protect, reason, url
+		local path, above_root = _M.normalize_uri(uri)
+		if above_root or is_malformed(uri) then
+			protect, reason = true, "refused"
+		elseif _M.is_outpost_uri(path, uri, outpost_path) then
+			protect, reason = false, "outpost"
+		else
+			protect, reason, url = _M.decide(ruleset, path, uri, regex_match)
+		end
 		results[#results + 1] = { uri = uri, protect = protect, reason = reason, url = url }
 	end
 	return results

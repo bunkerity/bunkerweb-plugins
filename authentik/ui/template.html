@@ -122,11 +122,15 @@ set services = data.get("services", []) %}
       suspicious: () => "Suspicious path: exemption refused",
       invalid_rule: (url) => `Invalid rule ${url}: all exemptions disabled`,
       regex_error: () => "Regex error: request stays protected",
+      outpost: () => "Authentik login path, always open",
+      refused: () => "NGINX refuses this URI (400)",
     };
     let timer;
     let latest = 0;
+    let typed = false;
 
-    const saved = () => services[Number(byId("service").value)].rules;
+    const service = () => services[Number(byId("service").value)];
+    const saved = () => service().rules;
 
     function addRule({ url, protect }) {
       const row = byId("rule").content.firstElementChild.cloneNode(true);
@@ -143,6 +147,11 @@ set services = data.get("services", []) %}
 
     function showService() {
       showRules();
+      // URIs typed by the user are kept, to try them on another service.
+      if (typed) {
+        run();
+        return;
+      }
       const paths = saved()
         .map(({ url }) => url.replace(/^(=|\^~) /, "").replace(/^(["'])(.*)\1$/, "$2"))
         .filter((path) => path.startsWith("/") && !path.endsWith("$"));
@@ -150,15 +159,28 @@ set services = data.get("services", []) %}
       run();
     }
 
+    // The verdicts on screen answer the previous question until the next answer arrives.
+    function waiting(state) {
+      results.classList.toggle("opacity-50", state);
+      results.setAttribute("aria-busy", state);
+    }
+
     function show(verdicts, error) {
+      waiting(false);
       alertBox.textContent = error || "";
       alertBox.classList.toggle("d-none", !error);
       results.replaceChildren(
         ...verdicts.map(({ uri, protect, reason, url }) => {
           const row = document.createElement("tr");
           const badge = document.createElement("span");
-          badge.className = `badge bg-label-${protect ? "success" : "warning"}`;
-          badge.textContent = protect ? "Authentik" : "Direct access";
+          const [color, label] =
+            reason === "refused"
+              ? ["secondary", "Refused"]
+              : protect
+                ? ["success", "Authentik"]
+                : ["warning", "Direct access"];
+          badge.className = `badge bg-label-${color}`;
+          badge.textContent = label;
           [uri, badge, reasons[reason]?.(url) ?? reason].forEach((content) => {
             const cell = document.createElement("td");
             cell.className = "border-top py-2 pe-3";
@@ -175,6 +197,7 @@ set services = data.get("services", []) %}
       clearTimeout(timer);
       // Answers can come back out of order: only the latest question may fill the table.
       const current = ++latest;
+      waiting(true);
       const payload = {
         rules: [...rules.querySelectorAll("[data-rule]")]
           .map((row) => ({
@@ -186,6 +209,7 @@ set services = data.get("services", []) %}
           .split("\n")
           .map((uri) => uri.trim())
           .filter(Boolean),
+        outpost_path: service().outpost_path,
       };
       if (!payload.uris.length) {
         show([]);
@@ -217,12 +241,16 @@ set services = data.get("services", []) %}
     function runSoon() {
       // Whatever is still in flight answers a question that has just changed.
       latest++;
+      waiting(true);
       clearTimeout(timer);
       timer = setTimeout(run, 300);
     }
 
     rules.addEventListener("input", runSoon);
-    uris.addEventListener("input", runSoon);
+    uris.addEventListener("input", () => {
+      typed = uris.value.trim() !== "";
+      runSoon();
+    });
     rules.addEventListener("click", (event) => {
       const button = event.target.closest("[data-remove]");
       if (!button) return;

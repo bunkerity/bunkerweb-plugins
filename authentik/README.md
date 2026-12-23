@@ -277,8 +277,8 @@ Authentik and which rule decided. Nothing is saved: copy the rules you want to k
 to the service settings.
 
 A BunkerWeb instance computes the answer with the code that handles real requests. It
-only knows the location rules: a custom `rewrite` or a whitelisted IP is not taken into
-account.
+knows the location rules and the outpost path, but not a custom `rewrite` or a
+whitelisted IP. It gives up after about a second when a regex is too slow.
 The page needs an administrator account, `USE_METRICS=yes` and at least one instance
 that is up.
 
