@@ -190,6 +190,36 @@ else
 	echo "❌ T12 failed (/old -> $code)" ; fail=1
 fi
 
+# The dry run behind the web UI, on BunkerWeb's internal API.
+dry_run() {
+	docker compose exec -T bw-scheduler curl -s -w "\n%{http_code}" -X POST -H "Host: bwapi" -H "Content-Type: application/json" \
+		-d "$1" http://bunkerweb:5000/authentik/locations </dev/null
+}
+
+# T13: the dry run gives, URI by URI, the verdict T9 observed on real requests.
+echo "ℹ️ T13: the dry run agrees with real requests ..."
+rules='[{"url":"/api/public","protect":false},{"url":"= /health","protect":false},{"url":"~ ^/api/v[0-9]+/docs","protect":false},{"url":"/api/public/admin","protect":true}]'
+payload="$(echo "$location_cases" | jq -Rnc --argjson rules "$rules" '{rules: $rules, uris: [inputs | split(" ")[1]]}')"
+answer="$(dry_run "$payload")"
+verdicts="$(echo "$answer" | head -n 1 | jq -r '.msg.results[] | "\(if .protect then 302 else 200 end) \(.uri)"' 2>/dev/null)"
+if [ "$verdicts" = "$location_cases" ] ; then
+	echo "✔️ T13 ok"
+else
+	echo "❌ T13 failed ($answer)" ; fail=1
+fi
+
+# T14: a malformed dry run is refused with a JSON answer.
+echo "ℹ️ T14: malformed dry runs are refused ..."
+long="/$(printf 'a%.0s' $(seq 1 2048))"
+for payload in 'not json' '{"rules":[],"uris":["x"]}' '{"rules":[],"uris":[]}' '{"rules":[{"url":"/a"}],"uris":["/"]}' '{"rules":"x","uris":["/"]}' "{\"rules\":[],\"uris\":[\"$long\"]}" ; do
+	answer="$(dry_run "$payload")"
+	if [ "$(echo "$answer" | tail -n 1)" = "400" ] && [ "$(echo "$answer" | head -n 1 | jq -r .status 2>/dev/null)" = "error" ] ; then
+		echo "✔️ T14 ok (${payload:0:40})"
+	else
+		echo "❌ T14 failed (${payload:0:40} -> $answer)" ; fail=1
+	fi
+done
+
 if [ "$fail" -ne 0 ] ; then
 	docker compose logs
 	docker compose down -v

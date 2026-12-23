@@ -234,6 +234,57 @@ describe("authentik helpers", function()
 		end)
 	end)
 
+	describe("dry_run", function()
+		local function match(subject, pattern)
+			return (subject:find(pattern))
+		end
+		local rules = { { url = "/api/public", protect = false }, { url = "", protect = false } }
+
+		it("answers every URI in order, resolved like nginx would", function()
+			assert.same({
+				{ uri = "/api//public/x?a=1", protect = false, reason = "rule", url = "/api/public" },
+				{ uri = "/", protect = true, reason = "no_rule" },
+			}, helpers.dry_run({ rules = rules, uris = { "/api//public/x?a=1", "/" } }, match))
+		end)
+		it("names the invalid rule", function()
+			assert.same(
+				{ { uri = "/", protect = true, reason = "invalid_rule", url = "nope" } },
+				helpers.dry_run({ rules = { { url = "nope", protect = true } }, uris = { "/" } }, match)
+			)
+		end)
+		it("accepts exactly the documented limits", function()
+			local many_rules, many_uris = {}, {}
+			for i = 1, 100 do
+				many_rules[i] = { url = "/" .. ("a"):rep(2047), protect = false }
+				many_uris[i] = "/" .. ("a"):rep(2047)
+			end
+			assert.equals(100, #helpers.dry_run({ rules = many_rules, uris = many_uris }, match))
+			many_uris[101] = "/"
+			assert.is_nil((helpers.dry_run({ rules = {}, uris = many_uris }, match)))
+			many_rules[101] = { url = "/", protect = false }
+			assert.is_nil((helpers.dry_run({ rules = many_rules, uris = { "/" } }, match)))
+		end)
+		it("refuses anything malformed with a reason", function()
+			local too_long = "/" .. ("a"):rep(2048)
+			for name, payload in pairs({
+				["not an object"] = "x",
+				["no rules"] = { uris = { "/" } },
+				["rules not a list"] = { rules = "x", uris = { "/" } },
+				["no URI"] = { rules = {}, uris = {} },
+				["URI without a slash"] = { rules = {}, uris = { "x" } },
+				["URI not a string"] = { rules = {}, uris = { 1 } },
+				["URI too long"] = { rules = {}, uris = { too_long } },
+				["rule not an object"] = { rules = { "x" }, uris = { "/" } },
+				["rule too long"] = { rules = { { url = too_long, protect = true } }, uris = { "/" } },
+				["protect missing"] = { rules = { { url = "/a" } }, uris = { "/" } },
+			}) do
+				local results, err = helpers.dry_run(payload, match)
+				assert.is_nil(results, name)
+				assert.is_string(err, name)
+			end
+		end)
+	end)
+
 	describe("is_identity_header", function()
 		it("matches dashes and underscores in any case", function()
 			for _, name in ipairs({

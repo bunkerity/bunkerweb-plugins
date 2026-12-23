@@ -1,3 +1,4 @@
+local cjson = require("cjson")
 local class = require("middleclass")
 local http = require("resty.http")
 local plugin = require("bunkerweb.plugin")
@@ -9,8 +10,12 @@ local ngx = ngx
 local ngx_req = ngx.req
 local ERR = ngx.ERR
 local WARN = ngx.WARN
+local HTTP_BAD_REQUEST = ngx.HTTP_BAD_REQUEST
 local HTTP_INTERNAL_SERVER_ERROR = ngx.HTTP_INTERNAL_SERVER_ERROR
 local HTTP_MOVED_TEMPORARILY = ngx.HTTP_MOVED_TEMPORARILY
+local HTTP_OK = ngx.HTTP_OK
+local decode = cjson.decode
+local open = io.open
 local http_new = http.new
 local re_match = ngx.re.match
 local has_variable = utils.has_variable
@@ -226,6 +231,34 @@ function authentik:access()
 		"unexpected status from authentik outpost : " .. tostring(res.status),
 		HTTP_INTERNAL_SERVER_ERROR
 	)
+end
+
+-- Dry run for the plugin page: try location rules on URIs without saving anything.
+function authentik:api()
+	if self.ctx.bw.uri ~= "/authentik/locations" or self.ctx.bw.request_method ~= "POST" then
+		return self:ret(false, "success")
+	end
+	ngx_req.read_body()
+	local body = ngx_req.get_body_data()
+	if not body then
+		-- nginx spools a body larger than its buffer to a file.
+		local path = ngx_req.get_body_file()
+		local file = path and open(path, "rb")
+		if file then
+			body = file:read("*a")
+			file:close()
+		end
+	end
+	local ok, payload = pcall(decode, body)
+	if not ok then
+		return self:ret(true, "request body must be JSON", HTTP_BAD_REQUEST)
+	end
+	-- No "o" option here: patterns being tried must not fill the worker's regex cache.
+	local results, err = helpers.dry_run(payload, re_match)
+	if not results then
+		return self:ret(true, err, HTTP_BAD_REQUEST)
+	end
+	return self:ret(true, { results = results }, HTTP_OK)
 end
 
 return authentik

@@ -210,4 +210,44 @@ function _M.decide(ruleset, uri, request_uri, regex_match)
 	return chosen.protect, "rule", chosen.url
 end
 
+local MAX_ITEMS = 100
+local MAX_LENGTH = 2048
+
+local function is_short_string(value)
+	return type(value) == "string" and #value <= MAX_LENGTH
+end
+
+-- Answer the web UI's "what would these rules do to these URIs?" with the code that handles
+-- real requests. The payload comes from outside: check every value before using it.
+function _M.dry_run(payload, regex_match)
+	if type(payload) ~= "table" or type(payload.rules) ~= "table" or type(payload.uris) ~= "table" then
+		return nil, "rules and uris must be lists"
+	end
+	if #payload.uris == 0 then
+		return nil, "at least one URI is required"
+	end
+	if #payload.rules > MAX_ITEMS or #payload.uris > MAX_ITEMS then
+		return nil, "at most " .. MAX_ITEMS .. " rules and " .. MAX_ITEMS .. " URIs are allowed"
+	end
+	local entries = {}
+	for _, rule in ipairs(payload.rules) do
+		if type(rule) ~= "table" or not is_short_string(rule.url) or type(rule.protect) ~= "boolean" then
+			return nil, "a rule needs a url of at most " .. MAX_LENGTH .. " characters and a boolean protect"
+		end
+		if rule.url ~= "" then
+			entries[#entries + 1] = { url = rule.url, protect = rule.protect }
+		end
+	end
+	local ruleset = _M.build_ruleset(entries, regex_match)
+	local results = {}
+	for _, uri in ipairs(payload.uris) do
+		if not is_short_string(uri) or sub(uri, 1, 1) ~= "/" then
+			return nil, "a URI must start with / and hold at most " .. MAX_LENGTH .. " characters"
+		end
+		local protect, reason, url = _M.decide(ruleset, _M.normalize_uri(uri), uri, regex_match)
+		results[#results + 1] = { uri = uri, protect = protect, reason = reason, url = url }
+	end
+	return results
+end
+
 return _M
