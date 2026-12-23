@@ -3,8 +3,8 @@
 The ``actions.py`` files are byte-identical apart from the plugin name, so one
 parametrized suite covers them all. Each module is loaded under a unique
 synthetic name to avoid the ``sys.modules`` collision that would otherwise make
-us test a single plugin many times. (authentik is excluded: it ships no
-``ui/actions.py``.)
+us test a single plugin many times. (authentik is excluded: its page tries
+location rules and shows no ping card, see ``test_authentik_ui.py``.)
 """
 
 import importlib.util
