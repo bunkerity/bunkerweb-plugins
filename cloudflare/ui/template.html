@@ -1,0 +1,334 @@
+{% set data = pre_render.data %} {% macro moment(date) %}<span
+  class="date-field"
+  data-date-iso="{{ date.iso }}"
+  >{{ date.text }}</span
+>{% endmacro %} {% macro mark() %}<i
+  class="bx bx-error text-danger"
+  aria-hidden="true"
+></i
+>{% endmacro %} {% macro value(cell) %}{% if cell.state == "attention" %}{{
+mark() }} {% endif %}{{ moment(cell.date) if cell.text == "" else cell.text }}{%
+endmacro %} {% macro detail(cell) %}{% if cell.detail %}<small
+  class="d-block text-wrap text-break"
+  >{{ cell.detail }}{% if cell.date %} {{ moment(cell.date) }}{% endif %}</small
+>{% endif %}{% endmacro %} {% macro count(table, rows, noun) %}<span
+  data-count="{{ table }}"
+  >{{ rows|length }}</span
+>
+of {{ rows|length }} {{ noun }}{{ "s" if rows|length > 1 }}{% endmacro %} {%
+macro names(subjects) %}
+<ul class="list-unstyled text-break mb-0">
+  {% for subject in subjects[:3] %}
+  <li>{{ subject }}</li>
+  {% endfor %}
+</ul>
+{% if subjects|length > 3 %}
+<details>
+  <summary>{{ subjects|length - 3 }} more</summary>
+  <ul class="list-unstyled text-break mb-0">
+    {% for subject in subjects[3:] %}
+    <li>{{ subject }}</li>
+    {% endfor %}
+  </ul>
+</details>
+{% endif %} {% endmacro %} {% macro host(name) %}{% for label in name.split(".")
+%}{{ label }}{% if not loop.last %}.<wbr />{% endif %}{% endfor %}{% endmacro %}
+{% if not data %}
+<div class="alert alert-danger" role="alert">
+  This page could not be built. The log of the web UI says why.
+</div>
+{% else %}
+<style nonce="{{ style_nonce }}">
+  .cloudflare-table :is(th, td) {
+    padding-inline: 0.75rem;
+  }
+  .cloudflare-table th {
+    text-transform: none;
+    letter-spacing: normal;
+  }
+  /* Long names wrap anywhere. Without a width, DataTables would squeeze them instead of folding the last columns. */
+  .cloudflare-wide {
+    min-width: 11rem;
+    overflow-wrap: anywhere;
+  }
+  /* .border-top keeps its light colour on the dark theme. */
+  .cloudflare-entry {
+    border-top: 1px solid var(--bs-border-color);
+  }
+</style>
+
+<div class="card p-4 shadow-md rounded-3 mb-4">
+  <dl class="row row-cols-2 row-cols-lg-3 row-cols-xxl-5 gx-2 gy-3 mb-0">
+    {% for fact in data.info_banner %}
+    <div class="col">
+      <dt class="fw-normal small">{{ fact.label }}</dt>
+      <dd class="mb-0">
+        <span class="fs-5 fw-semibold">{{ value(fact) }}</span>{{ detail(fact)
+        }}
+      </dd>
+    </div>
+    {% endfor %}
+  </dl>
+</div>
+
+<div class="card p-4 shadow-md rounded-3 mb-4">
+  <h5 class="don-jose">
+    Needs attention{% if data.list_attention %} ({{ data.list_attention|length
+    }}){% endif %}
+  </h5>
+  {% if data.list_attention %}
+  <ul class="list-unstyled mb-0">
+    {% for entry in data.list_attention %}
+    <li class="cloudflare-entry py-3">
+      <div class="row gx-4 gy-1">
+        <div class="col-lg-4">
+          <strong>{{ mark() }} {{ entry.title }}</strong>
+          {{ names(entry.subjects) }}
+        </div>
+        <p class="col-lg-4 mb-0">{{ entry.why }}</p>
+        <p class="col-lg-4 mb-0">
+          <strong>What to do:</strong> {{ entry.action }} {% if entry.job %}<a
+            href="../jobs"
+            >Open Jobs</a
+          >{% endif %}
+        </p>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% elif data.list_unknown %}
+  <p class="mb-0">No problem found, but not everything could be checked.</p>
+  {% else %}
+  <p class="mb-0">
+    <i class="bx bx-check-circle text-success" aria-hidden="true"></i> Nothing
+    needs attention.
+  </p>
+  {% endif %}
+</div>
+
+{% if data.list_unknown %}
+<div class="card p-4 shadow-md rounded-3 mb-4">
+  <h5 class="don-jose">Could not be checked</h5>
+  <ul class="list-unstyled mb-0">
+    {% for entry in data.list_unknown %}
+    <li class="cloudflare-entry py-3">
+      {{ entry.title }}{{ names(entry.subjects) }}
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %} {% if data.list_services or data.list_failures %}
+<form id="cloudflare-filter" class="card p-4 shadow-md rounded-3 mb-4 d-none">
+  <div class="row g-3 align-items-end">
+    <div class="col-12 col-lg">
+      <label class="form-label" for="cloudflare-text"
+        >Service, zone or address</label
+      >
+      <input
+        class="form-control"
+        type="search"
+        id="cloudflare-text"
+        name="text"
+        autocomplete="off"
+      />
+    </div>
+    <div class="col-12 col-md-4 col-lg-3">
+      <label class="form-label" for="cloudflare-zone">Zone</label>
+      <select class="form-select" id="cloudflare-zone" name="zone">
+        <option value="">All zones</option>
+        {% for zone in data.list_zones %}
+        <option value="{{ zone }}">{{ zone }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-auto">
+      <div class="form-check">
+        <input
+          class="form-check-input"
+          type="checkbox"
+          id="cloudflare-only"
+          name="only"
+        />
+        <label class="form-check-label" for="cloudflare-only"
+          >Needs attention only</label
+        >
+      </div>
+    </div>
+    <div class="col-auto">
+      <button class="btn btn-outline-primary" type="reset">Reset</button>
+    </div>
+  </div>
+  <p class="mb-0 mt-3" aria-live="polite" aria-atomic="true">
+    Showing {% if data.list_services %}{{ count("cloudflare-services",
+    data.list_services, "service") }}{% endif %} {% if data.list_services and
+    data.list_failures %}and{% endif %} {% if data.list_failures %}{{
+    count("cloudflare-failures", data.list_failures, "failure") }}{% endif %}
+  </p>
+</form>
+{% endif %}
+
+<div class="card p-4 shadow-md rounded-3 mb-4">
+  <h5 class="don-jose" id="cloudflare-services-title">Services</h5>
+  {% if data.list_services %}
+  <p class="small">
+    Zones and SSL modes read from Cloudflare: {{ value(data.info_services.zones)
+    }}. {% if data.info_services.others %}{{ data.info_services.others }} other
+    service{{ "s do" if data.info_services.others > 1 else " does" }} not use
+    the plugin.{% endif %}
+  </p>
+  <input
+    type="hidden"
+    id="cloudflare-services-length"
+    value="{{ data.list_services|length }}"
+  />
+  <span class="d-none" id="cloudflare-services-order"
+    >{"column": 0, "dir": "asc"}</span
+  >
+  <span class="d-none" id="cloudflare-services-types">{"3": "string"}</span>
+  <table
+    class="table table-sm w-100 cloudflare-table"
+    id="cloudflare-services"
+    aria-labelledby="cloudflare-services-title"
+  >
+    <thead>
+      <tr>
+        <th>Service</th>
+        <th>Zone</th>
+        <th>SSL mode</th>
+        <th>Origin certificate expiry</th>
+        <th>Authenticated Origin Pulls</th>
+        <th>Clients outside Cloudflare</th>
+        <th>WAF rule</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for service in data.list_services %}
+      <tr
+        data-text="{{ service.name }}"
+        data-zones="{{ service.zones|join(' ') }}"
+        data-attention="{{ service.attention|int }}"
+      >
+        <td class="cloudflare-wide">
+          {% if service.attention %}{{ mark() }}<span class="visually-hidden"
+            >Needs attention</span
+          >{% endif %} {{ host(service.name) }}
+        </td>
+        {% for column in ["zone", "ssl", "certificate", "pulls", "clients",
+        "rule"] %}
+        <td
+          class="{{ 'cloudflare-wide' if column in ('zone', 'pulls') else 'text-nowrap' }}"
+        >
+          {{ value(service[column]) }}{{ detail(service[column]) }}
+        </td>
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% elif data.info_services.unreadable %}
+  <p class="mb-0">Unknown: the settings could not be read.</p>
+  {% else %}
+  <p class="mb-0">
+    No service uses the plugin. Set USE_CLOUDFLARE to yes in the settings of a
+    service.
+  </p>
+  {% endif %}
+</div>
+
+<div class="card p-4 shadow-md rounded-3 mb-4">
+  <h5 class="don-jose" id="cloudflare-failures-title">Recent failures</h5>
+  <p class="small">
+    HTTP services only: BunkerWeb does not collect metrics for stream services,
+    whose denials are in the logs.
+  </p>
+  {% if data.list_failures %}
+  <input
+    type="hidden"
+    id="cloudflare-failures-length"
+    value="{{ data.list_failures|length }}"
+  />
+  <span class="d-none" id="cloudflare-failures-order"
+    >{"column": 0, "dir": "desc"}</span
+  >
+  <span class="d-none" id="cloudflare-failures-types">{"0": "string"}</span>
+  <table
+    class="table table-sm w-100 cloudflare-table"
+    id="cloudflare-failures"
+    aria-labelledby="cloudflare-failures-title"
+  >
+    <thead>
+      <tr>
+        <th>Date</th>
+        <th>Service</th>
+        <th>Address</th>
+        <th>Check</th>
+        <th>Result</th>
+        <th>Reason</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for failure in data.list_failures %}
+      <tr
+        data-text="{{ failure.service }} {{ failure.ip }}"
+        data-zones="{{ failure.zones|join(' ') }}"
+        data-attention="{{ failure.attention|int }}"
+      >
+        <td data-order="{{ failure.date.iso }}">{{ moment(failure.date) }}</td>
+        <td class="cloudflare-wide">{{ host(failure.service) }}</td>
+        <td class="cloudflare-wide">{{ failure.ip }}</td>
+        <td>{{ failure.check }}</td>
+        <td>{{ failure.result }}</td>
+        <td class="cloudflare-wide">{{ failure.reason }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% elif data.list_failures is none %}
+  <p class="mb-0">Unknown: no instance gave its metrics.</p>
+  {% else %}
+  <p class="mb-0">No recent failure.</p>
+  {% endif %}
+</div>
+
+<script nonce="{{ script_nonce }}">
+  window.addEventListener("load", () => {
+    const form = document.getElementById("cloudflare-filter");
+    if (!form) return;
+    const $ = window.jQuery;
+    const { text, zone, only } = form.elements;
+    const tables = [
+      ...document.querySelectorAll(
+        "#cloudflare-services, #cloudflare-failures",
+      ),
+    ];
+
+    // DataTables applies this to the rows of every page.
+    $.fn.dataTable.ext.search.push((settings, _data, index) => {
+      if (!tables.includes(settings.nTable)) return true;
+      const row = settings.aoData[index].nTr.dataset;
+      return (
+        `${row.text} ${row.zones}`
+          .toLowerCase()
+          .includes(text.value.trim().toLowerCase()) &&
+        (!zone.value || row.zones.split(" ").includes(zone.value)) &&
+        (!only.checked || row.attention === "1")
+      );
+    });
+    const filter = () => {
+      for (const table of tables) {
+        if (!$.fn.dataTable.isDataTable(table)) continue;
+        const rows = $(table).DataTable().draw().rows({ search: "applied" });
+        form.querySelector(`[data-count="${table.id}"]`).textContent =
+          rows.count();
+      }
+    };
+    $(tables).on("init.dt", filter);
+    form.addEventListener("input", filter);
+    // The fields are only empty once the event is over.
+    form.addEventListener("reset", () => setTimeout(filter));
+    form.addEventListener("submit", (event) => event.preventDefault());
+    form.classList.remove("d-none");
+    filter();
+  });
+</script>
+{% endif %}
