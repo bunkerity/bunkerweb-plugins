@@ -127,13 +127,14 @@ function cloudflare:init()
 	-- Read the ranges cached by cf-trusted-ips-download.py or, until it has cached any, the ones
 	-- shipped with the plugin. "additional" comes from the CLOUDFLARE_ADDITIONAL_TRUSTED_FROM
 	-- setting (parsed per-request).
-	local ok, data = read_files({ "/var/cache/bunkerweb/cloudflare/trusted_ips.conf" })
-	if not ok then
+	local data = self:read_cached({ "/var/cache/bunkerweb/cloudflare/trusted_ips.conf" })
+	local ok
+	if not data then
 		ok, data = read_files({ "/etc/bunkerweb/plugins/cloudflare/data/trusted_ips.conf" })
-	end
-	if not ok then
-		self.logger:log(ERR, "can't read any cloudflare trusted IPs list : " .. data)
-		data = { "" }
+		if not ok then
+			self.logger:log(ERR, "can't read any cloudflare trusted IPs list : " .. data)
+			data = { "" }
+		end
 	end
 	local trusted_ips = parse_trusted_ips(data[1])
 	trusted_ips.id = md5(data[1])
@@ -145,10 +146,9 @@ function cloudflare:init()
 	end
 	self.logger:log(INFO, "successfully loaded " .. tostring(#trusted_ips.ipv4 + #trusted_ips.ipv6) .. " IP/network")
 
-	local file, message, errno = open("/var/cache/bunkerweb/cloudflare/aop_zones.json", "r")
-	if file then
-		ok, data = pcall(cjson.decode, file:read("*a"))
-		file:close()
+	data, err = self:read_cached({ "/var/cache/bunkerweb/cloudflare/aop_zones.json" })
+	if data then
+		ok, data = pcall(cjson.decode, data[1])
 		if not ok or type(data) ~= "table" or type(data.zones) ~= "table" or type(data.services) ~= "table" then
 			self.logger:log(ERR, "invalid Cloudflare AOP zone cache")
 		else
@@ -157,8 +157,8 @@ function cloudflare:init()
 				self.logger:log(ERR, "can't store Cloudflare AOP zones into datastore : " .. err)
 			end
 		end
-	elseif errno ~= ENOENT then
-		self.logger:log(ERR, "can't read Cloudflare AOP zones : " .. message)
+	elseif err then
+		self.logger:log(ERR, "can't read Cloudflare AOP zones : " .. err)
 	end
 
 	-- Load the origin certificates written by cf-manage-origin-certs.py
@@ -213,19 +213,42 @@ function cloudflare:ssl_certificate()
 	return self:ret(true, "cloudflare is not used")
 end
 
+-- Read files that a job cached or, when one can't be read, what was last read of them. A scheduler that
+-- starts without its disk, as with BunkerWeb's Kubernetes manifests, sends an empty cache first and the
+-- files again only once its jobs are done. Returns nil, without an error, when there was never any.
+function cloudflare:read_cached(files)
+	-- On each reload, BunkerWeb clears the keys that start with "plugin".
+	local key = "cloudflare_last_" .. files[1]
+	local ok, data = read_files(files)
+	if not ok then
+		local last = self.internalstore:get(key)
+		if last then
+			self.logger:log(WARN, "keeping what was last read : " .. data)
+			return cjson.decode(last)
+		end
+		local file, _, errno = open(files[1], "r")
+		if file then
+			file:close()
+		end
+		return nil, errno ~= ENOENT and data or nil
+	end
+	local err
+	ok, err = self.internalstore:set(key, cjson.encode(data))
+	if not ok then
+		self.logger:log(WARN, "can't keep a copy of " .. files[1] .. " : " .. err)
+	end
+	return data
+end
+
 -- Load the origin certificate cached for a service. Having none is no error: a service that only
 -- uses the filtering never gets one, although managing the certificates is the default.
 function cloudflare:load_certificate(service, server_names)
 	local cache_dir = "/var/cache/bunkerweb/cloudflare/" .. service
-	local file, _, errno = open(cache_dir .. "/origin_cert.pem", "r")
-	if file then
-		file:close()
-	elseif errno == ENOENT then
+	local data, err = self:read_cached({ cache_dir .. "/origin_cert.pem", cache_dir .. "/private.key" })
+	if err then
+		return false, "error while reading files : " .. err
+	elseif not data then
 		return true
-	end
-	local ok, data = read_files({ cache_dir .. "/origin_cert.pem", cache_dir .. "/private.key" })
-	if not ok then
-		return false, "error while reading files : " .. data
 	end
 	return self:load_data(data, server_names)
 end

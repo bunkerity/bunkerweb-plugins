@@ -373,10 +373,12 @@ def test_an_unreachable_api_is_not_awaited_again_after_a_revocation(job):
     assert snapshot(job.service) == before
 
 
-def test_no_job_that_shares_the_cache_runs_beside_the_others():
-    """Job() deletes from the plugin's cache whatever the database did not hold a moment earlier, such as what a sibling is publishing."""
-    for entry in json.loads((JOBS.parent / "plugin.json").read_text())["jobs"]:
-        assert not entry.get("async") or "Job(LOGGER" not in (JOBS / entry["file"]).read_text(), entry["name"]
+def test_no_job_runs_beside_the_others():
+    """Job() deletes from the plugin's cache whatever the database did not hold a moment earlier, such as what a sibling is
+    publishing. And Cloudflare refuses a rule that names a list which the sync has yet to create."""
+    jobs = {entry["name"]: entry for entry in json.loads((JOBS.parent / "plugin.json").read_text())["jobs"]}
+    assert not any(entry.get("async") for entry in jobs.values())
+    assert list(jobs).index("cf-edge-ban-sync") < list(jobs).index("cf-edge-ban-rule")
 
 
 def test_no_token_keeps_cached_material_and_does_not_fail(job, caplog):
@@ -552,7 +554,14 @@ def test_failed_addition_is_reported(edge, caplog):
     edge.items.delete.assert_not_called()
     edge.items.create.assert_called_once()
     assert edge.poll.call_args.kwargs["operation_id"] == "add"
-    assert "List full" in caplog.text
+    assert "List full" in caplog.text and "CLOUDFLARE_EDGE_BAN_RULE" in caplog.text
+
+
+def test_an_unreachable_redis_leaves_the_list_as_it_is(edge, caplog):
+    edge.redis.side_effect = lambda **_: None
+    assert edge.run([], ["8.8.8.8"]) == 2
+    assert "Redis" in caplog.text and "CLOUDFLARE_EDGE_BAN_RULE" in caplog.text
+    assert not edge.items.method_calls
 
 
 def test_running_deletion_defers_addition_until_the_next_pass(edge, job, caplog):

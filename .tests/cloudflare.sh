@@ -175,6 +175,27 @@ for i in $(seq 120) ; do
 done
 expect "ip=192.0.2.10 cf= jwt=" "not even behind 120 other headers" evil-client "${flood[@]}" "${headers[@]}" "$aop"
 
+# A scheduler that starts without its disk sends an empty cache, then the files again once its jobs are done. The
+# CA stays here: its path is in the configuration, which such a scheduler writes anew.
+workers() {
+	docker compose exec -T bunkerweb pgrep -f "nginx: worker process"
+}
+workers_replaced() {
+	! workers | grep -qxF "$old_workers"
+}
+reload_after() {
+	old_workers="$(workers)" || fail "could not list the NGINX workers"
+	docker compose exec -T bunkerweb sh -c "cd /var/cache/bunkerweb && $1 && nginx -s reload" >/dev/null 2>&1 || fail "could not reload after: $1"
+	wait_for "the NGINX workers were never replaced" workers_replaced
+}
+empty_cache() {
+	reload_after "cp -a cloudflare /tmp/ && find cloudflare -type f ! -name aop_ca.pem -delete"
+}
+# The next delivery would not do it: BunkerWeb skips one that it has already applied.
+refill_cache() {
+	reload_after "rm -r cloudflare && mv /tmp/cloudflare ."
+}
+
 # How many requests the mock API got: calls <regex for the method and the path>
 calls() {
 	docker compose logs cf-api-mock 2>/dev/null | grep -cE "MOCK $1"
@@ -191,6 +212,8 @@ scheduler_ready() {
 apply_settings() {
 	docker compose up -d bw-scheduler || fail "docker compose up failed"
 	wait_for "the scheduler never applied the new settings" scheduler_ready
+	# It does not wait for the end of its last reload, and the former workers answer until then. Another reload ends after it.
+	reload_after true
 }
 
 # Without a break, the certificate that Cloudflare presents to the zone at that instant (see cf-api-mock) has to
@@ -354,6 +377,11 @@ traces() {
 [ "$(traces "PRIVATE KEY")" = "" ] || fail "the private key was left in: $(traces "PRIVATE KEY" | xargs)"
 echo "✅ The private key is nowhere but at Cloudflare"
 
+empty_cache
+expect "$accepted" "without its cache, an instance still knows the certificate of the zone" cf-client --cert /certs/example.com.pem "$aop"
+expect 403 "without its cache, an instance still refuses the shared certificate" cf-client --cert /certs/client.pem "$aop"
+refill_cache
+
 echo "ℹ️ Back to the global scope, without the rule ..."
 export AOP_SCOPE=global EDGE_BAN_RULE=no
 apply_settings
@@ -436,6 +464,12 @@ docker compose logs cf-api-mock 2>/dev/null | grep -F "MOCK DELETE /certificates
 echo "✅ No certificate was revoked, neither the ones of somebody else nor the one just replaced"
 [ "$(calls "$changes")" = "$changes_before" ] || fail "the plugin changed a zone although zone AOP and the edge ban rule are off again"
 echo "✅ The zones were only read since"
+
+empty_cache
+origin_cert_served || fail "the origin certificate went away with the cache"
+[ "$(https_code new-client)" = "200" ] || fail "the new range went away with the cache"
+echo "✅ The certificate and the new range outlive the cache of the instance"
+refill_cache
 
 echo "ℹ️ The same names without multisite, as in the first example of the README ..."
 MULTISITE=no docker compose up -d bw-scheduler || fail "docker compose up failed"
