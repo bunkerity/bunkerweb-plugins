@@ -156,7 +156,7 @@
     "CLOUDFLARE_AOP_MODE": {
       "context": "multisite",
       "default": "log",
-      "help": "Log mode warns about connections without a valid Cloudflare client certificate; enforce mode denies them, plain HTTP included.",
+      "help": "Log mode warns about connections without a valid Cloudflare client certificate; enforce mode denies them, plain HTTP included unless BunkerWeb redirects it to HTTPS.",
       "id": "cloudflare-aop-mode",
       "label": "Authenticated Origin Pulls mode",
       "regex": "^(log|enforce)$",
@@ -166,7 +166,7 @@
     "CLOUDFLARE_AOP_SCOPE": {
       "context": "multisite",
       "default": "global",
-      "help": "Global scope accepts the client certificate shared by all Cloudflare customers; zone scope sets up one for your own zone, then accepts nothing else.",
+      "help": "Global scope accepts the client certificate shared by all Cloudflare customers; zone scope sets up one for your own zone, then accepts nothing else (requires a token with SSL and Certificates:Edit and Zone:Read).",
       "id": "cloudflare-aop-scope",
       "label": "Authenticated Origin Pulls scope",
       "regex": "^(global|zone)$",
@@ -203,7 +203,7 @@
     "CLOUDFLARE_BAN_LIST_NAME": {
       "context": "global",
       "default": "bunkerweb_bans",
-      "help": "Name of the Cloudflare account IP List used for edge ban sync (lowercase letters, digits and underscores).",
+      "help": "Name of the Cloudflare account IP List used for edge ban sync (lowercase letters, digits and underscores); each deployment on the account needs its own.",
       "id": "cloudflare-ban-list-name",
       "label": "Edge ban IP List name",
       "regex": "^[a-z0-9_]{1,50}$",
@@ -221,7 +221,7 @@
     "CLOUDFLARE_EDGE_BAN_RULE": {
       "context": "multisite",
       "default": "no",
-      "help": "Create the WAF custom rule that blocks the synced bans for this service at Cloudflare's edge; requires Zone:Read and Zone WAF:Edit.",
+      "help": "Create the WAF custom rule that blocks the synced bans for this service at Cloudflare's edge; requires USE_CLOUDFLARE_EDGE_BAN_SYNC and a token with Zone:Read and Zone WAF:Edit.",
       "id": "cloudflare-edge-ban-rule",
       "label": "Block synced bans at the edge",
       "regex": "^(yes|no)$",

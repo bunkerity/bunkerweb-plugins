@@ -40,7 +40,9 @@ def make_session() -> Session:
 
     A silent server is not one of them: the scheduler does nothing else until its jobs are done."""
     session = Session()
-    retry = Retry(total=3, connect=0, read=0, backoff_factor=0.5, status_forcelist=(429, 500, 502, 503, 504), allowed_methods=("GET",))
+    retry = Retry(
+        total=3, connect=0, read=0, backoff_factor=0.5, status_forcelist=(429, 500, 502, 503, 504), allowed_methods=("GET",), respect_retry_after_header=False
+    )
     adapter = HTTPAdapter(max_retries=retry)
     session.mount("http://", adapter)
     session.mount("https://", adapter)

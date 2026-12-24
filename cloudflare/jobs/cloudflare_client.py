@@ -7,7 +7,7 @@ Kept out of cloudflare_helpers.py so that module stays importable (and unit-test
 from os import getenv
 from typing import Dict, List, Union
 
-from cloudflare import Cloudflare  # type: ignore
+from cloudflare import Cloudflare, DefaultHttpxClient  # type: ignore
 
 from cloudflare_helpers import CF_API_DEFAULT_URL, find_zone, get_env_secret  # type: ignore
 
@@ -52,7 +52,13 @@ class CloudflareAPI:
                 timeout = float(getenv("CLOUDFLARE_API_TIMEOUT", "10"))
             except ValueError:
                 timeout = 10.0
-            self._clients[token] = Cloudflare(api_token=token, base_url=getenv("CLOUDFLARE_API_URL", CF_API_DEFAULT_URL).rstrip("/"), timeout=timeout)
+            self._clients[token] = Cloudflare(
+                api_token=token,
+                base_url=getenv("CLOUDFLARE_API_URL", CF_API_DEFAULT_URL).rstrip("/"),
+                timeout=timeout,
+                # When rate limited, the SDK would wait as long as Retry-After asks, up to a minute, twice for each request.
+                http_client=DefaultHttpxClient(event_hooks={"response": [lambda response: response.headers.pop("retry-after", None)]}),
+            )
         return self._clients[token]
 
     def zones(self, token: str) -> Dict[str, str]:

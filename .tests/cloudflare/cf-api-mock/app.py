@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Deterministic mock of the Cloudflare API for the cloudflare plugin e2e tests.
 
-Implements just enough of the REST surface the plugin's Origin CA flow uses (the
-official `cloudflare` SDK is pointed here via CLOUDFLARE_API_URL):
+Implements just enough of the REST surface the plugin uses (the official `cloudflare`
+SDK is pointed here via CLOUDFLARE_API_URL):
 
   GET    /certificates         -> the certificates of the account. The plugin must not act on
                                   this list: any of them may belong to somebody else
@@ -10,18 +10,22 @@ official `cloudflare` SDK is pointed here via CLOUDFLARE_API_URL):
   GET    /certificates/<id>    -> the stored cert
   DELETE /certificates/<id>    -> revoke
   GET    /aop-ca.pem           -> the mock CA in PEM (Authenticated Origin Pull CA)
+  /zones, /accounts            -> zone AOP and custom rules, see `zone_api`; IP lists, see `lists_api`
   GET    /__ctl?<name>=<value> -> test-only control, see `ctl`
+  GET    /__edge               -> test-only: the custom rules in order, then the listed addresses
 
-Everything else answers 404 on purpose, /user/tokens/verify and /zones included: an account
-token is refused by the first, and issuing a certificate requires neither.
+Everything else answers 404 on purpose, /user/tokens/verify included: an account token is
+refused by it. Issuing a certificate doesn't require /zones either, which the test checks.
 
-It also leaves two client certificates in /certs for the test to present: client.pem, signed by
-the mock CA the way Cloudflare's own is by the real one, and rogue.pem, signed by another CA.
+It also leaves client certificates in /certs for the test to present: client.pem, signed by the
+mock CA the way Cloudflare's own is by the real one, rogue.pem, signed by another CA, and for
+each zone <name>.pem, the one Cloudflare presents to the origins of that zone at this instant.
 
 Each request is logged to stdout so the test can assert the plugin reached the mock.
 """
 
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
@@ -43,7 +47,7 @@ ctl = {
 }
 
 
-def build_cert(subject, public_key, issuer, issuer_key, extension=None, critical=False):
+def build_cert(subject, public_key, issuer, issuer_key, extension=None, critical=False, days=None):
     builder = (
         x509.CertificateBuilder()
         .subject_name(subject)
@@ -51,7 +55,7 @@ def build_cert(subject, public_key, issuer, issuer_key, extension=None, critical
         .public_key(public_key)
         .serial_number(x509.random_serial_number())
         .not_valid_before(_NOW - timedelta(days=365))
-        .not_valid_after(_NOW + timedelta(days=int(ctl["days"])))
+        .not_valid_after(_NOW + timedelta(days=days or int(ctl["days"])))
     )
     if extension:
         builder = builder.add_extension(extension, critical=critical)
@@ -64,10 +68,10 @@ def make_ca(common_name):
     return key, build_cert(name, key.public_key(), name, key, x509.BasicConstraints(ca=True, path_length=None), critical=True)
 
 
-def client_pem(ca_key, ca_cert):
+def client_pem(ca_key, ca_cert, days=None):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "origin-pull")])
-    cert = build_cert(name, key.public_key(), ca_cert.subject, ca_key)
+    cert = build_cert(name, key.public_key(), ca_cert.subject, ca_key, days=days)
     return cert.public_bytes(_PEM) + key.private_bytes(_PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
 
 
@@ -78,6 +82,101 @@ Path("/certs/rogue.pem").write_bytes(client_pem(*make_ca("Another CA")))
 
 _certs = {}
 _ids = count(1)
+
+
+def make_rule(action, expression, **rule):
+    rule_id = f"rule-{next(_ids)}"
+    return {"id": rule_id, "ref": rule_id, "version": "1", "last_updated": _NOW.isoformat(), "enabled": True, "action": action, "expression": expression} | rule
+
+
+# example.com never had zone AOP, and its owner wrote a rule on the list by hand. In example.org the plugin
+# set up zone AOP two years ago, and there is no custom rule, hence no ruleset to hold them.
+_certificate, _marker, _key = client_pem(*make_ca("BunkerWeb Authenticated Origin Pulls CA"), days=10).decode().partition("-----BEGIN PRIVATE KEY")
+_zones = {
+    "zone-com": {"name": "example.com", "enabled": False, "certificates": [], "rules": [make_rule("managed_challenge", "ip.src in $bunkerweb_bans")]},
+    "zone-org": {
+        "name": "example.org",
+        "enabled": True,
+        "certificates": [{"id": "old", "status": "active", "certificate": _certificate, "private_key": _marker + _key}],
+        "rules": None,
+    },
+}
+# The account lists, with their addresses by item ID.
+_lists = {}
+
+
+def present(zone):
+    """Cloudflare presents the latest certificate of the zone, or the shared one while zone AOP is off."""
+    latest = zone["certificates"][-1] if zone["enabled"] else None
+    new = Path("/certs/new")
+    new.write_text(latest["certificate"] + latest["private_key"] if latest else Path("/certs/client.pem").read_text())
+    new.replace(f"/certs/{zone['name']}.pem")
+
+
+for _zone in _zones.values():
+    present(_zone)
+
+
+def add_rules(zone, rules):
+    for rule in rules:
+        if not set(re.findall(r"\$(\w+)", rule["expression"])) <= {entry["name"] for entry in _lists.values()}:
+            raise ValueError("the expression names a list that does not exist")
+        zone["rules"].insert(rule.pop("position", {}).get("index", len(zone["rules"]) + 1) - 1, make_rule(**rule))
+    return ruleset(zone)
+
+
+def ruleset(zone):
+    return {"id": "ruleset", "kind": "zone", "phase": "http_request_firewall_custom", "version": "1", "last_updated": _NOW.isoformat(), "rules": zone["rules"]}
+
+
+def zone_api(zone, body, *route):
+    match route:
+        case "GET", "origin_tls_client_auth":
+            return zone["certificates"]
+        case "POST", "origin_tls_client_auth":
+            zone["certificates"].append({"id": f"aop-{next(_ids)}", "status": "active"} | body)
+            present(zone)
+            return zone["certificates"][-1]
+        case "GET", "origin_tls_client_auth", "settings":
+            return {"enabled": zone["enabled"]}
+        case "PUT", "origin_tls_client_auth", "settings":
+            zone["enabled"] = body["enabled"]
+            present(zone)
+            return body
+        case "GET", "rulesets", "phases", "http_request_firewall_custom", "entrypoint" if zone["rules"] is not None:
+            return ruleset(zone)
+        case "POST", "rulesets" if zone["rules"] is None:
+            zone["rules"] = []
+            return add_rules(zone, body["rules"])
+        case "POST", "rulesets", "ruleset", "rules":
+            return add_rules(zone, [body])
+        case "DELETE", "rulesets", "ruleset", "rules", rule_id:
+            zone["rules"] = [rule for rule in zone["rules"] if rule["id"] != rule_id]
+            return ruleset(zone)
+
+
+def lists_api(body, *route):
+    dates = {"created_on": _NOW.isoformat(), "modified_on": _NOW.isoformat()}
+    match route:
+        case ("GET",):
+            return [{"id": list_id, "name": entry["name"], "kind": "ip"} | dates for list_id, entry in _lists.items()]
+        case ("POST",):
+            list_id = f"list-{next(_ids)}"
+            _lists[list_id] = {"name": body["name"], "items": {}}
+            return {"id": list_id} | body | dates
+        case "GET", "bulk_operations", operation:
+            return {"id": operation, "status": "completed", "completed": _NOW.isoformat()}
+        case "GET", list_id, "items":
+            return [{"id": item_id, "ip": ip} | dates for item_id, ip in _lists[list_id]["items"].items()]
+        case "POST", list_id, "items":
+            # The scheduler's own pass may send the same address: a list holds each one once.
+            items = _lists[list_id]["items"]
+            items |= {f"item-{next(_ids)}": item["ip"] for item in body if item["ip"] not in items.values()}
+            return {"operation_id": "operation"}
+        case "DELETE", list_id, "items":
+            for item in body["items"]:
+                _lists[list_id]["items"].pop(item["id"], None)
+            return {"operation_id": "operation"}
 
 
 def sign_csr(csr_pem: str) -> str:
@@ -107,12 +206,35 @@ class Handler(BaseHTTPRequestHandler):
     def _error(self, code):
         self._send(code, {"success": False, "errors": [{"code": 1, "message": "mock error"}], "messages": [], "result": None})
 
+    def _body(self):
+        return json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or b"{}")
+
+    def route(self, body=None):
+        url = urlparse(self.path)
+        result = None
+        try:
+            match url.path.strip("/").split("/"):
+                case ["zones"]:
+                    # The SDK asks for the next page until it gets an empty one.
+                    result = [] if "page" in dict(parse_qsl(url.query)) else [{"id": i, "name": zone["name"], "status": "active"} for i, zone in _zones.items()]
+                case "zones", zone_id, *path if zone_id in _zones:
+                    result = zone_api(_zones[zone_id], body, self.command, *path)
+                case "accounts", "account", "rules", "lists", *path:
+                    result = lists_api(body, self.command, *path)
+        except ValueError:
+            return self._error(400)
+        return self._error(404) if result is None else self._send(200, envelope(result))
+
     def do_GET(self):
         url = urlparse(self.path)
         query = dict(parse_qsl(url.query))
         if url.path == "/__ctl":
             ctl.update(query)
             return self._send(200, ctl)
+        if url.path == "/__edge":
+            lines = [f"{zone['name']} v{rule['version']} {rule['action']} {rule['expression']}" for zone in _zones.values() for rule in zone["rules"] or ()]
+            lines += [f"{entry['name']} {ip}" for entry in _lists.values() for ip in entry["items"].values()]
+            return self._send_raw(200, "\n".join(lines).encode(), "text/plain")
         if url.path == "/aop-ca.pem":
             return self._send_raw(200, _ca_cert.public_bytes(_PEM), "application/x-pem-file") if ctl["aop"] == "ok" else self._error(503)
         if url.path == "/certificates":
@@ -123,15 +245,11 @@ class Handler(BaseHTTPRequestHandler):
         if url.path.startswith("/certificates/"):
             cert = _certs.get(url.path.rsplit("/", 1)[-1])
             return self._send(200, envelope(cert)) if cert else self._error(404)
-        return self._error(404)
+        return self.route()
 
     def do_POST(self):
         path = urlparse(self.path).path
-        length = int(self.headers.get("Content-Length", "0"))
-        try:
-            body = json.loads(self.rfile.read(length) or b"{}") if length else {}
-        except Exception:
-            body = {}
+        body = self._body()
         if path == "/certificates":
             if ctl["create"] != "ok":
                 return self._error(400)
@@ -148,7 +266,10 @@ class Handler(BaseHTTPRequestHandler):
             }
             _certs[cert_id] = result
             return self._send(200, envelope(result))
-        return self._error(404)
+        return self.route(body)
+
+    def do_PUT(self):
+        return self.route(self._body())
 
     def do_DELETE(self):
         path = urlparse(self.path).path
@@ -156,7 +277,7 @@ class Handler(BaseHTTPRequestHandler):
             cert_id = path.rsplit("/", 1)[-1]
             _certs.pop(cert_id, None)
             return self._send(200, envelope({"id": cert_id}))
-        return self._error(404)
+        return self.route(self._body())
 
 
 if __name__ == "__main__":
