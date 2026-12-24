@@ -321,7 +321,7 @@ def test_a_rule_created_twice_is_managed_as_one(waf):
     ids=("finding the zones", "managing a zone", "removing a rule"),
 )
 def test_an_unreachable_api_is_not_awaited_again_for_each_zone(waf, silent, change):
-    """The scheduler publishes nothing, for any plugin, until its jobs are done."""
+    """The scheduler does nothing else, for any plugin, until its jobs are done."""
     waf.names["other"] = "example.org"
     waf.tokens = {"first": ["zone"], "second": ["other"]}
     settings = {"SERVER_NAME": f"{A} example.org", f"{A}_CLOUDFLARE_API_TOKEN": "first", "example.org_CLOUDFLARE_API_TOKEN": "second"}
