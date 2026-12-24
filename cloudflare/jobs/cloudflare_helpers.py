@@ -7,7 +7,6 @@ scripts import these and keep all the I/O (requests / Cloudflare SDK / JOB cache
 themselves.
 """
 
-from contextlib import suppress
 from ipaddress import IPv4Address, IPv6Address, ip_network
 from os import getenv
 from pathlib import Path
@@ -28,20 +27,19 @@ def get_env_secret(primary: str, fallback: str = "", default: str = "") -> str:
     For each candidate env name (``primary`` then ``fallback``) we try ``<NAME>_FILE``
     (read the file), then ``<NAME>`` (raw value). BunkerWeb's scheduler does not apply
     the ``_FILE`` convention to job env itself, so the plugin does it here. Returns
-    ``default`` when nothing is set.
+    ``default`` when nothing is set. An unreadable file or a value that no HTTP header can
+    carry raises: neither may pass for a missing secret, or for an unreachable API.
     """
     for name in (primary, fallback):
         if not name:
             continue
         file_path = getenv(f"{name}_FILE")
-        if file_path:
-            with suppress(OSError):
-                value = Path(file_path).read_text(encoding="utf-8").strip()
-                if value:
-                    return value
-        value = getenv(name)
+        value = Path(file_path).read_text(encoding="utf-8").strip() if file_path else ""
+        value = value or getenv(name, "").strip()
+        if not value.isprintable():
+            raise ValueError(f"{name} contains a line break or another control character")
         if value:
-            return value.strip() if isinstance(value, str) else value
+            return value
     return default
 
 

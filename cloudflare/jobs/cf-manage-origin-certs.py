@@ -11,7 +11,7 @@ for deps_path in (dirname(__file__), *(join(sep, "usr", "share", "bunkerweb", *p
     if deps_path not in sys_path:
         sys_path.append(deps_path)
 
-from cloudflare import APIConnectionError, APIError, Cloudflare  # type: ignore
+from cloudflare import APIConnectionError, APIError, Cloudflare, DefaultHttpxClient  # type: ignore
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
@@ -40,7 +40,9 @@ _clients = {}
 
 def get_client(api_token: str) -> Cloudflare:
     if api_token not in _clients:
-        _clients[api_token] = Cloudflare(api_token=api_token, base_url=CLOUDFLARE_API_URL, timeout=CLOUDFLARE_API_TIMEOUT)
+        # When rate limited, the SDK would wait as long as Retry-After asks, up to a minute, twice for each service.
+        http_client = DefaultHttpxClient(event_hooks={"response": [lambda response: response.headers.pop("retry-after", None)]})
+        _clients[api_token] = Cloudflare(api_token=api_token, base_url=CLOUDFLARE_API_URL, timeout=CLOUDFLARE_API_TIMEOUT, http_client=http_client)
     return _clients[api_token]
 
 
@@ -186,7 +188,9 @@ def manage_service(service, token):
         files = {}
 
     if not changed and retired == previous:
-        return bool(retired), failed
+        # An instance cut off from the scheduler may have missed a first certificate as well.
+        recent = enabled and datetime.now(timezone.utc) - x509.load_pem_x509_certificate(files["origin_cert.pem"]).not_valid_before_utc < RETIRE_AFTER
+        return bool(retired) or recent, failed
 
     new_id = None
     try:

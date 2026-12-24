@@ -145,7 +145,9 @@ def job(tmp_path, monkeypatch, caplog):
     factory = Mock(return_value=client)
     monkeypatch.setitem(sys.modules, "logger", SimpleNamespace(setup_logger=lambda name, *_: logging.getLogger(name)))
     monkeypatch.setitem(sys.modules, "jobs", SimpleNamespace(Job=lambda *_: cache))
-    monkeypatch.setitem(sys.modules, "cloudflare", SimpleNamespace(Cloudflare=factory, APIError=APIError, APIConnectionError=APIConnectionError))
+    monkeypatch.setitem(
+        sys.modules, "cloudflare", SimpleNamespace(Cloudflare=factory, APIError=APIError, APIConnectionError=APIConnectionError, DefaultHttpxClient=dict)
+    )
     monkeypatch.setitem(sys.modules, "common_utils", SimpleNamespace(get_redis_client=redis, bytes_hash=lambda data: sha512(data).hexdigest()))
     monkeypatch.setitem(sys.modules, "cache_restore", SimpleNamespace(StagedDirectory=stage, checked_cache_path=Path.joinpath, write_atomic=Path.write_bytes))
     monkeypatch.setattr(sys, "path", sys.path[:])
@@ -308,7 +310,8 @@ def test_mismatched_local_key_is_replaced(job):
 @pytest.mark.parametrize(("lifetime", "remaining", "renew"), [(365, 31, 0), (365, 29, 1), (7, 3, 0), (7, 2, 1), (7, -1, 1)])
 def test_renewal_window(job, lifetime, remaining, renew):
     seed(job, lifetime=lifetime, remaining=remaining)
-    assert job.run(CLOUDFLARE_ORIGIN_CERT_TYPE="ecdsa") == renew
+    # Issued less than a week ago: delivered again, for the instances that missed it.
+    assert job.run(CLOUDFLARE_ORIGIN_CERT_TYPE="ecdsa") == (renew or lifetime - remaining < 7)
     assert job.certs.create.call_count == renew
 
 
@@ -334,6 +337,21 @@ def test_failed_check_keeps_the_old_certificate_and_never_logs_the_token(job, ca
     if status in (401, 403):
         assert "token" in caplog.text.lower()
     job.certs.create.assert_not_called()
+    job.certs.delete.assert_not_called()
+
+
+def test_an_empty_answer_is_not_an_active_certificate(job):
+    before = seed(job)
+    job.certs.get.return_value = None
+    assert job.run(CLOUDFLARE_ORIGIN_CERT_TYPE="ecdsa") == 2
+    assert snapshot(job.service) == before
+
+
+def test_the_live_id_given_back_by_an_issuance_is_not_a_new_certificate(job):
+    before = seed(job)
+    job.certs.create.side_effect = lambda **kw: SimpleNamespace(id="old", certificate=sign(x509.load_pem_x509_csr(kw["csr"].encode())).decode())
+    assert job.run() == 2
+    assert snapshot(job.service) == before
     job.certs.delete.assert_not_called()
 
 
@@ -514,6 +532,15 @@ def test_retired_ids_are_retried_only_on_real_errors(job, error, status):
     assert bool(retired(job)) == bool(status)
 
 
+def test_a_revocation_does_not_stop_the_deliveries_due_for_another_certificate(job):
+    seed(job)
+    since = [(datetime.now(timezone.utc) - timedelta(days=days)).isoformat() for days in (8, 3)]
+    (job.service / "retired.json").write_text(json.dumps([{"id": "first", "since": since[0]}, {"id": "second", "since": since[1]}]))
+    assert job.run(CLOUDFLARE_ORIGIN_CERT_TYPE="ecdsa") == 1
+    job.certs.delete.assert_called_once_with("first")
+    assert [entry["id"] for entry in retired(job)] == ["second"]
+
+
 def test_never_revokes_the_live_id_even_if_also_in_retired(job):
     seed(job)
     retire(job, 8)
@@ -637,3 +664,32 @@ def test_repeated_scheduler_runs_do_not_grow_sys_path(job):
         for _ in range(2):
             assert job.run(script, USE_CLOUDFLARE="no", CLOUDFLARE_API_TOKEN="") == 0
     assert sys.path.count(str(JOBS)) == 1
+
+
+@pytest.mark.parametrize("broken", ({"a.b.example.com_CLOUDFLARE_API_TOKEN": "two\nlines"}, {"a.b.example.com_CLOUDFLARE_API_TOKEN_FILE": "/nowhere"}))
+def test_an_unusable_token_only_concerns_its_own_service(job, broken):
+    assert job.run(MULTISITE="yes", SERVER_NAME="a.b.example.com two.example.com", **broken) == 3
+    assert job.certs.create.call_count == 1
+    assert (job.service.parent / "two.example.com/cert.id").is_file()
+
+
+def test_a_rate_limit_does_not_dictate_the_wait(job):
+    job.run()
+    (hook,) = job.factory.call_args.kwargs["http_client"]["event_hooks"]["response"]
+    response = SimpleNamespace(headers={"retry-after": "60"})
+    hook(response)
+    assert not response.headers
+
+
+def test_only_the_named_ip_list_is_touched(edge):
+    names = (("ip", "somebody_else", "a"), ("asn", "bunkerweb_bans", "b"), ("ip", "bunkerweb_bans", "list"))
+    edge.lists.list.return_value = [SimpleNamespace(kind=kind, name=name, id=id_) for kind, name, id_ in names]
+    assert edge.run([b"bans_ip_1.1.1.1"], ["9.9.9.9"]) == 0
+    assert {entry.kwargs["list_id"] for entry in edge.items.method_calls} == {"list"}
+
+
+def test_no_more_bans_than_a_list_holds_and_no_retry_before_the_next_minute(job, edge, caplog):
+    assert edge.run([b"bans_ip_1.1.%d.%d" % divmod(number, 256) for number in range(10001)]) == 0
+    assert len(edge.items.create.call_args.kwargs["body"]) == 10000
+    assert "10001" in caplog.text
+    assert job.factory.call_args.kwargs["max_retries"] == 0

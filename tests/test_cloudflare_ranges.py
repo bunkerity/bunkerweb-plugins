@@ -90,6 +90,14 @@ class TestBundledData:
         assert context.cert_store_stats() == {"x509": 1, "crl": 0, "x509_ca": 1}
 
 
+@pytest.mark.parametrize("context", ("http", "stream"))
+def test_an_instance_without_the_plugin_refuses_the_configuration(context):
+    """NGINX fails on the missing file. In the plugin, it must exist and set nothing."""
+    before_any_other_condition = (PLUGIN / f"confs/server-{context}/cloudflare.conf").read_text().split("{% if ")[1]
+    assert "\ninclude /etc/bunkerweb/plugins/cloudflare/data/installed.conf;\n" in before_any_other_condition
+    assert all(line.startswith("#") for line in (PLUGIN / "data/installed.conf").read_text().splitlines())
+
+
 class FakeJob:
     """What the job uses of BunkerWeb's utils/jobs.py, with the cache in memory."""
 
@@ -153,7 +161,7 @@ def job(monkeypatch):
             run_path(str(PLUGIN / "jobs" / script))
         return stop.value.code
 
-    yield SimpleNamespace(run=run, cache=cache, logs=logs, pages=pages, requested=requested)
+    yield SimpleNamespace(run=run, cache=cache, logs=logs, pages=pages, requested=requested, url=url)
     server.shutdown()
     server.server_close()
 
@@ -196,6 +204,16 @@ class TestDownloadJob:
         assert job.run() == 2
         assert job.cache.files == {CONF: b"previous"}
 
+    @pytest.mark.parametrize("status, prefix, code", ((200, "", 1), (404, "", 2), (200, "<!DOCTYPE html>", 2)), ids=("valid", "not-found", "not-a-certificate"))
+    def test_only_a_certificate_replaces_the_origin_pull_ca(self, job, monkeypatch, status, prefix, code):
+        monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
+        monkeypatch.setenv("CLOUDFLARE_AOP_CA_URL", job.url + "/ca")
+        job.cache.files["aop_ca.pem"] = b"previous"
+        pem = prefix or (PLUGIN / "data" / "aop_ca.pem").read_text()
+        job.pages["/ca"] = (status, pem)
+        assert job.run("cf-aop-ca-download.py") == code
+        assert job.cache.files["aop_ca.pem"] == (pem.encode() if code == 1 else b"previous")
+
     @pytest.mark.parametrize("script, setting", (("cf-trusted-ips-download.py", "CLOUDFLARE_IPS_V4_URL"), ("cf-aop-ca-download.py", "CLOUDFLARE_AOP_CA_URL")))
     def test_a_silent_server_is_awaited_only_once(self, job, monkeypatch, script, setting):
         """The scheduler does nothing else until its jobs are done, and what is in use is still good."""
@@ -208,6 +226,26 @@ class TestDownloadJob:
             silent.accept()[0].close()
             with pytest.raises(BlockingIOError):
                 silent.accept()
+
+    @pytest.mark.parametrize("script, setting", (("cf-trusted-ips-download.py", "CLOUDFLARE_IPS_V4_URL"), ("cf-aop-ca-download.py", "CLOUDFLARE_AOP_CA_URL")))
+    def test_a_rate_limit_does_not_dictate_the_wait(self, job, monkeypatch, script, setting):
+        class Limited(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(429)
+                self.send_header("Retry-After", "60")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        waits = []
+        monkeypatch.setattr("urllib3.util.retry.time.sleep", waits.append)
+        monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
+        with HTTPServer(("127.0.0.1", 0), Limited) as server:
+            Thread(target=server.serve_forever, daemon=True).start()
+            monkeypatch.setenv(setting, f"http://127.0.0.1:{server.server_port}")
+            assert job.run(script) == 2
+            server.shutdown()
+        assert waits
+        assert max(waits) < 5
 
     def test_a_refused_write_is_a_failure(self, job):
         job.cache.refuses = True
