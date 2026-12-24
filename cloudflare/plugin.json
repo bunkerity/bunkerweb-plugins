@@ -214,8 +214,7 @@
       "name": "cf-trusted-ips-download",
       "file": "cf-trusted-ips-download.py",
       "every": "day",
-      "reload": true,
-      "async": true
+      "reload": true
     },
     {
       "name": "cf-manage-origin-certs",
@@ -227,8 +226,7 @@
       "name": "cf-aop-ca-download",
       "file": "cf-aop-ca-download.py",
       "every": "week",
-      "reload": true,
-      "async": true
+      "reload": true
     },
     {
       "name": "cf-edge-ban-sync",

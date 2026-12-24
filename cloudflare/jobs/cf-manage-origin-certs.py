@@ -11,7 +11,7 @@ for deps_path in (dirname(__file__), *(join(sep, "usr", "share", "bunkerweb", *p
     if deps_path not in sys_path:
         sys_path.append(deps_path)
 
-from cloudflare import APIError, Cloudflare  # type: ignore
+from cloudflare import APIConnectionError, APIError, Cloudflare  # type: ignore
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
@@ -148,6 +148,8 @@ def revoke_due(service, token, client, cert_id, previous):
         else:
             try:
                 revoke(client, item["id"])
+            except APIConnectionError:
+                raise
             except Exception as error:
                 LOGGER.error(f"Could not revoke origin certificate {item['id']} for {service}: {error_message(error, token)}")
                 failed = True
@@ -238,6 +240,11 @@ try:
             cached_any |= deliver
             if failed:
                 status = 2
+        except APIConnectionError as error:
+            # The other services would wait just as long, and the scheduler publishes nothing until its jobs are done.
+            LOGGER.error(f"Can't reach the Cloudflare API, leaving the remaining origin certificates to the next run: {error_message(error, api_token)}")
+            status = 2
+            break
         except Exception as error:
             LOGGER.error(f"Failed to manage origin certificates for {server}: {error_message(error, api_token)}")
             status = 2

@@ -34,6 +34,11 @@ class APIError(Exception):
         self.status_code = status_code
 
 
+class APIConnectionError(APIError):
+    def __init__(self):
+        super().__init__(None, "Request timed out.")
+
+
 def sign(csr, *, lifetime=365, remaining=350, wrong_key=False):
     key = ec.generate_private_key(ec.SECP256R1())
     expires = datetime.now(timezone.utc) + timedelta(days=remaining)
@@ -140,7 +145,7 @@ def job(tmp_path, monkeypatch, caplog):
     factory = Mock(return_value=client)
     monkeypatch.setitem(sys.modules, "logger", SimpleNamespace(setup_logger=lambda name, *_: logging.getLogger(name)))
     monkeypatch.setitem(sys.modules, "jobs", SimpleNamespace(Job=lambda *_: cache))
-    monkeypatch.setitem(sys.modules, "cloudflare", SimpleNamespace(Cloudflare=factory, APIError=APIError))
+    monkeypatch.setitem(sys.modules, "cloudflare", SimpleNamespace(Cloudflare=factory, APIError=APIError, APIConnectionError=APIConnectionError))
     monkeypatch.setitem(sys.modules, "common_utils", SimpleNamespace(get_redis_client=redis, bytes_hash=lambda data: sha512(data).hexdigest()))
     monkeypatch.setitem(sys.modules, "cache_restore", SimpleNamespace(StagedDirectory=stage, checked_cache_path=Path.joinpath, write_atomic=Path.write_bytes))
     monkeypatch.setattr(sys, "path", sys.path[:])
@@ -420,6 +425,38 @@ def test_exception_is_isolated_and_partial_success_is_delivered(job, bad_index):
     assert_pair(job.cache.job_path / domains[1 - bad_index])
     assert job.run(SERVER_NAME=domains[1 - bad_index]) == 1
     assert not (job.cache.job_path / "pending_delivery").exists()
+
+
+@pytest.mark.parametrize(("issued", "code"), [(0, 2), (1, 3)])
+def test_an_unreachable_api_is_not_awaited_again_for_each_service(job, issued, code):
+    """The scheduler publishes nothing, for any plugin, until its jobs are done."""
+    issue = job.certs.create.side_effect
+
+    def silent(**kw):
+        if job.certs.create.call_count > issued:
+            raise APIConnectionError()
+        return issue(**kw)
+
+    job.certs.create.side_effect = silent
+    assert job.run(MULTISITE="yes", SERVER_NAME="one.example.com two.example.com three.example.com") == code
+    assert job.certs.create.call_count == issued + 1
+    assert (job.cache.job_path / "pending_delivery").exists() == bool(issued)
+
+
+def test_an_unreachable_api_is_not_awaited_again_after_a_revocation(job):
+    seed(job)
+    retire(job, 8, "earlier")
+    before = snapshot(job.service)
+    job.certs.delete.side_effect = APIConnectionError()
+    assert job.run(CLOUDFLARE_ORIGIN_CERT_TYPE="ecdsa") == 2
+    job.certs.get.assert_not_called()
+    assert snapshot(job.service) == before
+
+
+def test_no_job_that_shares_the_cache_runs_beside_the_others():
+    """Job() deletes from the plugin's cache whatever the database did not hold a moment earlier, such as what a sibling is publishing."""
+    for entry in json.loads((JOBS.parent / "plugin.json").read_text())["jobs"]:
+        assert not entry.get("async") or "Job(LOGGER" not in (JOBS / entry["file"]).read_text(), entry["name"]
 
 
 def test_no_token_keeps_cached_material_and_does_not_fail(job, caplog):
