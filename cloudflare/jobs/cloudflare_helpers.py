@@ -11,7 +11,7 @@ from contextlib import suppress
 from ipaddress import IPv4Address, IPv6Address, ip_network
 from os import getenv
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 CF_API_DEFAULT_URL = "https://api.cloudflare.com/client/v4"
 CF_IPS_V4_DEFAULT_URL = "https://www.cloudflare.com/ips-v4/"
@@ -79,6 +79,12 @@ def canonical_ip(value: Optional[str]) -> Optional[IPv4Address | IPv6Address]:
     if isinstance(address, IPv6Address) and address.ipv4_mapped:
         return address.ipv4_mapped
     return address
+
+
+def find_zone(zones: Dict[str, str], name: str) -> Optional[str]:
+    """The ID of the zone a host name belongs to: the one with the longest name it ends with."""
+    matching = [zone_id for zone_id, zone in zones.items() if f".{name}".endswith(f".{zone}")]
+    return max(matching, key=lambda zone_id: len(zones[zone_id]), default=None)
 
 
 def request_type_for(cert_type: str) -> str:

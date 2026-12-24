@@ -1,0 +1,73 @@
+"""Which Cloudflare zone a service belongs to: a wrong answer sets up someone else's site."""
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+JOBS = Path(__file__).resolve().parents[1] / "cloudflare" / "jobs"
+ZONES = {"z1": "example.com", "z2": "b.example.com", "z3": "example.org", "z4": "société.fr"}
+
+
+@pytest.fixture
+def api(monkeypatch):
+    """The module with a stand-in for the SDK, and one multisite service."""
+    client = Mock()
+    client.zones.list.return_value = [SimpleNamespace(id=zone_id, name=name) for zone_id, name in ZONES.items()]
+    monkeypatch.setitem(sys.modules, "cloudflare", SimpleNamespace(Cloudflare=Mock(return_value=client)))
+    monkeypatch.syspath_prepend(str(JOBS))
+    monkeypatch.delitem(sys.modules, "cloudflare_client", raising=False)
+    monkeypatch.setenv("MULTISITE", "yes")
+    monkeypatch.setenv("SERVER_NAME", "app other")
+
+    import cloudflare_client
+
+    def zones(names, zone_id=""):
+        monkeypatch.setenv("app_SERVER_NAME", names)
+        monkeypatch.setenv("CLOUDFLARE_ZONE_ID", zone_id)
+        return cloudflare_client.service_zones("app", "token")
+
+    yield SimpleNamespace(module=cloudflare_client, client=client, env=monkeypatch.setenv, zones=zones)
+    del sys.modules["cloudflare_client"]
+
+
+@pytest.mark.parametrize(
+    "names, expected",
+    (
+        ("a.example.com", {"z1": ["a.example.com"]}),
+        ("a.b.example.com", {"z2": ["a.b.example.com"]}),
+        ("Example.com www.example.com", {"z1": ["example.com", "www.example.com"]}),
+        ("www.example.com www.example.org", {"z1": ["www.example.com"], "z3": ["www.example.org"]}),
+        ("www.example.com intranet.lan", {"z1": ["www.example.com"]}),
+        ("www.xn--socit-esab.fr", {"z4": ["www.xn--socit-esab.fr"]}),
+    ),
+)
+def test_a_name_belongs_to_the_longest_matching_zone(api, names, expected):
+    assert api.zones(names) == expected
+
+
+@pytest.mark.parametrize("names", ("notexample.com", "example.com.evil.net", "com"))
+def test_a_name_that_only_looks_like_a_zone_is_refused(api, names):
+    with pytest.raises(ValueError):
+        api.zones(names)
+
+
+def test_the_configured_zone_is_preferred_but_never_imposed(api):
+    assert api.zones("a.b.example.com", "z1") == {"z1": ["a.b.example.com"]}
+    assert api.zones("www.example.org", "z1") == {"z3": ["www.example.org"]}
+    assert api.zones("www.example.com", "unknown") == {"z1": ["www.example.com"]}
+
+
+def test_the_zones_are_listed_once_per_token(api):
+    api.zones("a.example.com")
+    api.zones("a.example.org")
+    api.client.zones.list.assert_called_once()
+
+
+def test_a_single_site_is_named_after_its_first_server_name(api):
+    api.env("MULTISITE", "no")
+    api.env("SERVER_NAME", "www.example.com example.com")
+    assert api.module.services() == ["www.example.com"]
+    assert api.module.service_zones("www.example.com", "token") == {"z1": ["www.example.com", "example.com"]}

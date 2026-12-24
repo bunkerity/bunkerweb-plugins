@@ -1,6 +1,8 @@
-"""Shared fixtures for the plugin UI unit tests."""
+"""Shared fixtures for the plugin unit tests."""
 
 import pytest
+
+from fake_scheduler import job  # noqa: F401
 
 
 class FakePingUtils:

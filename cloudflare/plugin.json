@@ -163,6 +163,16 @@
       "type": "select",
       "select": ["log", "enforce"]
     },
+    "CLOUDFLARE_AOP_SCOPE": {
+      "context": "multisite",
+      "default": "global",
+      "help": "Global scope accepts the client certificate shared by all Cloudflare customers; zone scope sets up one for your own zone, then accepts nothing else.",
+      "id": "cloudflare-aop-scope",
+      "label": "Authenticated Origin Pulls scope",
+      "regex": "^(global|zone)$",
+      "type": "select",
+      "select": ["global", "zone"]
+    },
     "CLOUDFLARE_AOP_CA_URL": {
       "context": "global",
       "default": "https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem",
@@ -207,6 +217,15 @@
       "label": "Edge ban API token",
       "regex": "^.*$",
       "type": "password"
+    },
+    "CLOUDFLARE_EDGE_BAN_RULE": {
+      "context": "multisite",
+      "default": "no",
+      "help": "Create the WAF custom rule that blocks the synced bans for this service at Cloudflare's edge; requires Zone:Read and Zone WAF:Edit.",
+      "id": "cloudflare-edge-ban-rule",
+      "label": "Block synced bans at the edge",
+      "regex": "^(yes|no)$",
+      "type": "check"
     }
   },
   "jobs": [
@@ -231,11 +250,22 @@
       "async": true
     },
     {
+      "name": "cf-manage-aop-certs",
+      "file": "cf-manage-aop-certs.py",
+      "every": "hour",
+      "reload": true
+    },
+    {
       "name": "cf-edge-ban-sync",
       "file": "cf-edge-ban-sync.py",
       "every": "minute",
-      "reload": false,
-      "async": true
+      "reload": false
+    },
+    {
+      "name": "cf-edge-ban-rule",
+      "file": "cf-edge-ban-rule.py",
+      "every": "hour",
+      "reload": false
     }
   ]
 }

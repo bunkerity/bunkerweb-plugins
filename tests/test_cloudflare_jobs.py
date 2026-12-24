@@ -2,36 +2,24 @@
 
 import json
 import logging
-import os
 import sys
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from fnmatch import fnmatch
-from hashlib import sha512
-from pathlib import Path
-from runpy import run_path
-from shutil import rmtree
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import ANY, Mock, call, patch
+from unittest.mock import ANY, Mock, call
 
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
-JOBS = Path(__file__).resolve().parents[1] / "cloudflare" / "jobs"
-SERVICE = "a.b.example.com"
+from fake_scheduler import JOBS, SERVICE, APIError, stage
+
 ORIGIN = "cf-manage-origin-certs.py"
 EDGE = "cf-edge-ban-sync.py"
 PEM = serialization.Encoding.PEM
-
-
-class APIError(Exception):
-    def __init__(self, status_code, message):
-        super().__init__(message)
-        self.status_code = status_code
 
 
 def sign(csr, *, lifetime=365, remaining=350, wrong_key=False):
@@ -54,80 +42,14 @@ def snapshot(directory):
     return {path.name: path.read_bytes() for path in directory.glob("*") if path.is_file()}
 
 
-@contextmanager
-def stage(target):
-    """As in BunkerWeb, publication replaces the directory before the DB commits."""
-    with TemporaryDirectory(dir=target.parent) as tmp:
-        path, backup = Path(tmp) / "new", Path(tmp) / "old"
-        path.mkdir()
-
-        def publish():
-            if target.exists():
-                target.rename(backup)
-            path.rename(target)
-
-        transaction = SimpleNamespace(path=path, publish=publish, commit=Mock())
-        try:
-            yield transaction
-        finally:
-            if not transaction.commit.called and not path.exists():
-                rmtree(target)
-                if backup.exists():
-                    backup.rename(target)
-
-
-class FakeJob:
-    job_name = "cf-manage-origin-certs"
-    restore_ok = True
-    refuse = None
-
-    def __init__(self, path, events):
-        self.job_path, self.events = path, events
-        self.db = self
-        self.rows = {}
-
-    def get_cache(self, name, *, service_id=""):
-        path = self.job_path / service_id / name
-        return path.read_bytes() if path.is_file() else None
-
-    def cache_file(self, name, content, *, service_id="", overwrite_file=True):
-        path = self.job_path / service_id / name
-        path.parent.mkdir(exist_ok=True)
-        if overwrite_file:
-            path.write_bytes(content)
-        self.events.append(("write", name))
-        return True, ""
-
-    def del_cache(self, name, *, service_id=""):
-        (self.job_path / service_id / name).unlink(missing_ok=True)
-        return True, ""
-
-    def upsert_job_caches(self, entries, *, deletions=()):
-        rows = self.rows.copy()
-        for row in entries:
-            service, name = row["service_id"], row["file_name"]
-            assert self.get_cache(name, service_id=service) == row["data"]
-            if self.refuse == (service, name):
-                return "Database refused the transaction"
-            rows[service, name] = row["data"]
-        for row in deletions:
-            rows.pop((row["service_id"], row["file_name"]), None)
-        self.rows = rows
-        self.events.append(("commit", [row["file_name"] for row in entries]))
-        return ""
-
-
 @pytest.fixture
-def job(tmp_path, monkeypatch, caplog):
-    events = []
-    cache = FakeJob(tmp_path, events)
-    client, redis = Mock(), Mock()
-    certificates = client.origin_ca_certificates
+def job(job):
+    """Adds an Origin CA that signs what it is sent, and holds a certificate of the same names that is not ours."""
+    certificates, events, run = job.client.origin_ca_certificates, job.events, job.run
     certificates.list.return_value = [SimpleNamespace(id="foreign", hostnames=[SERVICE], expires_on="2099-01-01T00:00:00Z")]
     certificates.get.return_value = SimpleNamespace(id="old", expires_on="2099-01-01T00:00:00Z")
     certificates.delete.side_effect = lambda cert_id: events.append(("delete", cert_id))
-    client.user.tokens.verify.return_value = SimpleNamespace(status="active")
-    client.zones.list.return_value = [SimpleNamespace(id="zone", name="example.com")]
+    job.client.user.tokens.verify.return_value = SimpleNamespace(status="active")
 
     def issue(*, csr, hostnames, request_type, requested_validity):
         events.append(("create", hostnames))
@@ -137,22 +59,9 @@ def job(tmp_path, monkeypatch, caplog):
         return SimpleNamespace(id=f"new-{certificates.create.call_count}", certificate=sign(request).decode(), csr=csr)
 
     certificates.create.side_effect = issue
-    factory = Mock(return_value=client)
-    monkeypatch.setitem(sys.modules, "logger", SimpleNamespace(setup_logger=lambda name, *_: logging.getLogger(name)))
-    monkeypatch.setitem(sys.modules, "jobs", SimpleNamespace(Job=lambda *_: cache))
-    monkeypatch.setitem(sys.modules, "cloudflare", SimpleNamespace(Cloudflare=factory, APIError=APIError))
-    monkeypatch.setitem(sys.modules, "common_utils", SimpleNamespace(get_redis_client=redis, bytes_hash=lambda data: sha512(data).hexdigest()))
-    monkeypatch.setitem(sys.modules, "cache_restore", SimpleNamespace(StagedDirectory=stage, checked_cache_path=Path.joinpath, write_atomic=Path.write_bytes))
-    monkeypatch.setattr(sys, "path", sys.path[:])
-    caplog.set_level(logging.INFO)
-
-    def run(script=ORIGIN, **settings):
-        env = {"USE_CLOUDFLARE": "yes", "SERVER_NAME": SERVICE, "CLOUDFLARE_API_TOKEN": "dummy-token", **settings}
-        with patch.dict(os.environ, env, clear=True), pytest.raises(SystemExit) as stop:
-            run_path(str(JOBS / script))
-        return stop.value.code
-
-    return SimpleNamespace(run=run, client=client, certs=certificates, factory=factory, cache=cache, events=events, service=tmp_path / SERVICE, redis=redis)
+    job.run = lambda script=ORIGIN, **settings: run(script, **settings)
+    job.certs, job.service = certificates, job.cache.job_path / SERVICE
+    return job
 
 
 def seed(job, *, lifetime=365, remaining=350):
@@ -594,7 +503,7 @@ def test_both_operations_share_one_polling_deadline(edge, caplog):
 
 
 def test_repeated_scheduler_runs_do_not_grow_sys_path(job):
-    for script in (ORIGIN, EDGE, "cf-trusted-ips-download.py", "cf-aop-ca-download.py"):
+    for script in sorted(path.name for path in JOBS.glob("cf-*.py")):
         for _ in range(2):
             assert job.run(script, USE_CLOUDFLARE="no", CLOUDFLARE_API_TOKEN="") == 0
     assert sys.path.count(str(JOBS)) == 1
