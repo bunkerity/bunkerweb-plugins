@@ -97,11 +97,11 @@ Follow the [external plugin installation guide](https://docs.bunkerweb.io/latest
 
 # Compatibility and releases
 
-> Release **1.14** supports **BunkerWeb 1.6.17**.
+> Release **1.14** supports **BunkerWeb 1.6.17 and 1.6.20**.
 
 The compatibility declaration applies to all 12 plugins listed above. Historical declarations are preserved in
-[COMPATIBILITY.json](COMPATIBILITY.json); older BunkerWeb versions have not been
-revalidated for 1.14.
+[COMPATIBILITY.json](COMPATIBILITY.json); other BunkerWeb versions have not been
+validated for 1.14.
 
 To prepare a release, run `bash misc/update_version.sh <version>` from the repository
 root and add the matching version to `COMPATIBILITY.json`, listing the BunkerWeb

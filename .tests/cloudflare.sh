@@ -373,6 +373,26 @@ echo "✅ No certificate was revoked, neither the ones of somebody else nor the 
 [ "$(zone_calls)" = "$calls_before" ] || fail "the plugin looked at the zones although zone AOP and the edge ban rule are off again"
 echo "✅ The zones were left alone since"
 
+# A scheduler that starts without its disk sends an empty cache, then the files again once its jobs are done.
+echo "ℹ️ Emptying the cache of the instance ..."
+workers() {
+	docker compose exec -T bunkerweb pgrep -f "nginx: worker process"
+}
+workers_replaced() {
+	! workers | grep -qxF "$old_workers"
+}
+reload_after() {
+	old_workers="$(workers)" || fail "could not list the NGINX workers"
+	docker compose exec -T bunkerweb sh -c "cd /var/cache/bunkerweb && $1 && nginx -s reload" >/dev/null 2>&1 || fail "could not reload after: $1"
+	wait_for "the NGINX workers were never replaced" workers_replaced
+}
+reload_after "mv cloudflare /tmp/"
+origin_cert_served || fail "the origin certificate went away with the cache"
+[ "$(https_code new-client)" = "200" ] || fail "the new range went away with the cache"
+echo "✅ The certificate and the new range outlive the cache of the instance"
+# The next delivery would not: BunkerWeb skips one that it has already applied.
+reload_after "mv /tmp/cloudflare ."
+
 echo "ℹ️ The same names without multisite, as in the first example of the README ..."
 MULTISITE=no docker compose up -d bw-scheduler || fail "docker compose up failed"
 # It covers the other names too. After multisite, BunkerWeb lists them in any order: which one comes first is unknown.
