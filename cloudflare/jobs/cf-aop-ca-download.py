@@ -65,7 +65,7 @@ try:
     except ValueError:
         timeout = 10
 
-    # A silent server is not tried again: the scheduler publishes nothing until its jobs are done.
+    # A silent server is not tried again: the scheduler does nothing else until its jobs are done.
     session = Session()
     retry = Retry(total=3, connect=0, read=0, backoff_factor=0.5, status_forcelist=(429, 500, 502, 503, 504), allowed_methods=("GET",))
     adapter = HTTPAdapter(max_retries=retry)

@@ -198,7 +198,7 @@ class TestDownloadJob:
 
     @pytest.mark.parametrize("script, setting", (("cf-trusted-ips-download.py", "CLOUDFLARE_IPS_V4_URL"), ("cf-aop-ca-download.py", "CLOUDFLARE_AOP_CA_URL")))
     def test_a_silent_server_is_awaited_only_once(self, job, monkeypatch, script, setting):
-        """The scheduler publishes nothing until its jobs are done, and what is in use is still good."""
+        """The scheduler does nothing else until its jobs are done, and what is in use is still good."""
         monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
         monkeypatch.setenv("CLOUDFLARE_API_TIMEOUT", "1")
         with create_server(("127.0.0.1", 0)) as silent:
