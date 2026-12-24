@@ -70,7 +70,7 @@ def test_the_zones_are_listed_once_per_token_and_run_even_on_failure(api, error)
                 run.zones("token")
         else:
             assert run.zones("token") == {**ZONES, "z4": "xn--socit-esab.fr"}
-    api.client.zones.list.assert_called_once()
+    api.client.zones.list.assert_called_once_with(status="active", per_page=50)
 
 
 def test_nothing_outlives_a_run(api):

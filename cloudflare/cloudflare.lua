@@ -144,10 +144,9 @@ function cloudflare:init()
 	end
 	self.logger:log(INFO, "successfully loaded " .. tostring(#trusted_ips.ipv4 + #trusted_ips.ipv6) .. " IP/network")
 
-	local file, message, errno = open("/var/cache/bunkerweb/cloudflare/aop_zones.json", "r")
-	if file then
-		ok, data = pcall(cjson.decode, file:read("*a"))
-		file:close()
+	data, err = self:read_cached({ "/var/cache/bunkerweb/cloudflare/aop_zones.json" })
+	if data then
+		ok, data = pcall(cjson.decode, data[1])
 		if not ok or type(data) ~= "table" or type(data.zones) ~= "table" or type(data.services) ~= "table" then
 			self.logger:log(ERR, "invalid Cloudflare AOP zone cache")
 		else
@@ -156,8 +155,8 @@ function cloudflare:init()
 				self.logger:log(ERR, "can't store Cloudflare AOP zones into datastore : " .. err)
 			end
 		end
-	elseif errno ~= ENOENT then
-		self.logger:log(ERR, "can't read Cloudflare AOP zones : " .. message)
+	elseif err then
+		self.logger:log(ERR, "can't read Cloudflare AOP zones : " .. err)
 	end
 
 	-- Load the origin certificates written by cf-manage-origin-certs.py

@@ -4,6 +4,7 @@ import json
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from itertools import count
 from stat import S_IMODE
 from types import SimpleNamespace
 from unittest.mock import Mock, call
@@ -18,10 +19,16 @@ from fake_scheduler import APIConnectionError, APIError, JOBS, SERVICE
 STATE = "aop_zones.json"
 SETTINGS = {"CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS": "yes", "CLOUDFLARE_AOP_SCOPE": "zone"}
 PEM = serialization.Encoding.PEM
+UPLOADS = count(1)
 
 
 def pin(pem):
     return "".join(pem.split())
+
+
+def cloudflare_cert(pem, status):
+    """What Cloudflare lists, each certificate being more recent than the ones made before it."""
+    return SimpleNamespace(certificate=pem, status=status, private_key="never-log-this", uploaded_on=datetime.fromtimestamp(next(UPLOADS), timezone.utc))
 
 
 def customer_cert(days=365, status="active"):
@@ -37,7 +44,7 @@ def customer_cert(days=365, status="active"):
         .not_valid_after(now + timedelta(days=days))
         .sign(key, hashes.SHA256())
     )
-    return SimpleNamespace(certificate=cert.public_bytes(PEM).decode().replace("\n", "\r\n"), status=status, private_key="never-log-this")
+    return cloudflare_cert(cert.public_bytes(PEM).decode().replace("\n", "\r\n"), status)
 
 
 @pytest.fixture
@@ -63,9 +70,8 @@ def job(job, tmp_path, monkeypatch):
     job.enabled = set()
 
     def upload(*, zone_id, certificate, private_key):
-        entry = SimpleNamespace(id="new", certificate=certificate, private_key="never-log-this", status="pending_deployment")
-        job.remote[zone_id].append(entry)
-        return entry
+        job.remote[zone_id].append(cloudflare_cert(certificate, "pending_deployment"))
+        return SimpleNamespace(id="new", **vars(job.remote[zone_id][-1]))
 
     def enable(*, zone_id, enabled):
         assert enabled
@@ -76,6 +82,18 @@ def job(job, tmp_path, monkeypatch):
     job.certs.create.side_effect = upload
     job.settings.get.side_effect = lambda *, zone_id: SimpleNamespace(enabled=zone_id in job.enabled)
     job.settings.update.side_effect = enable
+
+    def establish(**settings):
+        """Generate, upload and enable, then let the shared certificate go."""
+        for _ in range(3):
+            job.run(**settings)
+        job.remote["zone"][0].status = "active"
+        job.run(**settings)
+        job.now += timedelta(hours=25)
+        job.run(**settings)
+        assert job.state()["services"][SERVICE]["only"]
+
+    job.establish = establish
     return job
 
 
@@ -90,7 +108,7 @@ def test_stages_delivers_uploads_then_waits_for_active_and_tls_sessions(job, cap
     assert key.public_key() == cert.public_key()
     assert cert.issuer != cert.subject
     assert not cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
-    assert cert.not_valid_after_utc - cert.not_valid_before_utc == timedelta(days=730)
+    assert (cert.not_valid_before_utc, cert.not_valid_after_utc) == (job.now - timedelta(days=1), job.now + timedelta(days=730))
     public = cert.public_bytes(PEM).decode()
     assert job.state() == {
         "zones": {"zone": {"name": "example.com", "certificates": [pin(public)], "only": False, "changed": job.now.isoformat()}},
@@ -99,12 +117,6 @@ def test_stages_delivers_uploads_then_waits_for_active_and_tls_sessions(job, cap
     job.certs.create.assert_not_called()
     job.settings.update.assert_not_called()
 
-    job.cache.cache_file("pending_delivery", b"1")
-    assert job.run() == 1
-    assert job.cache.get_cache("pending_delivery") is None
-    job.certs.create.assert_not_called()
-    job.settings.update.assert_not_called()
-    assert job.pem.read_bytes() == raw
     job.events.clear()
     assert job.run() == 1
     assert not job.pem.exists()
@@ -225,9 +237,6 @@ def test_waits_until_every_customer_certificate_is_delivered(job, caplog):
     assert set(job.state()["zones"]["zone"]["certificates"]) == {pin(first.certificate), pin(second.certificate)}
     assert any(r.levelname == "WARNING" and "example.com" in r.message and "expir" in r.message for r in caplog.records)
     job.settings.update.assert_not_called()
-    job.cache.cache_file("pending_delivery", b"1")
-    assert job.run() == 1
-    job.settings.update.assert_not_called()
     assert job.run() == 1
     job.settings.update.assert_called_once_with(zone_id="zone", enabled=True)
     assert not job.pem.exists()
@@ -236,12 +245,13 @@ def test_waits_until_every_customer_certificate_is_delivered(job, caplog):
     assert "never-log-this" not in caplog.text + job.cache.get_cache(STATE).decode()
 
 
-def test_ignores_expired_and_removed_certificates(job):
+def test_ignores_expired_and_removed_certificates(job, caplog):
     stale = [customer_cert(days=-1), customer_cert(status="pending_deletion"), customer_cert(status="deleted")]
     job.remote["zone"] = stale
     assert job.run() == 1
     assert job.pem.exists()
     assert not set(job.state()["zones"]["zone"]["certificates"]).intersection(pin(c.certificate) for c in stale)
+    assert "presents an expired" not in caplog.text
     assert job.run() == 1
     job.certs.create.assert_called_once()
     job.certs.delete.assert_not_called()
@@ -267,6 +277,19 @@ def test_timeout_is_reported_without_reissuing(job, caplog):
     assert any(r.levelname == "ERROR" and "deployment_timed_out" in r.message for r in caplog.records)
     assert not job.pem.exists()
     job.certs.create.assert_called_once()
+
+
+def test_an_older_certificate_that_timed_out_stops_nothing(job, caplog):
+    job.remote["zone"] = [customer_cert(status="deployment_timed_out"), customer_cert(days=20)]
+    assert job.run() == 1
+    assert job.run() == 1
+    assert job.enabled == {"zone"}
+
+    job.now += timedelta(days=21)
+    assert job.run() == 1
+    assert job.run() == 1
+    job.certs.create.assert_called_once()
+    assert "deployment_timed_out" not in caplog.text
 
 
 def test_lost_private_key_starts_over_before_upload(job):
@@ -311,19 +334,106 @@ def test_failing_zone_keeps_its_state_while_another_changes(job):
     before = job.state()
     job.settings.get.side_effect = [APIError(403, "denied"), SimpleNamespace(enabled=False)]
     assert job.run(**settings) == 3
-    assert job.cache.get_cache("pending_delivery") == b"1"
     state = job.state()
     assert state["zones"]["zone"] == before["zones"]["zone"]
     assert state["services"][SERVICE] == before["services"][SERVICE]
     assert state["services"]["example.org"] == {"zones": ["other"], "only": False}
     assert state["zones"]["other"]["certificates"]
     job.settings.get.side_effect = lambda *, zone_id: SimpleNamespace(enabled=zone_id in job.enabled)
-    assert job.run(**settings) == 1
     job.certs.create.assert_not_called()
     assert job.run(**settings) == 1
     assert job.enabled == {"zone"}
     assert job.run(**settings) == 1
     assert job.enabled == {"zone", "other"}
+
+
+@pytest.mark.parametrize("failure", ["no token", "denied", "timed out"])
+def test_a_service_that_always_fails_does_not_hold_the_others_back(job, failure):
+    settings = {"MULTISITE": "yes", "SERVER_NAME": f"{SERVICE} example.org"}
+    job.client.zones.list.return_value.append(SimpleNamespace(id="other", name="example.org"))
+    if failure == "no token":
+        settings |= {"CLOUDFLARE_API_TOKEN": "", f"{SERVICE}_CLOUDFLARE_API_TOKEN": "dummy-token"}
+    elif failure == "denied":
+        listing = job.certs.list.side_effect
+        job.certs.list.side_effect = lambda *, zone_id: listing(zone_id=zone_id) if zone_id == "zone" else Mock(side_effect=APIError(403, "denied"))()
+    else:
+        job.remote["other"].append(customer_cert(days=1000, status="deployment_timed_out"))
+    job.establish(**settings)
+    assert job.enabled == {"zone"}
+    assert job.run(**settings) == 3
+
+    job.now += timedelta(days=701)
+    assert job.run(**settings) == 3
+    job.now += timedelta(days=1)
+    assert job.run(**settings) == 3
+    assert len(job.remote["zone"]) == 2
+
+
+def test_a_token_that_works_makes_up_for_one_that_lacks_a_permission(job):
+    limited, listing = Mock(), Mock(side_effect=APIError(403, "denied"))
+    limited.zones.list.return_value = job.client.zones.list.return_value
+    limited.origin_tls_client_auth.zone_certificates.list = listing
+    job.factory.side_effect = lambda *, api_token, **_: limited if api_token == "limited" else job.client
+    names = ("one.example.com", "two.example.com")
+    settings = {"MULTISITE": "yes", "SERVER_NAME": " ".join([*names, SERVICE])} | {f"{name}_CLOUDFLARE_API_TOKEN": "limited" for name in names}
+    job.establish(**settings)
+    assert all(job.state()["services"][name] == job.state()["services"][SERVICE] for name in names)
+    listing.reset_mock()
+    job.run(**settings)
+    listing.assert_called_once()
+
+
+@pytest.mark.parametrize("hours, start, uploaded_by", [(24, 720, 672), (3, 62, 48)])
+def test_a_scheduler_that_keeps_losing_the_pair_still_renews_in_time(job, hours, start, uploaded_by):
+    job.establish()
+    expiry = x509.load_pem_x509_certificate(job.remote["zone"][0].certificate.encode()).not_valid_after_utc
+    left = start
+    while len(job.remote["zone"]) == 1:
+        assert left > uploaded_by
+        job.now = expiry - timedelta(hours=left)
+        if left % hours == 0:
+            job.pem.unlink(missing_ok=True)
+        assert job.run() in (0, 1)
+        left -= 1
+
+
+def test_enables_zone_aop_again_even_during_a_renewal(job):
+    job.establish()
+    job.now += timedelta(days=701)
+    assert job.run() == 1
+    assert job.pem.is_file()
+    job.enabled.clear()
+    assert job.run() == 1
+    assert job.enabled == {"zone"}
+
+
+@pytest.mark.parametrize("dated", [True, False])
+def test_replaces_the_certificate_that_cloudflare_presents_once_expired(job, caplog, dated):
+    job.establish()
+    job.remote["zone"].append(customer_cert(days=0.5))
+    job.remote["zone"][1].uploaded_on = job.now if dated else None
+    assert job.run() == 1
+    assert not job.pem.exists()
+    job.now += timedelta(hours=12)
+    caplog.clear()
+    for _ in range(4):
+        assert job.run() == 1
+    # Without its date, nothing says that the expired one is presented. In any case, a single replacement.
+    assert len(job.remote["zone"]) == (3 if dated else 2)
+    assert [r.levelname for r in caplog.records if "expired" in r.message] == ["ERROR"] * (2 if dated else 0)
+
+
+def test_renews_its_certificate_whatever_older_ones_say(job):
+    job.remote["zone"] = [customer_cert(days=3650), customer_cert(days=1)]
+    job.now += timedelta(days=2)
+    for _ in range(3):
+        assert job.run() == 1
+    assert len(job.remote["zone"]) == 3
+    job.now += timedelta(days=701)
+    assert job.run() == 1
+    job.now += timedelta(days=1)
+    assert job.run() == 1
+    assert len(job.remote["zone"]) == 4
 
 
 @pytest.mark.parametrize("first_call", [True, False])
@@ -359,7 +469,6 @@ def test_stops_at_first_connection_error_without_losing_completed_or_skipped_zon
     if first_call:
         assert not job.events
     else:
-        assert job.cache.get_cache("pending_delivery") == b"1"
         before["zones"]["zone"]["certificates"] = sorted(pin(record.certificate) for record in job.remote["zone"])
         before["zones"]["zone"]["changed"] = job.now.isoformat()
     assert job.state() == before

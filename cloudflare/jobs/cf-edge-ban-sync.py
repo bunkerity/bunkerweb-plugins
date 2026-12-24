@@ -89,8 +89,7 @@ try:
         logger=LOGGER,
     )
     if redis_client is None:
-        LOGGER.error("Could not connect to Redis, skipping edge ban sync...")
-        sys_exit(2)
+        raise RuntimeError("could not connect to Redis")
 
     # Collect currently banned IPs (both global and service-scoped) from Redis.
     keys = (key for pattern in ("bans_ip_*", "bans_service_*_ip_*") for key in redis_client.scan_iter(pattern))
@@ -138,7 +137,10 @@ try:
         wait_for_operation(operation.operation_id, deadline)
     LOGGER.info("Successfully synced BunkerWeb bans to the Cloudflare edge IP List")
 except Exception as error:
-    LOGGER.error(f"Failed to sync Cloudflare edge bans: {error_message(error, token)}")
+    LOGGER.error(
+        f"Failed to sync Cloudflare edge bans: {error_message(error, token)}. The list keeps the addresses of the last sync. "
+        "If CLOUDFLARE_EDGE_BAN_RULE blocks them, turn it off, or turn off the rule in the Cloudflare dashboard"
+    )
     sys_exit(2)
 
 # Edge changes never require an nginx reload.

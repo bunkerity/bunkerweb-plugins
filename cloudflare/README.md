@@ -292,9 +292,9 @@ In `zone` scope, the plugin creates a client certificate, uploads it to Cloudfla
 - **Other servers that check the shared certificate** will refuse it: another web server, a BunkerWeb that uses the core mTLS plugin, a second BunkerWeb cluster. Make them accept a certificate of your own as well, then upload that one to Cloudflare, in the `Zone-level` section. The plugin uses what it finds in the zone, and only creates a certificate if there is no valid one.
 - **Custom hostnames** (Cloudflare for SaaS) don't belong to the zone. Leave their services in `global` scope, where the certificate of the zone is accepted too.
 - **Durable Objects** (Cloudflare Workers) reach your server without this certificate. BunkerWeb would deny their requests.
-- **Per-hostname certificates** take precedence at Cloudflare, and the plugin doesn't manage them. If you use some, stay in `global` scope and set `CLOUDFLARE_AOP_CA_URL` to the CA that signed them.
+- **Per-hostname certificates** take precedence at Cloudflare, and the plugin doesn't manage them. If you use some, stay in `global` scope and set `CLOUDFLARE_AOP_CA_URL` to the CA that signed them. Give the scheduler a volume for `/data` as well: without it, `enforce` mode denies everything each time the scheduler starts, until its jobs are done.
 
-**Then set `CLOUDFLARE_AOP_SCOPE=zone`.** Cloudflare must never present a certificate that your instances don't know yet. The `cf-manage-aop-certs` job therefore takes one step at a time, the first one right away and the others every hour:
+**Then set `CLOUDFLARE_AOP_SCOPE=zone`, while the scheduler can reach all your instances.** Cloudflare must never present a certificate that they don't know yet: in `enforce` mode, one that misses this step denies everything until the pass that follows its return. The `cf-manage-aop-certs` job takes one step at a time, the first one right away and the others every hour:
 
 1. It creates the certificate and sends it to the instances, without its private key.
 2. It uploads the certificate and its key to Cloudflare, then deletes the key.
@@ -302,16 +302,16 @@ In `zone` scope, the plugin creates a client certificate, uploads it to Cloudfla
 4. It sees that the certificate is active and waits 25 hours, because Cloudflare can resume for a day the TLS sessions that it opened with the shared certificate.
 5. BunkerWeb no longer accepts the shared certificate, and the scheduler logs `Zone AOP for example.com is ready to reject the shared certificate`.
 
-This takes a little more than a day. In the meantime BunkerWeb accepts both certificates: the change denies no visitor, and you are as protected as in `global` scope. NGINX also reloads once an hour for about two days, now and at each renewal: that is how an instance that was unreachable still gets the certificates.
+This takes a little more than a day. In the meantime BunkerWeb accepts both certificates: the change denies no visitor, and you are as protected as in `global` scope. NGINX also reloads once an hour, for about three days at first, then for two days when a new certificate is delivered and when an old one goes away: that is how an instance that was unreachable still learns about it.
 
 > [!NOTE]
 > If you skipped the steps above and Authenticated Origin Pulls was never on in the zone, `enforce` denies everything until step 3: Cloudflare has no certificate to present.
 
 **Afterwards:**
 
-- **The certificate is renewed 30 days before it expires.** The instances get the new one first, and Cloudflare a day later. The plugin never deletes anything at Cloudflare: you can remove the old one in the dashboard.
-- **A certificate that you uploaded stays yours.** The plugin doesn't replace it as long as it is valid, and warns you in the scheduler logs 30 days before it expires. BunkerWeb only knows its replacement after the next pass, so go back to `log` for the time of the operation.
-- **Don't turn off the `Zone-level` setting by hand.** As long as the scope is `zone`, `enforce` mode denies everything until the next pass, which turns it on again.
+- **The certificate is renewed 30 days before it expires.** The instances get the new one first, and Cloudflare a day later. The plugin never deletes anything at Cloudflare: you can remove the old one in the dashboard, but wait a day after the new one is there, because Cloudflare can still resume TLS sessions opened with it.
+- **A certificate that you uploaded stays yours.** The plugin doesn't replace it as long as it is valid, and warns you in the scheduler logs 30 days before it expires. BunkerWeb only knows its replacement after the next pass, so go back to `log` for the time of the operation. The same goes when you add a more precise zone, such as `b.example.com` next to `example.com`.
+- **Don't turn off the `Zone-level` setting by hand.** As long as the scope is `zone`, `enforce` mode denies everything until the plugin turns it on again, an hour or two later.
 - **A server name outside of the zones that the token can read** makes its service go on accepting the shared certificate. The job logs a warning.
 
 ### Going back to the global scope
@@ -348,6 +348,7 @@ With `CLOUDFLARE_EDGE_BAN_RULE=yes`, the plugin creates a WAF custom rule in the
 - **It comes last.** Your own rules are evaluated before it, so a `Skip` rule can make exceptions.
 - **You can adapt it.** The plugin only updates its expression, when your server names change. Its action, its description and whether it is on stay as you set them. To suspend it, turn it off: if you delete it, the next pass creates it again.
 - **It goes away with the setting.** The plugin removes it when you turn off `CLOUDFLARE_EDGE_BAN_RULE` or the sync: the list would no longer follow the bans, and would go on blocking addresses that BunkerWeb has released. Do so before you uninstall the plugin or delete its token: nothing else removes the rule. Your other rules are never touched, even those on the same list.
+- **It stays when the sync fails**, because of a revoked token for example. The list no longer follows the bans either, and the `cf-edge-ban-sync` job logs an error every minute: if that lasts, turn off `CLOUDFLARE_EDGE_BAN_RULE`. When the revoked token is `CLOUDFLARE_API_TOKEN`, the plugin can't remove the rule either: turn it off in the Cloudflare dashboard.
 - **Its reference is the name of the list.** If you change `CLOUDFLARE_BAN_LIST_NAME`, the plugin creates a new rule and removes the former one, along with the action and the state you had chosen. The former list stays in your account.
 - **`CLOUDFLARE_API_TOKEN` writes it**, not the token of the list. If the services of a zone have different tokens, the plugin uses the one of the first service, in the order of `SERVER_NAME`, that has the setting: this token needs the permissions.
 - **It takes one custom rule per zone**, out of 5 on the Free plan, 20 on Pro, 100 on Business and 1,000 on Enterprise.
@@ -415,6 +416,10 @@ If you come from 1.14:
   the zones: `CLOUDFLARE_AOP_SCOPE=zone` and `CLOUDFLARE_EDGE_BAN_RULE=yes`.
 - **If you made a WAF rule by hand for the synced bans**, delete it once
   `CLOUDFLARE_EDGE_BAN_RULE=yes` has created its own: the plugin never touches yours.
+- **If you turned on Authenticated Origin Pulls, look for `ssl_trusted_certificate` in your
+  custom NGINX configurations**, where OCSP stapling uses it. The plugin now sets this
+  directive, no longer `ssl_client_certificate`, and NGINX refuses to load it twice in the
+  same server.
 
 # Troubleshooting
 
@@ -427,13 +432,15 @@ If you come from 1.14:
 - **One instance denies visitors that the others accept.** It couldn't reach the
   scheduler when Cloudflare's ranges changed, and they are only sent when they change:
   restart this instance.
-- **Duplicate-directive errors at NGINX reload (`real_ip_header`, `ssl_verify_client`).**
+- **Duplicate-directive errors at NGINX reload (`real_ip_header`, `ssl_verify_client`,
+  `ssl_trusted_certificate`).**
   Don't enable both this plugin and the core Real IP / core mTLS plugin as the
   owner of the same directive on the same server. The plugin already gates its
   config so it won't clash (real IP is only emitted when `CLOUDFLARE_AUTO_REAL_IP=yes`
   and `USE_REAL_IP != yes`; the AOP `ssl_verify_client` only when `USE_MTLS != yes`),
   but pick a single owner — either disable `CLOUDFLARE_AUTO_REAL_IP` or don't
-  enable the core plugin.
+  enable the core plugin. It can't see your custom configurations: remove the directive
+  there, or turn off `CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS` for this service.
 - **The real client IP is still Cloudflare's edge IP.** The plugin only restores it
   when `CLOUDFLARE_AUTO_REAL_IP=yes` and the core Real IP plugin is off. Check also
   that `CLOUDFLARE_REAL_IP_HEADER` matches the header Cloudflare actually sends for
@@ -446,7 +453,8 @@ If you come from 1.14:
 - **BunkerWeb serves its default certificate for a while after a restart.** An instance
   that starts together with the scheduler gets its certificates once the jobs are done,
   unless the scheduler still has its cache: give it a volume for `/data`, which
-  BunkerWeb's Kubernetes manifests don't.
+  BunkerWeb's Kubernetes manifests don't. If Cloudflare presents the certificate of your
+  zone, `enforce` mode also denies everything until then.
 - **Authenticated Origin Pulls denies legitimate traffic (or never enforces).**
   In `enforce` mode the plugin denies any connection without an accepted
   certificate. Go back to `log` and follow the steps in
@@ -460,9 +468,9 @@ If you come from 1.14:
 - **The shared certificate is still accepted in `zone` scope.** That is normal for a
   little more than a day. After that, look for `cf-manage-aop-certs` in the scheduler
   logs. `No visible zone covers` means that a server name is outside of the zones the
-  token can read, or that the token lacks `Zone:Zone:Read`. `HTTP 403` means that it
-  lacks `Zone:SSL and Certificates:Edit`. `deployment_timed_out` means that Cloudflare
-  could not deploy the certificate.
+  token can read. `HTTP 401` or `HTTP 403` means that the token is no longer valid, or
+  lacks `Zone:Zone:Read` or `Zone:SSL and Certificates:Edit`. `deployment_timed_out`
+  means that Cloudflare could not deploy the certificate.
 - **Every request of the zone gets a 400.** The client certificate that Cloudflare
   presents has expired, and NGINX refuses it in `log` mode too. In `global` scope, turn
   off the `Zone-level` setting in the Cloudflare dashboard. In `zone` scope, upload a

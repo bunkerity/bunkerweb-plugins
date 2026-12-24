@@ -97,7 +97,15 @@ _zones = {
     "zone-org": {
         "name": "example.org",
         "enabled": True,
-        "certificates": [{"id": "old", "status": "active", "certificate": _certificate, "private_key": _marker + _key}],
+        "certificates": [
+            {
+                "id": "old",
+                "status": "active",
+                "uploaded_on": (_NOW - timedelta(days=720)).isoformat(),
+                "certificate": _certificate,
+                "private_key": _marker + _key,
+            }
+        ],
         "rules": None,
     },
 }
@@ -134,7 +142,7 @@ def zone_api(zone, body, *route):
         case "GET", "origin_tls_client_auth":
             return zone["certificates"]
         case "POST", "origin_tls_client_auth":
-            zone["certificates"].append({"id": f"aop-{next(_ids)}", "status": "active"} | body)
+            zone["certificates"].append({"id": f"aop-{next(_ids)}", "status": "active", "uploaded_on": datetime.now(timezone.utc).isoformat()} | body)
             present(zone)
             return zone["certificates"][-1]
         case "GET", "origin_tls_client_auth", "settings":
