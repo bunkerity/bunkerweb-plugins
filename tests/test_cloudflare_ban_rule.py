@@ -341,9 +341,13 @@ def test_an_enabled_service_without_token_is_an_error(waf, caplog):
     assert waf.events == []
 
 
-def test_a_service_without_token_does_not_stop_the_others(waf):
-    assert waf.run(SERVER_NAME=f"{A} {B}", CLOUDFLARE_API_TOKEN="", **{f"{B}_CLOUDFLARE_API_TOKEN": "dummy-token"}) == 2
+@pytest.mark.parametrize("token", ("", "two\nlines"), ids=("no token", "unusable token"))
+def test_a_service_without_token_does_not_stop_the_others(waf, token):
+    settings = {f"{A}_CLOUDFLARE_API_TOKEN": token, f"{B}_CLOUDFLARE_API_TOKEN": "dummy-token"}
+    assert waf.run(SERVER_NAME=f"{A} {B}", CLOUDFLARE_API_TOKEN="", **settings) == 2
     assert waf.rules["zone"][0].expression == expression(B)
+    assert waf.run(SERVER_NAME=f"{A} {B}", CLOUDFLARE_API_TOKEN="", CLOUDFLARE_EDGE_BAN_RULE="no", **settings) == 0
+    assert waf.rules["zone"] == []
 
 
 @pytest.mark.parametrize("other_wants_it", ("yes", "no"))

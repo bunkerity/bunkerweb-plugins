@@ -13,7 +13,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
-from fake_scheduler import APIConnectionError, APIError, SERVICE
+from fake_scheduler import APIConnectionError, APIError, JOBS, SERVICE
 
 STATE = "aop_zones.json"
 SETTINGS = {"CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS": "yes", "CLOUDFLARE_AOP_SCOPE": "zone"}
@@ -473,3 +473,9 @@ def test_failed_restore_does_not_replace_the_last_good_cache(job):
     assert job.run() == 2
     assert job.state() == before
     job.certs.create.assert_not_called()
+
+
+def test_the_sdk_cannot_log_the_private_key():
+    """In debug, its loggers print each request, unless BunkerWeb's logger module came first."""
+    source = (JOBS / "cf-manage-aop-certs.py").read_text()
+    assert source.index("\nfrom logger import") < source.index("\nimport cloudflare")

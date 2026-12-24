@@ -14,6 +14,10 @@ for deps_path in (dirname(__file__), *(join(sep, "usr", "share", "bunkerweb", *p
     if deps_path not in sys_path:
         sys_path.append(deps_path)
 
+# First on purpose. The loggers created after BunkerWeb's stop at INFO, while those of the SDK would print the
+# requests, private key included, when somebody runs this job by hand with LOG_LEVEL=debug.
+from logger import setup_logger  # type: ignore
+
 import cloudflare  # type: ignore
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -21,7 +25,6 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from cache_restore import checked_cache_path, write_atomic  # type: ignore
 from jobs import Job  # type: ignore
-from logger import setup_logger  # type: ignore
 
 from cloudflare_client import CloudflareAPI, server_names, service_token, services, setting  # type: ignore
 from cloudflare_helpers import delivery_status  # type: ignore

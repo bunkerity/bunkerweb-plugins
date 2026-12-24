@@ -45,8 +45,9 @@ def wanted_zones():
         LOGGER.warning("The edge ban rule is not applied, it needs USE_CLOUDFLARE_EDGE_BAN_SYNC, USE_REDIS and CLOUDFLARE_ACCOUNT_ID")
         return zones, unknown
     for service in wanted:
-        token = service_token(service)
+        token = ""
         try:
+            token = service_token(service)
             if not token:
                 raise ValueError("Missing API token")
             for zone_id, names in API.service_zones(service, token).items():
@@ -63,8 +64,10 @@ def zone_token(zone_id):
     """The first configured token that can read the zone, empty when there is none."""
     failure = ""
     # Without a service name, it is the global token.
-    for token in map(service_token, (*services(), "")):
+    for service in (*services(), ""):
+        token = ""
         try:
+            token = service_token(service)
             if token and zone_id in API.zones(token):
                 return token
         except APIConnectionError:

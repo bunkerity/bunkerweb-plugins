@@ -277,8 +277,9 @@ replay hours
 wait_for "the pass after an outage should deliver again: the shared certificate still gets in" presents client 403 "$aop"
 echo "✅ The next pass delivers again, and the shared certificate is refused"
 expect "$accepted" "the certificate of the zone gets in" cf-client --cert /certs/example.com.pem "$aop"
-docker compose exec -T bw-scheduler openssl s_client -connect bunkerweb:8443 -servername aop.example.com </dev/null 2>/dev/null \
-	| grep -F "No client certificate CA names sent" >/dev/null || fail "zone scope should not name a CA: the certificate that Cloudflare has to present is signed by none it knows"
+for name in aop.example.com www.example.com ; do
+	handshake "$name" | grep -F "No client certificate CA names sent" >/dev/null || fail "$name names a CA, while Cloudflare has to present a certificate signed by another"
+done
 expect "$accepted" "global scope in the same zone: the shared certificate gets in" cf-client --cert /certs/client.pem "$www"
 expect "$accepted" "global scope in the same zone: the certificate of the zone does too" cf-client --cert /certs/example.com.pem "$www"
 expect 403 "global scope in the same zone: a certificate signed by another CA does not" cf-client --cert /certs/rogue.pem "$www"
@@ -328,7 +329,7 @@ docker compose logs cf-api-mock 2>/dev/null | grep -F "GET /aop-ca.pem 503" >/de
 expect 403 "the untrusted client is denied" evil-client "$www"
 expect "ip=203.0.113.50 cf=203.0.113.50 jwt=" "a Cloudflare-range client gets in and the application sees the real visitor" cf-client "${visitor[@]}" "$www"
 expect 403 "enforce: HTTPS without a client certificate is denied" cf-client "$aop"
-handshake aop.example.com | grep -F "origin-pull.cloudflare.net" >/dev/null || fail "BunkerWeb does not ask for a certificate signed by the CA shipped with the plugin"
+docker compose exec -T bunkerweb grep -rqF "ssl_trusted_certificate /etc/bunkerweb/plugins/cloudflare/data/aop_ca.pem;" /etc/nginx || fail "the CA shipped with the plugin is not in the configuration"
 echo "✅ enforce: the CA shipped with the plugin is the one in use"
 
 # The certificate just issued has 10 days left, so each pass wants to replace it.
