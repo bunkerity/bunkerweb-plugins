@@ -21,7 +21,7 @@ from common_utils import bytes_hash  # type: ignore
 from jobs import Job  # type: ignore
 from logger import setup_logger  # type: ignore
 
-from cloudflare_client import get_client, server_names, service_token, services, setting  # type: ignore
+from cloudflare_client import CloudflareAPI, server_names, service_token, services, setting  # type: ignore
 from cloudflare_helpers import delivery_status, error_message, request_type_for  # type: ignore
 
 LOGGER = setup_logger("CLOUDFLARE.MANAGE-ORIGIN-CERTS", getenv("LOG_LEVEL", "INFO"))
@@ -152,7 +152,7 @@ def manage_service(service, token):
     cert_id = files.get("cert.id", b"").decode().strip()
     registry = checked_cache_path(directory, "retired.json")
     previous = loads(registry.read_bytes()) if registry.is_file() else []
-    client = get_client(token) if token else None
+    client = API.client(token) if token else None
     retired, failed = revoke_due(service, token, client, cert_id, previous)
 
     if enabled:
@@ -208,6 +208,7 @@ def manage_service(service, token):
 status = 0
 cached_any = False
 try:
+    API = CloudflareAPI()
     JOB = Job(LOGGER, __file__)
     if not JOB.restore_ok:
         raise RuntimeError("Cannot manage origin certificates after a failed cache restore")

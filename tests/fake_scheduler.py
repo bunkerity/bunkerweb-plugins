@@ -101,16 +101,14 @@ def job(tmp_path, monkeypatch, caplog):
     monkeypatch.setitem(sys.modules, "common_utils", SimpleNamespace(get_redis_client=redis, bytes_hash=lambda data: sha512(data).hexdigest()))
     monkeypatch.setitem(sys.modules, "cache_restore", SimpleNamespace(StagedDirectory=stage, checked_cache_path=Path.joinpath, write_atomic=Path.write_bytes))
     monkeypatch.setattr(sys, "path", sys.path[:])
+    # Imported anew for each test, but kept between the runs of a test, as the scheduler does.
+    monkeypatch.delitem(sys.modules, "cloudflare_client", raising=False)
     caplog.set_level(logging.INFO)
 
     def run(script, **settings):
         env = {"USE_CLOUDFLARE": "yes", "SERVER_NAME": SERVICE, "CLOUDFLARE_API_TOKEN": "dummy-token", **settings}
-        try:
-            with patch.dict(os.environ, env, clear=True), pytest.raises(SystemExit) as stop:
-                run_path(str(JOBS / script))
-        finally:
-            # As the scheduler does after each batch: no client outlives the settings it was built from.
-            sys.modules.pop("cloudflare_client", None)
+        with patch.dict(os.environ, env, clear=True), pytest.raises(SystemExit) as stop:
+            run_path(str(JOBS / script))
         return stop.value.code
 
     return SimpleNamespace(run=run, client=client, factory=factory, cache=cache, events=events, redis=redis)

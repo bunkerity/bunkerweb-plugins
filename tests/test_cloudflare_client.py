@@ -27,7 +27,7 @@ def api(monkeypatch):
     def zones(names, zone_id=""):
         monkeypatch.setenv("app_SERVER_NAME", names)
         monkeypatch.setenv("CLOUDFLARE_ZONE_ID", zone_id)
-        return cloudflare_client.service_zones("app", "token")
+        return cloudflare_client.CloudflareAPI().service_zones("app", "token")
 
     yield SimpleNamespace(module=cloudflare_client, client=client, env=monkeypatch.setenv, zones=zones)
     del sys.modules["cloudflare_client"]
@@ -60,14 +60,30 @@ def test_the_configured_zone_is_preferred_but_never_imposed(api):
     assert api.zones("www.example.com", "unknown") == {"z1": ["www.example.com"]}
 
 
-def test_the_zones_are_listed_once_per_token(api):
-    api.zones("a.example.com")
-    api.zones("a.example.org")
+@pytest.mark.parametrize("error", (None, RuntimeError("Cloudflare is down")))
+def test_the_zones_are_listed_once_per_token_and_run_even_on_failure(api, error):
+    api.client.zones.list.side_effect = error
+    run = api.module.CloudflareAPI()
+    for _ in range(2):
+        if error:
+            with pytest.raises(RuntimeError):
+                run.zones("token")
+        else:
+            assert run.zones("token") == {**ZONES, "z4": "xn--socit-esab.fr"}
     api.client.zones.list.assert_called_once()
+
+
+def test_nothing_outlives_a_run(api):
+    """The scheduler keeps the module loaded: a new zone or a changed setting must not wait for its restart."""
+    api.zones("www.example.com")
+    api.client.zones.list.return_value = [SimpleNamespace(id="z5", name="example.net")]
+    api.env("CLOUDFLARE_API_URL", "http://proxy/")
+    assert api.zones("www.example.net") == {"z5": ["www.example.net"]}
+    assert api.module.Cloudflare.call_args.kwargs["base_url"] == "http://proxy"
 
 
 def test_a_single_site_is_named_after_its_first_server_name(api):
     api.env("MULTISITE", "no")
     api.env("SERVER_NAME", "www.example.com example.com")
     assert api.module.services() == ["www.example.com"]
-    assert api.module.service_zones("www.example.com", "token") == {"z1": ["www.example.com", "example.com"]}
+    assert api.module.CloudflareAPI().service_zones("www.example.com", "token") == {"z1": ["www.example.com", "example.com"]}

@@ -5,14 +5,11 @@ Kept out of cloudflare_helpers.py so that module stays importable (and unit-test
 """
 
 from os import getenv
-from typing import Dict, List
+from typing import Dict, List, Union
 
 from cloudflare import Cloudflare  # type: ignore
 
 from cloudflare_helpers import CF_API_DEFAULT_URL, find_zone, get_env_secret  # type: ignore
-
-_clients: Dict[str, Cloudflare] = {}
-_zones: Dict[str, Dict[str, str]] = {}
 
 
 def is_multisite() -> bool:
@@ -37,34 +34,50 @@ def service_token(service: str) -> str:
     return get_env_secret(f"{service}_CLOUDFLARE_API_TOKEN", "CLOUDFLARE_API_TOKEN").removeprefix("Bearer ").strip()
 
 
-def get_client(token: str) -> Cloudflare:
-    if token not in _clients:
-        try:
-            timeout = float(getenv("CLOUDFLARE_API_TIMEOUT", "10"))
-        except ValueError:
-            timeout = 10.0
-        _clients[token] = Cloudflare(api_token=token, base_url=getenv("CLOUDFLARE_API_URL", CF_API_DEFAULT_URL).rstrip("/"), timeout=timeout)
-    return _clients[token]
+class CloudflareAPI:
+    """The clients and zones of one run of a job: each token is given one client and lists its zones once.
 
+    Nothing may be remembered at module level. The scheduler keeps this module loaded between two runs, so a zone
+    added at Cloudflare or a changed setting would stay unknown until it restarts.
+    """
 
-def visible_zones(token: str) -> Dict[str, str]:
-    """The name of every active zone the token can read, by ID."""
-    if token not in _zones:
-        # An internationalized name may come back in Unicode, while server names are in ASCII form.
-        _zones[token] = {zone.id: zone.name.encode("idna").decode() for zone in get_client(token).zones.list(status="active", per_page=50)}
-    return _zones[token]
+    def __init__(self) -> None:
+        self._clients: Dict[str, Cloudflare] = {}
+        self._zones: Dict[str, Union[Dict[str, str], Exception]] = {}
 
+    def client(self, token: str) -> Cloudflare:
+        if token not in self._clients:
+            try:
+                timeout = float(getenv("CLOUDFLARE_API_TIMEOUT", "10"))
+            except ValueError:
+                timeout = 10.0
+            self._clients[token] = Cloudflare(api_token=token, base_url=getenv("CLOUDFLARE_API_URL", CF_API_DEFAULT_URL).rstrip("/"), timeout=timeout)
+        return self._clients[token]
 
-def service_zones(service: str, token: str) -> Dict[str, List[str]]:
-    """The server names of a service, by ID of the zone they belong to. Names outside of any visible zone are left out."""
-    zones = visible_zones(token)
-    # Preferred, never imposed: in multisite, a global value also applies to the services of other domains.
-    zone_id = get_env_secret(f"{service}_CLOUDFLARE_ZONE_ID", "CLOUDFLARE_ZONE_ID")
-    preferred = {zone_id: zones[zone_id]} if zone_id in zones else {}
-    found: Dict[str, List[str]] = {}
-    for name in server_names(service):
-        if zone := find_zone(preferred, name) or find_zone(zones, name):
-            found.setdefault(zone, []).append(name)
-    if not found:
-        raise ValueError(f"No active zone the token can read covers {service}")
-    return found
+    def zones(self, token: str) -> Dict[str, str]:
+        """The name of every active zone the token can read, by ID."""
+        if token not in self._zones:
+            try:
+                # An internationalized name may come back in Unicode, while server names are in ASCII form.
+                self._zones[token] = {zone.id: zone.name.encode("idna").decode() for zone in self.client(token).zones.list(status="active", per_page=50)}
+            except Exception as error:
+                # Remembered as well: with many services, waiting for the same timeout each time would take hours.
+                self._zones[token] = error
+        zones = self._zones[token]
+        if isinstance(zones, Exception):
+            raise zones
+        return zones
+
+    def service_zones(self, service: str, token: str) -> Dict[str, List[str]]:
+        """The server names of a service, by ID of the zone they belong to. Names outside of any visible zone are left out."""
+        zones = self.zones(token)
+        # Preferred, never imposed: in multisite, a global value also applies to the services of other domains.
+        zone_id = get_env_secret(f"{service}_CLOUDFLARE_ZONE_ID", "CLOUDFLARE_ZONE_ID")
+        preferred = {zone_id: zones[zone_id]} if zone_id in zones else {}
+        found: Dict[str, List[str]] = {}
+        for name in server_names(service):
+            if zone := find_zone(preferred, name) or find_zone(zones, name):
+                found.setdefault(zone, []).append(name)
+        if not found:
+            raise ValueError(f"No active zone the token can read covers {service}")
+        return found
