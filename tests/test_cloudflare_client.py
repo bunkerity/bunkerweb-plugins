@@ -16,7 +16,7 @@ def api(monkeypatch):
     """The module with a stand-in for the SDK, and one multisite service."""
     client = Mock()
     client.zones.list.return_value = [SimpleNamespace(id=zone_id, name=name) for zone_id, name in ZONES.items()]
-    monkeypatch.setitem(sys.modules, "cloudflare", SimpleNamespace(Cloudflare=Mock(return_value=client)))
+    monkeypatch.setitem(sys.modules, "cloudflare", SimpleNamespace(Cloudflare=Mock(return_value=client), DefaultHttpxClient=dict))
     monkeypatch.syspath_prepend(str(JOBS))
     monkeypatch.delitem(sys.modules, "cloudflare_client", raising=False)
     monkeypatch.setenv("MULTISITE", "yes")

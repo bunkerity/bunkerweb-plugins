@@ -28,8 +28,8 @@ services:
       # global setting through that helper silently switches off and a single-site run
       # cannot see it. Nothing else here needs prefixing: the scheduler derives every
       # `<server>_<SETTING>` entry from the global value on its own.
-      - MULTISITE=yes
-      - SERVER_NAME=www.example.com aop.example.com www.example.org
+      - MULTISITE=${MULTISITE:-yes}
+      - SERVER_NAME=www.example.com aop.example.com tcp.example.com www.example.org
       - API_WHITELIST_IP=127.0.0.0/8 172.16.0.0/12 192.168.0.0/16
       - LOG_LEVEL=info
       # --- cloudflare: trusted IPs + deny (mock IP-list endpoints) ---
@@ -55,6 +55,10 @@ services:
       - aop.example.com_CLOUDFLARE_AOP_MODE=enforce
       - aop.example.com_CLOUDFLARE_DENY_NON_TRUSTED_IPS=no
       - aop.example.com_AUTO_REDIRECT_HTTP_TO_HTTPS=no
+      # --- third service: TCP, where the deny is all there is ---
+      - tcp.example.com_SERVER_TYPE=stream
+      - tcp.example.com_LISTEN_STREAM_PORT=1234
+      - tcp.example.com_REVERSE_PROXY_HOST=hello:8080
       # --- what needs to know the zones, off at first. www.example.com keeps the global scope, next to
       # a service of the same zone that does not. ---
       - aop.example.com_CLOUDFLARE_AOP_SCOPE=${AOP_SCOPE:-global}

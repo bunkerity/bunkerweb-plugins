@@ -170,7 +170,9 @@ def manage_service(service, token):
         files = {}
 
     if not changed and retired == previous:
-        return bool(retired), failed
+        # An instance cut off from the scheduler may have missed a first certificate as well.
+        recent = enabled and datetime.now(timezone.utc) - x509.load_pem_x509_certificate(files["origin_cert.pem"]).not_valid_before_utc < RETIRE_AFTER
+        return bool(retired) or recent, failed
 
     new_id = None
     try:

@@ -122,9 +122,15 @@ out="$(served_cert)"
 echo "$out" | grep -qE "subject:.*CN ?= ?www\.example\.com" || fail "served certificate subject is not CN=www.example.com (got: $(echo "$out" | grep -i subject | tr -d '\r'))"
 echo "$out" | grep -q "Mock Cloudflare Origin CA" || fail "served certificate is not issued by the mock Origin CA"
 echo "✅ BunkerWeb serves the Cloudflare origin certificate over SNI"
+# The certificate BunkerWeb serves for a name, as openssl describes it. curl would put the name in lower case.
+handshake() {
+	docker compose exec -T bw-scheduler openssl s_client -connect bunkerweb:8443 -servername "$1" </dev/null 2>/dev/null
+}
+handshake WWW.Example.COM | grep -F "Mock Cloudflare Origin CA" >/dev/null || fail "the certificate depends on the case of the name asked for"
+echo "✅ The name asked for is not case-sensitive"
 
 # Feature F1: the Authenticated Origin Pull CA was downloaded.
-docker compose logs bw-scheduler 2>/dev/null | grep -F "Authenticated Origin Pull CA" >/dev/null || fail "AOP CA download job did not report success"
+docker compose logs bw-scheduler 2>/dev/null | grep -F "Successfully downloaded the Cloudflare Authenticated Origin Pull CA" >/dev/null || fail "AOP CA download job did not report success"
 echo "✅ Authenticated Origin Pull CA downloaded"
 
 # What the application received (see upstream.conf), or the status code when BunkerWeb refuses the
@@ -144,6 +150,11 @@ expect() {
 www=https://www.example.com:8443/
 aop=https://aop.example.com:8443/
 visitor=(-H "CF-Connecting-IP: 203.0.113.50")
+
+# There is no status over TCP: BunkerWeb closes the connection.
+tcp=http://bunkerweb:1234/
+expect 000 "TCP: the untrusted client is cut off" evil-client "$tcp"
+expect "ip= cf= jwt=" "TCP: a Cloudflare-range client gets in" cf-client "$tcp"
 
 echo "ℹ️ Testing Authenticated Origin Pulls ..."
 expect 403 "enforce: plain HTTP is denied" cf-client http://aop.example.com:8080/
@@ -213,7 +224,7 @@ expect_edge() {
 owner_rule='example.com v1 managed_challenge ip.src in $bunkerweb_bans'
 # shellcheck disable=SC2016
 rules=("$owner_rule"
-	'example.com v1 block (ip.src in $bunkerweb_bans and lower(http.host) in {"aop.example.com" "www.example.com"})'
+	'example.com v1 block (ip.src in $bunkerweb_bans and lower(http.host) in {"aop.example.com" "tcp.example.com" "www.example.com"})'
 	'example.org v1 block (ip.src in $bunkerweb_bans and lower(http.host) in {"www.example.org"})')
 
 # One pass of the plugin's jobs that are due every <unit>: replay <unit> [options], see replay.py. It writes to
@@ -317,8 +328,7 @@ docker compose logs cf-api-mock 2>/dev/null | grep -F "GET /aop-ca.pem 503" >/de
 expect 403 "the untrusted client is denied" evil-client "$www"
 expect "ip=203.0.113.50 cf=203.0.113.50 jwt=" "a Cloudflare-range client gets in and the application sees the real visitor" cf-client "${visitor[@]}" "$www"
 expect 403 "enforce: HTTPS without a client certificate is denied" cf-client "$aop"
-docker compose exec -T bw-scheduler openssl s_client -connect bunkerweb:8443 -servername aop.example.com </dev/null 2>/dev/null \
-	| grep -F "origin-pull.cloudflare.net" >/dev/null || fail "BunkerWeb does not ask for a certificate signed by the CA shipped with the plugin"
+handshake aop.example.com | grep -F "origin-pull.cloudflare.net" >/dev/null || fail "BunkerWeb does not ask for a certificate signed by the CA shipped with the plugin"
 echo "✅ enforce: the CA shipped with the plugin is the one in use"
 
 # The certificate just issued has 10 days left, so each pass wants to replace it.
@@ -326,7 +336,7 @@ expiry() {
 	served_cert | grep "expire date"
 }
 daily_pass() {
-	replay days
+	replay days "$@"
 }
 old_expiry="$(expiry)" || fail "could not read the expiry date of the served certificate"
 
@@ -334,7 +344,7 @@ echo "ℹ️ Daily pass: the lists are back with a new range, no certificate can
 expect 403 "an address of the new range is still denied" new-client "$www"
 docker compose exec -T cfips-mock rm /tmp/down || fail "could not bring the IP lists back"
 ctl "create=ko"
-daily_pass
+daily_pass --failing
 new_range_applied() {
 	[ "$(https_code new-client)" = "200" ]
 }
@@ -361,6 +371,16 @@ docker compose logs cf-api-mock 2>/dev/null | grep -F "MOCK DELETE /certificates
 echo "✅ No certificate was revoked, neither the ones of somebody else nor the one just replaced"
 [ "$(zone_calls)" = "$calls_before" ] || fail "the plugin looked at the zones although zone AOP and the edge ban rule are off again"
 echo "✅ The zones were left alone since"
+
+echo "ℹ️ The same names without multisite, as in the first example of the README ..."
+MULTISITE=no docker compose up -d bw-scheduler || fail "docker compose up failed"
+# It covers the other names too. After multisite, BunkerWeb lists them in any order: which one comes first is unknown.
+single_certificate_served() {
+	handshake aop.example.com | docker compose exec -T bw-scheduler openssl x509 -noout -ext subjectAltName 2>/dev/null | grep -F "DNS:www.example.com" >/dev/null
+}
+wait_for "the certificate was never served without multisite" single_certificate_served
+expect 403 "the untrusted client is denied without multisite" evil-client "$www"
+expect "ip=203.0.113.50 cf=203.0.113.50 jwt=" "a Cloudflare-range client gets in without multisite" cf-client "${visitor[@]}" "$www"
 
 if [ "$1" = "verbose" ] ; then
 	docker compose logs

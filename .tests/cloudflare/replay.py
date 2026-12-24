@@ -1,9 +1,9 @@
 """Replays the plugin's jobs that are due every day, hour... with BunkerWeb's own JobScheduler, instead of waiting for them.
 
 Fails if the pass rendered the configuration again: BunkerWeb never does it for an external plugin, so
-whatever the jobs downloaded has to apply with the reload alone.
+whatever the jobs downloaded has to apply with the reload alone. Fails as well if a job did, unless it had to.
 
-Usage: docker compose exec -T bw-scheduler python3 - {minutes,hours,days} [--later HOURS] [--offline] < replay.py
+Usage: docker compose exec -T bw-scheduler python3 - {minutes,hours,days} [--later HOURS] [--offline] [--failing] < replay.py
 """
 
 import sys
@@ -23,6 +23,7 @@ parser = ArgumentParser()
 parser.add_argument("unit")
 parser.add_argument("--later", type=int, default=0, help="move the dates of the zone AOP state back, as if that many hours had gone by")
 parser.add_argument("--offline", action="store_true", help="the scheduler has lost its instances, there is nobody to deliver to")
+parser.add_argument("--failing", action="store_true", help="a job has to fail")
 args = parser.parse_args()
 
 logger = getLogger("REPLAY")
@@ -47,5 +48,7 @@ for job in list(runner.scheduler.jobs):
         job.next_run = datetime.now()
     else:
         runner.scheduler.cancel_job(job)
-runner.run_pending()
-sys.exit(f"the configuration was rendered {len(renders)} time(s)" if renders else 0)
+success = runner.run_pending()
+if renders:
+    sys.exit(f"the configuration was rendered {len(renders)} time(s)")
+sys.exit(0 if success != args.failing else "no job failed" if args.failing else "a job failed")
