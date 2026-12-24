@@ -1,7 +1,7 @@
 """Replays the plugin's daily pass with BunkerWeb's own JobScheduler, instead of waiting for tomorrow.
 
 Fails if the pass rendered the configuration again: BunkerWeb never does it for an external plugin, so
-whatever the jobs downloaded has to apply with the reload alone.
+whatever the jobs downloaded has to apply with the reload alone. Exits 3 when a job failed.
 
 Usage: docker compose exec -T bw-scheduler python3 - < daily.py
 """
@@ -27,5 +27,5 @@ for job in list(runner.scheduler.jobs):
         job.next_run = datetime.now()
     else:
         runner.scheduler.cancel_job(job)
-runner.run_pending()
-sys.exit(f"the configuration was rendered {len(renders)} time(s)" if renders else 0)
+success = runner.run_pending()
+sys.exit(f"the configuration was rendered {len(renders)} time(s)" if renders else 0 if success else 3)

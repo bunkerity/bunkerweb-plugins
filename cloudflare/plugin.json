@@ -156,7 +156,7 @@
     "CLOUDFLARE_AOP_MODE": {
       "context": "multisite",
       "default": "log",
-      "help": "Log mode warns about connections without a valid Cloudflare client certificate; enforce mode denies them, plain HTTP included.",
+      "help": "Log mode warns about connections without a valid Cloudflare client certificate; enforce mode denies them, plain HTTP included unless BunkerWeb redirects it to HTTPS.",
       "id": "cloudflare-aop-mode",
       "label": "Authenticated Origin Pulls mode",
       "regex": "^(log|enforce)$",

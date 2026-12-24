@@ -108,8 +108,8 @@ scheduled jobs in the BunkerWeb scheduler.
 2. In the HTTP `access` phase, if `CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS=yes`
    (and the core mTLS plugin is off), the handler checks NGINX's
    `$ssl_client_verify`. A connection without a certificate signed by the
-   origin-pull CA is denied in `enforce` mode, plain HTTP included, and only
-   logged in `log` mode.
+   origin-pull CA is denied in `enforce` mode, plain HTTP included (unless
+   BunkerWeb redirects it to HTTPS), and only logged in `log` mode.
 3. The handler then computes a trust verdict for `realip_remote_addr` against the
    Cloudflare ranges plus the additional-trusted list (cached for 24 h, or until
    the ranges change). With `CLOUDFLARE_STRIP_SPOOFED_HEADERS=yes`, an untrusted
@@ -143,10 +143,11 @@ every day. Without a token, the job only logs a warning and changes nothing.
   `CLOUDFLARE_ORIGIN_CERT_TYPE` change, or when it was revoked at Cloudflare. A new
   `CLOUDFLARE_ORIGIN_CERT_VALIDITY` only applies to the next certificate.
 - **Without interruption:** the new certificate is served first, and the old one is
-  revoked seven days later. Until then the job sends the certificates to every
-  instance again each day, which reloads NGINX, so that an instance that was
-  unreachable still gets the new one in time. If the new one can't be issued, the
-  old one stays in service.
+  revoked seven days later. If the new one can't be issued, the old one stays in
+  service.
+- **Sent again for a week:** the job sends a new certificate, the very first one
+  included, to every instance again each day, which reloads NGINX. An instance that
+  was unreachable still gets it in time.
 - **Only the plugin's own certificates are revoked.** Those you created yourself, or
   that another BunkerWeb manages, are never touched, even for the same names.
 
@@ -158,6 +159,9 @@ dashboard, under `SSL/TLS` → `Origin Server`:
 - You turned the management off without an API token: the scheduler logs a warning
   with the ID of the certificate to revoke. With a token, the plugin revokes it
   after seven days.
+- Cloudflare's answer was lost while it issued a certificate, because of a network
+  failure for instance: the plugin never learned the ID of this certificate, and asks
+  for another one on the next pass.
 
 # Prerequisites
 
@@ -249,7 +253,7 @@ Cloudflare can present a client certificate to your server, and BunkerWeb can re
 1. In the Cloudflare dashboard, set the encryption mode of the zone to `Full` or `Full (strict)`. `Flexible` can't work: it reaches your server over plain HTTP, which carries no certificate.
 2. Under `SSL/TLS` → `Origin Server` → `Authenticated Origin Pulls`, turn on the `Global` setting.
 3. Set `CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS=yes` and leave `CLOUDFLARE_AOP_MODE=log`. BunkerWeb logs `connection did not present a valid Cloudflare client certificate` for each request it would deny.
-4. Once your visitors no longer cause that warning, set `CLOUDFLARE_AOP_MODE=enforce`. Every request without the certificate is then denied, plain HTTP included, except the ACME challenges that BunkerWeb handles and the clients in its whitelist.
+4. Once your visitors no longer cause that warning, set `CLOUDFLARE_AOP_MODE=enforce`. Every request without the certificate is then denied, plain HTTP included (unless BunkerWeb redirects it to HTTPS), except the ACME challenges that BunkerWeb handles and the clients in its whitelist.
 
 > [!NOTE]
 > All Cloudflare customers share this certificate. It proves that a request comes through Cloudflare, not that it comes from your zone.
@@ -260,30 +264,30 @@ Cloudflare can present a client certificate to your server, and BunkerWeb can re
 
 # Settings
 
-| Setting                                 | Default                                                                         | Context   | Multiple | Description                                                                                                                            |
-| --------------------------------------- | ------------------------------------------------------------------------------- | --------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `USE_CLOUDFLARE`                        | `no`                                                                            | multisite | no       | Activate Cloudflare automations (real IP, trusted-IP allowlisting, Origin CA certificates, mTLS, ...).                                 |
-| `CLOUDFLARE_API_TOKEN`                  |                                                                                 | multisite | no       | Cloudflare API token to authenticate with the Cloudflare API.                                                                          |
-| `CLOUDFLARE_ZONE_ID`                    |                                                                                 | multisite | no       | Cloudflare Zone ID. Accepted but unused: Origin CA certificates are issued without it.                                                 |
-| `CLOUDFLARE_MANAGE_ORIGIN_CERTS`        | `yes`                                                                           | multisite | no       | Activate automatic management of Origin CA certificates.                                                                               |
-| `CLOUDFLARE_ORIGIN_CERT_TYPE`           | `rsa`                                                                           | multisite | no       | Signature type desired on origin CA certificates ("rsa", or "ecdsa").                                                                  |
-| `CLOUDFLARE_ORIGIN_CERT_VALIDITY`       | `5475`                                                                          | multisite | no       | Validity period of origin CA certificates in days.                                                                                     |
-| `CLOUDFLARE_ADDITIONAL_TRUSTED_FROM`    |                                                                                 | multisite | no       | Additional IPs/networks to consider as trusted, separated with spaces (CIDR notation).                                                 |
-| `CLOUDFLARE_DENY_NON_TRUSTED_IPS`       | `no`                                                                            | multisite | no       | Deny access to non-trusted IPs (the ones not in Cloudflare's official list and the additional trusted IPs).                            |
-| `CLOUDFLARE_API_URL`                    | `https://api.cloudflare.com/client/v4`                                          | global    | no       | Base URL of the Cloudflare API (advanced; for a Cloudflare-compatible/proxied endpoint or testing).                                    |
-| `CLOUDFLARE_API_TIMEOUT`                | `10`                                                                            | global    | no       | Timeout in seconds for Cloudflare API requests.                                                                                        |
-| `CLOUDFLARE_IPS_V4_URL`                 | `https://www.cloudflare.com/ips-v4/`                                            | global    | no       | URL to download Cloudflare's IPv4 ranges from (advanced/testing).                                                                      |
-| `CLOUDFLARE_IPS_V6_URL`                 | `https://www.cloudflare.com/ips-v6/`                                            | global    | no       | URL to download Cloudflare's IPv6 ranges from (advanced/testing).                                                                      |
-| `CLOUDFLARE_AUTO_REAL_IP`               | `yes`                                                                           | multisite | no       | Configure NGINX real IP handling for Cloudflare; disable when the core Real IP plugin owns it.                                         |
-| `CLOUDFLARE_REAL_IP_HEADER`             | `CF-Connecting-IP`                                                              | multisite | no       | Header carrying the real client IP: CF-Connecting-IP, True-Client-IP (Enterprise), or CF-Connecting-IPv6 (Pseudo-IPv4).                |
-| `CLOUDFLARE_STRIP_SPOOFED_HEADERS`      | `yes`                                                                           | multisite | no       | Strip CF-* (Cloudflare Access ones included) and True-Client-IP headers from untrusted connections, underscore variants from all.      |
-| `CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS` | `no`                                                                            | multisite | no       | Require Cloudflare's origin-pull client certificate; incompatible with the core mTLS plugin on the same server.                        |
-| `CLOUDFLARE_AOP_MODE`                   | `log`                                                                           | multisite | no       | Log mode warns about connections without a valid Cloudflare client certificate; enforce mode denies them, plain HTTP included.         |
-| `CLOUDFLARE_AOP_CA_URL`                 | `https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem` | global    | no       | URL of the Cloudflare Authenticated Origin Pull CA certificate (advanced/testing).                                                     |
-| `USE_CLOUDFLARE_EDGE_BAN_SYNC`          | `no`                                                                            | global    | no       | Sync active BunkerWeb bans to a Cloudflare account IP List; requires Redis and an account-scoped token with Account Filter Lists:Edit. |
-| `CLOUDFLARE_ACCOUNT_ID`                 |                                                                                 | global    | no       | Cloudflare Account ID owning the edge ban IP List.                                                                                     |
-| `CLOUDFLARE_BAN_LIST_NAME`              | `bunkerweb_bans`                                                                | global    | no       | Name of the Cloudflare account IP List used for edge ban sync (lowercase letters, digits and underscores).                             |
-| `CLOUDFLARE_EDGE_BAN_API_TOKEN`         |                                                                                 | global    | no       | Account-scoped API token (Account Filter Lists:Edit) for edge ban sync. Falls back to CLOUDFLARE_API_TOKEN if empty.                   |
+| Setting                                 | Default                                                                         | Context   | Multiple | Description                                                                                                                                                           |
+| --------------------------------------- | ------------------------------------------------------------------------------- | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `USE_CLOUDFLARE`                        | `no`                                                                            | multisite | no       | Activate Cloudflare automations (real IP, trusted-IP allowlisting, Origin CA certificates, mTLS, ...).                                                                |
+| `CLOUDFLARE_API_TOKEN`                  |                                                                                 | multisite | no       | Cloudflare API token to authenticate with the Cloudflare API.                                                                                                         |
+| `CLOUDFLARE_ZONE_ID`                    |                                                                                 | multisite | no       | Cloudflare Zone ID. Accepted but unused: Origin CA certificates are issued without it.                                                                                |
+| `CLOUDFLARE_MANAGE_ORIGIN_CERTS`        | `yes`                                                                           | multisite | no       | Activate automatic management of Origin CA certificates.                                                                                                              |
+| `CLOUDFLARE_ORIGIN_CERT_TYPE`           | `rsa`                                                                           | multisite | no       | Signature type desired on origin CA certificates ("rsa", or "ecdsa").                                                                                                 |
+| `CLOUDFLARE_ORIGIN_CERT_VALIDITY`       | `5475`                                                                          | multisite | no       | Validity period of origin CA certificates in days.                                                                                                                    |
+| `CLOUDFLARE_ADDITIONAL_TRUSTED_FROM`    |                                                                                 | multisite | no       | Additional IPs/networks to consider as trusted, separated with spaces (CIDR notation).                                                                                |
+| `CLOUDFLARE_DENY_NON_TRUSTED_IPS`       | `no`                                                                            | multisite | no       | Deny access to non-trusted IPs (the ones not in Cloudflare's official list and the additional trusted IPs).                                                           |
+| `CLOUDFLARE_API_URL`                    | `https://api.cloudflare.com/client/v4`                                          | global    | no       | Base URL of the Cloudflare API (advanced; for a Cloudflare-compatible/proxied endpoint or testing).                                                                   |
+| `CLOUDFLARE_API_TIMEOUT`                | `10`                                                                            | global    | no       | Timeout in seconds for Cloudflare API requests.                                                                                                                       |
+| `CLOUDFLARE_IPS_V4_URL`                 | `https://www.cloudflare.com/ips-v4/`                                            | global    | no       | URL to download Cloudflare's IPv4 ranges from (advanced/testing).                                                                                                     |
+| `CLOUDFLARE_IPS_V6_URL`                 | `https://www.cloudflare.com/ips-v6/`                                            | global    | no       | URL to download Cloudflare's IPv6 ranges from (advanced/testing).                                                                                                     |
+| `CLOUDFLARE_AUTO_REAL_IP`               | `yes`                                                                           | multisite | no       | Configure NGINX real IP handling for Cloudflare; disable when the core Real IP plugin owns it.                                                                        |
+| `CLOUDFLARE_REAL_IP_HEADER`             | `CF-Connecting-IP`                                                              | multisite | no       | Header carrying the real client IP: CF-Connecting-IP, True-Client-IP (Enterprise), or CF-Connecting-IPv6 (Pseudo-IPv4).                                               |
+| `CLOUDFLARE_STRIP_SPOOFED_HEADERS`      | `yes`                                                                           | multisite | no       | Strip CF-* (Cloudflare Access ones included) and True-Client-IP headers from untrusted connections, underscore variants from all.                                     |
+| `CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS` | `no`                                                                            | multisite | no       | Require Cloudflare's origin-pull client certificate; incompatible with the core mTLS plugin on the same server.                                                       |
+| `CLOUDFLARE_AOP_MODE`                   | `log`                                                                           | multisite | no       | Log mode warns about connections without a valid Cloudflare client certificate; enforce mode denies them, plain HTTP included unless BunkerWeb redirects it to HTTPS. |
+| `CLOUDFLARE_AOP_CA_URL`                 | `https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem` | global    | no       | URL of the Cloudflare Authenticated Origin Pull CA certificate (advanced/testing).                                                                                    |
+| `USE_CLOUDFLARE_EDGE_BAN_SYNC`          | `no`                                                                            | global    | no       | Sync active BunkerWeb bans to a Cloudflare account IP List; requires Redis and an account-scoped token with Account Filter Lists:Edit.                                |
+| `CLOUDFLARE_ACCOUNT_ID`                 |                                                                                 | global    | no       | Cloudflare Account ID owning the edge ban IP List.                                                                                                                    |
+| `CLOUDFLARE_BAN_LIST_NAME`              | `bunkerweb_bans`                                                                | global    | no       | Name of the Cloudflare account IP List used for edge ban sync (lowercase letters, digits and underscores).                                                            |
+| `CLOUDFLARE_EDGE_BAN_API_TOKEN`         |                                                                                 | global    | no       | Account-scoped API token (Account Filter Lists:Edit) for edge ban sync. Falls back to CLOUDFLARE_API_TOKEN if empty.                                                  |
 
 # Upgrading
 
@@ -292,9 +296,9 @@ If you come from 1.14:
 - **Restart the scheduler** if you update the plugin from the web UI. It keeps the
   Python modules of the previous version in memory.
 - **Use BunkerWeb 1.6.16 or later.** The certificate and edge ban jobs need it.
-- **`CLOUDFLARE_AOP_MODE=enforce` now denies plain HTTP too.** If your zone is in
-  `Flexible` mode, move it to `Full (strict)`, or go back to `log`, before you
-  upgrade.
+- **`CLOUDFLARE_AOP_MODE=enforce` now denies plain HTTP too**, unless BunkerWeb
+  redirects it to HTTPS. If your zone is in `Flexible` mode, move it to
+  `Full (strict)`, or go back to `log`, before you upgrade.
 - **Cloudflare Access headers are now stripped from untrusted connections**, like the
   other `CF-*` headers. If you use Cloudflare Tunnel, requests come from
   `cloudflared` and not from a Cloudflare address: add its address to
@@ -313,6 +317,9 @@ If you come from 1.14:
   `cloudflare trusted IP list is incomplete`. `POST` to `/cloudflare/ping` to see how
   many IPv4/IPv6 ranges are loaded. If there are none, reinstall the plugin with its
   `data/` directory.
+- **One instance denies visitors that the others accept.** It couldn't reach the
+  scheduler when Cloudflare's ranges changed, and they are only sent when they change:
+  restart this instance.
 - **Duplicate-directive errors at NGINX reload (`real_ip_header`, `ssl_verify_client`).**
   Don't enable both this plugin and the core Real IP / core mTLS plugin as the
   owner of the same directive on the same server. The plugin already gates its
@@ -370,7 +377,8 @@ If you come from 1.14:
   Cloudflare WAF custom rule that references that IP List.
 - **Edge ban sync owns that IP List.** It only sends the differences, removals first,
   then additions, and removes any address that BunkerWeb hasn't banned: don't add
-  yours to the same list. Private and other non-public addresses are left out.
+  yours to the same list, and give each BunkerWeb deployment of the account its own
+  `CLOUDFLARE_BAN_LIST_NAME`. Private and other non-public addresses are left out.
 - **Edge ban sync reads bans from Redis with BunkerWeb's own settings**, including
   Redis Cluster (`REDIS_CLUSTER_NODES`) and `REDIS_SSL_VERIFY`.
 - **Edge ban sync is capped at 10,000 IPs.** That is Cloudflare's default
