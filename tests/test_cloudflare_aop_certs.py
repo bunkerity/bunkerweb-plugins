@@ -125,9 +125,10 @@ def test_stages_delivers_uploads_then_waits_for_active_and_tls_sessions(job, cap
     private = job.certs.create.call_args.kwargs["private_key"]
     assert serialization.load_pem_private_key(private.encode(), password=None).public_key() == cert.public_key()
     job.settings.update.assert_not_called()
+    assert not job.events
     assert job.run() == 1
     job.settings.update.assert_called_once_with(zone_id="zone", enabled=True)
-    assert not job.events
+    assert datetime.fromisoformat(job.state()["zones"]["zone"]["end"]) == cert.not_valid_after_utc
     assert "since" not in job.state()["zones"]["zone"]
 
     uploaded.status = "active"
@@ -160,6 +161,10 @@ def test_redelivers_for_two_days_after_each_change_without_rewriting_the_cache(j
     job.now += timedelta(hours=1)
     assert job.run() == 1
     job.certs.create.assert_called_once()
+    assert not job.events
+    # Cloudflare lists it from now on, which gives its end.
+    assert job.run() == 1
+    job.events.clear()
     job.now += timedelta(hours=46)
     assert job.run() == 1
     job.now += timedelta(hours=1)
@@ -269,8 +274,8 @@ def test_a_customer_certificate_appearing_before_upload_takes_precedence(job):
 
 
 def test_timeout_is_reported_without_reissuing(job, caplog):
-    assert job.run() == 1
-    assert job.run() == 1
+    for _ in range(3):
+        assert job.run() == 1
     job.remote["zone"][0].status = "deployment_timed_out"
     job.now += timedelta(days=710)
     assert job.run() == 2
@@ -470,8 +475,25 @@ def test_stops_at_first_connection_error_without_losing_completed_or_skipped_zon
         assert not job.events
     else:
         before["zones"]["zone"]["certificates"] = sorted(pin(record.certificate) for record in job.remote["zone"])
-        before["zones"]["zone"]["changed"] = job.now.isoformat()
+        before["zones"]["zone"] |= {"changed": job.now.isoformat(), "end": (job.now + timedelta(days=365)).isoformat()}
     assert job.state() == before
+
+
+def test_the_end_is_that_of_the_certificate_which_cloudflare_presents(job):
+    """The plugin page dates the moment when nginx starts to refuse the zone."""
+    job.enabled.add("zone")
+    ends = [job.now + timedelta(days=days) for days in (700, 10)]
+    job.remote["zone"] = [customer_cert(days=700)]
+    assert job.run() == 1
+    assert job.state()["zones"]["zone"]["end"] == ends[0].isoformat()
+    # The owner deploys a shorter one: the other is still listed, no longer presented.
+    job.remote["zone"].append(customer_cert(days=10))
+    assert job.run() == 1
+    assert job.state()["zones"]["zone"]["end"] == ends[1].isoformat()
+    job.now += timedelta(days=11)
+    assert job.run(CLOUDFLARE_AOP_SCOPE="global") == 1
+    zone = job.state()["zones"]["zone"]
+    assert len(zone["certificates"]) == 1 and zone["end"] == ends[1].isoformat()
 
 
 def test_shared_and_multizone_services_wait_for_all_names(job, caplog):

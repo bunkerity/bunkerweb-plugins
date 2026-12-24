@@ -278,7 +278,7 @@ ctl() {
 	docker compose exec -T cfips-mock wget -qO /dev/null "http://cf-api-mock:8080/__ctl?$1" || fail "could not control the mock CF API"
 }
 
-# What the status page reads, or shows: expect_status <what it proves> <zones|bans|failures|page> [line...], see
+# What the status page reads, or shows: expect_status <what it proves> <zones|bans|failures|page|notices> [line...], see
 # status.py. The workers only share their metrics every 5 seconds.
 expect_status() {
 	local got retry=0
@@ -292,29 +292,34 @@ expect_status() {
 }
 
 echo "ℹ️ Testing what the status page reads, and what it shows ..."
-expect_status "the zones are stored with their SSL mode and their zone AOP" zones "example.com ssl=full aop=False" "example.org ssl=strict aop=True"
+expect_status "the zones are stored with their SSL mode and the client certificates turned on" zones \
+	"example.com ssl=full shared=on aop=False" "example.org ssl=strict shared=on aop=True"
 expect_status "the instance keeps who failed which check, where, and whether it was denied" failures \
 	"trust www.example.com 192.0.2.10 denied=True" \
 	"aop aop.example.com 173.245.48.2 denied=True" \
-	"aop www.example.com 173.245.48.2 denied=False" \
-	"aop www.example.com 192.0.2.10 denied=False"
+	"aop www.example.com 173.245.48.2 denied=False"
 end="$(handshake www.example.com | docker compose exec -T bw-scheduler openssl x509 -noout -enddate -dateopt iso_8601)" || fail "could not read the expiry date of the served certificate"
 end="${end#*=}"
 end="${end% *}"
-expect_status "the page shows them, with the expiry date of the served certificate and what needs attention" page \
+expect_status "the page shows them, with the expiry date of the served certificate" page \
 	"aop.example.com | example.com | Full | $end | Enforced | Accepted | Off" \
-	"tcp.example.com | example.com | Full | $end | Log only | Refused | Off" \
-	"www.example.com | example.com | Full | $end | Log only | Refused | Off" \
-	"www.example.org | example.org | Full (strict) | $end | Log only | Refused | Off" \
+	"tcp.example.com | example.com | Not applied | $end | Not applied | Refused | Not applied" \
+	"www.example.com | example.com | Full | $end | Logged only | Refused | Off" \
+	"www.example.org | example.org | Full (strict) | $end | Logged only | Refused | Off" \
 	"aop.example.com | 173.245.48.2 | Client certificate | Refused" \
 	"www.example.com | 173.245.48.2 | Client certificate | Logged only" \
-	"www.example.com | 192.0.2.10 | Client certificate | Logged only" \
-	"www.example.com | 192.0.2.10 | Origin address | Refused" \
-	"Zone-level Authenticated Origin Pulls still on: example.org (unknown certificate)" \
-	"Cloudflare does not verify the origin certificate: example.com"
+	"www.example.com | 192.0.2.10 | Origin address | Refused"
+# The mock CA is not the one of Cloudflare, so the page can't judge the client certificates.
+notices=("Cloudflare does not verify the origin certificate: example.com"
+	"Client certificates: aop.example.com, www.example.com, www.example.org")
+expect_status "it says what needs attention, and what it can't tell" notices "${notices[@]}"
+reload_after "cp -a cloudflare /tmp/ && : >cloudflare/trusted_ips.conf"
+expect_status "it points out an instance that has no list of Cloudflare addresses" notices "No list of Cloudflare addresses: bunkerweb" "${notices[@]}"
+refill_cache
 ctl "ssl=ko"
 replay hours
-expect_status "without the permission to read it, the SSL mode is unknown and the pass succeeds" zones "example.com ssl=None aop=False" "example.org ssl=None aop=True"
+expect_status "without the permission to read them, the settings of the zones are unknown and the pass succeeds" zones \
+	"example.com ssl=None shared=None aop=False" "example.org ssl=None shared=None aop=True"
 docker compose logs bw-scheduler 2>/dev/null | grep -F "the optional permission Zone Settings:Read" >/dev/null || fail "the log does not name the missing permission"
 echo "✅ The log names the missing permission"
 ctl "ssl=ok"
@@ -355,7 +360,8 @@ replay hours
 wait_for "the pass after an outage should deliver again: the shared certificate still gets in" presents client 403 "$aop"
 echo "✅ The next pass delivers again, and the shared certificate is refused"
 expect "$accepted" "the certificate of the zone gets in" cf-client --cert /certs/example.com.pem "$aop"
-expect_status "the zones are stored again: zone AOP is now on for example.com" zones "example.com ssl=full aop=True" "example.org ssl=strict aop=True"
+expect_status "the zones are stored again: zone AOP is now on for example.com" zones \
+	"example.com ssl=full shared=on aop=True" "example.org ssl=strict shared=on aop=True"
 for name in aop.example.com www.example.com ; do
 	handshake "$name" | grep -F "No client certificate CA names sent" >/dev/null || fail "$name names a CA, while Cloudflare has to present a certificate signed by another"
 done
@@ -436,7 +442,7 @@ old_expiry="$(expiry)" || fail "could not read the expiry date of the served cer
 echo "ℹ️ Daily pass: the lists are back with a new range, no certificate can be issued ..."
 expect 403 "an address of the new range is still denied" new-client "$www"
 docker compose exec -T cfips-mock rm /tmp/down || fail "could not bring the IP lists back"
-ctl "create=ko"
+ctl "create=ko&aop=ok"
 daily_pass --failing
 new_range_applied() {
 	[ "$(https_code new-client)" = "200" ]

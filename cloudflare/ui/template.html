@@ -87,9 +87,9 @@ macro names(subjects) %}
         </div>
         <p class="col-lg-4 mb-0">{{ entry.why }}</p>
         <p class="col-lg-4 mb-0">
-          <strong>What to do:</strong> {{ entry.action }} {% if entry.job %}<a
-            href="../jobs"
-            >Open Jobs</a
+          <strong>What to do:</strong> {{ entry.action }} {% if entry.link %}<a
+            href="../{{ entry.link }}"
+            >Open {{ entry.link|capitalize }}</a
           >{% endif %}
         </p>
       </div>
@@ -208,7 +208,7 @@ macro names(subjects) %}
         data-zones="{{ service.zones|join(' ') }}"
         data-attention="{{ service.attention|int }}"
       >
-        <td class="cloudflare-wide">
+        <td class="cloudflare-wide" data-order="{{ service.name }}">
           {% if service.attention %}{{ mark() }}<span class="visually-hidden"
             >Needs attention</span
           >{% endif %} {{ host(service.name) }}
@@ -239,7 +239,11 @@ macro names(subjects) %}
   <h5 class="don-jose" id="cloudflare-failures-title">Recent failures</h5>
   <p class="small">
     HTTP services only: BunkerWeb does not collect metrics for stream services,
-    whose denials are in the logs.
+    whose denials are in the logs, nor for services that set USE_METRICS to no.
+    {% if data.info_failures.kept > data.list_failures|default([], true)|length
+    %}This table only lists the {{ data.info_failures.most }} most recent of
+    each check, out of the {{ data.info_failures.kept }} that the instances
+    keep.{% endif %}
   </p>
   {% if data.list_failures %}
   <input

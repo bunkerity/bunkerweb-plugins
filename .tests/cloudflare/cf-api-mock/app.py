@@ -10,7 +10,7 @@ SDK is pointed here via CLOUDFLARE_API_URL):
   GET    /certificates/<id>    -> the stored cert
   DELETE /certificates/<id>    -> revoke
   GET    /aop-ca.pem           -> the mock CA in PEM (Authenticated Origin Pull CA)
-  /zones, /accounts            -> SSL mode, zone AOP and custom rules, see `zone_api`; IP lists, see `lists_api`
+  /zones, /accounts            -> settings, zone AOP and custom rules, see `zone_api`; IP lists, see `lists_api`
   GET    /__ctl?<name>=<value> -> test-only control, see `ctl`
   GET    /__edge               -> test-only: the custom rules in order, then the listed addresses
 
@@ -44,7 +44,7 @@ ctl = {
     "aop": "ok",  # ko: the CA can't be downloaded
     "create": "ok",  # ko: no certificate can be issued
     "days": "3650",  # what is left to live for the certificates issued from now on
-    "ssl": "ok",  # ko: the token lacks the permission to read the SSL mode of the zones
+    "ssl": "ok",  # ko: the token lacks the permission to read the settings of the zones
 }
 
 
@@ -147,10 +147,10 @@ def ruleset(zone):
 
 def zone_api(zone, body, *route):
     match route:
-        case "GET", "settings", "ssl":
+        case "GET", "settings", ("ssl" | "tls_client_auth") as setting:
             if ctl["ssl"] != "ok":
                 raise PermissionError
-            return {"id": "ssl", "value": zone["ssl"], "editable": True}
+            return {"id": setting, "value": zone["ssl"] if setting == "ssl" else "on", "editable": True}
         case "GET", "origin_tls_client_auth":
             return zone["certificates"]
         case "POST", "origin_tls_client_auth":

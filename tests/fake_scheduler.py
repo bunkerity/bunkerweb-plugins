@@ -19,9 +19,12 @@ SERVICE = "a.b.example.com"
 
 
 class APIError(Exception):
-    def __init__(self, status_code, message):
+    """As in the SDK, the message is the raw response, and the sentences that Cloudflare put in it come apart."""
+
+    def __init__(self, status_code, message, *errors):
         super().__init__(message)
         self.status_code = status_code
+        self.errors = [SimpleNamespace(message=error) for error in errors]
 
 
 class APIConnectionError(APIError):

@@ -37,18 +37,19 @@ def public_ips(values):
     return ips, skipped
 
 
-def wait_for_operation(operation_id, deadline):
+def completed(operation_id, deadline):
+    """Whether Cloudflare has applied a change before the deadline. A failed one raises."""
     while (remaining := deadline - monotonic()) > 0:
         result = lists.bulk_operations.get(operation_id=operation_id, account_id=account_id, timeout=min(api_timeout, remaining))
         if result.status == "completed":
-            return
+            return True
         if result.status == "failed":
             raise RuntimeError(f"Cloudflare bulk operation {operation_id} failed: {result.error}")
         if result.status not in ("pending", "running"):
             raise RuntimeError(f"Unexpected Cloudflare bulk operation status: {result.status}")
         sleep(min(1, max(0, deadline - monotonic())))
     LOGGER.info(f"Cloudflare bulk operation {operation_id} still in progress, will compare the list again on the next run")
-    sys_exit(0)
+    return False
 
 
 try:
@@ -128,19 +129,21 @@ try:
 
     # Free capacity first. Cloudflare allows only one pending operation per account.
     deadline = monotonic() + 10
+    synced = True
     if obsolete:
         operation = lists.items.delete(list_id=list_id, account_id=account_id, items=obsolete)
-        wait_for_operation(operation.operation_id, deadline)
-    if missing:
+        synced = completed(operation.operation_id, deadline)
+    if synced and missing:
         operation = lists.items.create(list_id=list_id, account_id=account_id, body=[{"ip": ip} for ip in sorted(missing)])
-        wait_for_operation(operation.operation_id, deadline)
-    if obsolete or missing:
+        synced = completed(operation.operation_id, deadline)
+    if synced and (obsolete or missing):
         LOGGER.info("Successfully synced BunkerWeb bans to the Cloudflare edge IP List")
-    else:
+    elif synced:
         LOGGER.info("Cloudflare edge IP List already in sync with BunkerWeb bans, nothing to do")
 
     JOB = Job(LOGGER, __file__)
-    content = dumps({"list": list_name, "count": len(banned)}).encode()
+    # Until Cloudflare is done, nobody knows how many addresses the list holds.
+    content = dumps({"list": list_name, "count": len(banned) if synced else None}).encode()
     if content != JOB.get_cache("edge_bans.json"):
         ok, message = JOB.cache_file("edge_bans.json", content)
         if not ok:

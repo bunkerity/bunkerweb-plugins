@@ -115,9 +115,10 @@ def sync_zone(zone_id, zone, token, names):
         remember(zone_id)
         return
 
-    # Before any creation: one that times out may have succeeded, and has to be removable.
-    remember(zone_id, {"zone": zone, "ref": LIST_NAME})
     current = [rule for rule in rules if rule.ref == LIST_NAME]
+    # Before any creation: one that times out may have succeeded, and has to be removable.
+    state = {"enabled": all(rule.enabled is not False for rule in current), "action": next((rule.action for rule in current), "block")}
+    remember(zone_id, {"zone": zone, "ref": LIST_NAME} | state)
     for rule in current:
         if rule.expression != expression:
             definition = {name: value for name, value in rule.to_dict(mode="json").items() if name not in READ_ONLY}

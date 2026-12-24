@@ -93,7 +93,7 @@ def manage_zone(client, zone_id, name, previous):
     certificates = set()
     active = timed_out = False
     renew = True
-    last_expiry = NOW
+    end = max((cert.not_valid_after_utc for cert in presented), default=NOW)
     for cert, record in records.items():
         if cert.not_valid_after_utc <= NOW:
             if enabled and [cert] == presented:
@@ -104,7 +104,6 @@ def manage_zone(client, zone_id, name, previous):
         if cert not in presented:
             continue
         timed_out |= record.status == "deployment_timed_out"
-        last_expiry = max(last_expiry, cert.not_valid_after_utc)
         expiring = cert.not_valid_after_utc - NOW < timedelta(days=30)
         if cert.issuer != ISSUER and expiring:
             LOGGER.warning(f"Your AOP certificate for {name} expires on {cert.not_valid_after_utc}, renew it in Cloudflare")
@@ -121,7 +120,7 @@ def manage_zone(client, zone_id, name, previous):
             path.unlink()
         # A day at first, for the instances that were offline, then less as the expiry comes closer: a scheduler
         # recreated every day loses the pair, and starts over each time.
-        elif staged in delivered and NOW - datetime.fromisoformat(previous.get("changed", NOW.isoformat())) >= (last_expiry - NOW) / 30:
+        elif staged in delivered and NOW - datetime.fromisoformat(previous.get("changed", NOW.isoformat())) >= (end - NOW) / 30:
             # A lost response must be reconciled by listing certificates before retrying this POST.
             uploads = client.with_options(max_retries=0).origin_tls_client_auth.zone_certificates
             created = uploads.create(zone_id=zone_id, certificate=cert.public_bytes(PEM).decode(), private_key=private_pem(key).decode())
@@ -135,12 +134,15 @@ def manage_zone(client, zone_id, name, previous):
         path.unlink()
         LOGGER.info(f"Cloudflare already has an AOP certificate for {name}, removed the staged key")
     # Not before Cloudflare lists a valid certificate, on a subsequent run.
-    if not enabled and last_expiry > NOW and not timed_out and certificates <= delivered:
+    if not enabled and end > NOW and not timed_out and certificates <= delivered:
         if not api.settings.update(zone_id=zone_id, enabled=True).enabled:
             raise ValueError("AOP was not enabled")
         LOGGER.info(f"Enabled zone AOP for {name}")
 
     zone = {"name": name, "certificates": sorted(certificates), "only": False}
+    if presented:
+        # For the plugin page: when nginx starts to refuse the whole zone, unless the certificate is replaced.
+        zone["end"] = end.isoformat()
     if enabled and active:
         if "since" not in previous:
             LOGGER.info(f"Zone AOP is active for {name}, allowing 25 hours for TLS sessions to expire")
@@ -241,12 +243,13 @@ def reconcile(previous):
             if expiry > NOW:
                 remaining[value] = expiry
         if remaining:
-            expiry = min(remaining.values())
-            if zone_id in previously_managed or expiry - NOW <= timedelta(days=30):
+            # That of the last certificate known to be presented: the job no longer reads these zones.
+            end = datetime.fromisoformat(old["end"]) if "end" in old else min(remaining.values())
+            if zone_id in previously_managed or end - NOW <= timedelta(days=30):
                 LOGGER.warning(
-                    f"An unmanaged AOP certificate for {old['name']} expires on {expiry}. To avoid HTTP 400, disable zone AOP in the Cloudflare dashboard before then."
+                    f"An unmanaged AOP certificate for {old['name']} expires on {end}. To avoid HTTP 400, disable zone AOP in the Cloudflare dashboard before then."
                 )
-            zones[zone_id] = {"name": old["name"], "certificates": list(remaining), "only": False}
+            zones[zone_id] = {name: old[name] for name in ("name", "end") if name in old} | {"certificates": list(remaining), "only": False}
     return {"zones": zones, "services": by_service}, status
 
 

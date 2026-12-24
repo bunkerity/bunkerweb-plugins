@@ -91,12 +91,17 @@ def request_type_for(cert_type: str) -> str:
 
 
 def error_message(error: Exception, token: str) -> str:
-    """The SDK can include the server's response in an exception."""
+    """What may be logged of an exception: those of the SDK contain the whole response, whatever answered."""
     code = getattr(error, "status_code", None)
     if code in (401, 403):
         return f"Cloudflare rejected the API token or its permissions (HTTP {code})"
-    message = str(error).replace(token, "[redacted]") if token else str(error)
-    return f"{type(error).__name__}: {message}"
+    if code:
+        # Cloudflare says what is wrong in sentences: too many rules, an unknown list...
+        details = [str(detail.message) for detail in getattr(error, "errors", None) or ()]
+        message = ": ".join([f"HTTP {code}", *(["; ".join(details)] if details else [])])
+    else:
+        message = f"{type(error).__name__}: {error}"
+    return message.replace(token, "[redacted]") if token else message
 
 
 def delivery_status(status: int, cached_any: bool, pending: bool) -> Tuple[int, bool]:

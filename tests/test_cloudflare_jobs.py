@@ -507,7 +507,7 @@ def test_only_differences_are_sent_and_deletion_finishes_before_addition(edge, j
     assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "bunkerweb_bans", "count": 3}
 
 
-def test_an_already_synced_list_is_counted_once_and_kept_during_pending_operations(edge, job):
+def test_an_already_synced_list_is_counted_once_and_has_no_count_during_pending_operations(edge, job):
     settings = {"CLOUDFLARE_BAN_LIST_NAME": "my_bans"}
     edge.lists.list.return_value[0].name = "my_bans"
     for _ in range(2):
@@ -516,7 +516,7 @@ def test_an_already_synced_list_is_counted_once_and_kept_during_pending_operatio
     assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "count": 0}
     edge.poll.return_value.status = "running"
     assert edge.run([b"bans_ip_1.1.1.1"], **settings) == 0
-    assert job.events == [("write", "edge_bans.json")]
+    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "count": None}
     edge.poll.return_value.status = "completed"
     assert edge.run([b"bans_ip_1.1.1.1"], ["1.1.1.1"], **settings) == 0
     assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "count": 1}
@@ -569,7 +569,7 @@ def test_running_deletion_defers_addition_until_the_next_pass(edge, job, caplog)
     assert edge.run([b"bans_ip_1.1.1.1"], ["8.8.8.8"]) == 0
     assert 9 <= edge.clock.now <= 10
     assert "Successfully" not in caplog.text
-    assert job.cache.get_cache("edge_bans.json") is None
+    assert json.loads(job.cache.get_cache("edge_bans.json"))["count"] is None
     edge.items.delete.assert_called_once()
     edge.items.create.assert_not_called()
 

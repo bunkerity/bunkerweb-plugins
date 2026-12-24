@@ -1,6 +1,7 @@
 """The WAF rule that applies the synced bans: the real job script, against zones that keep rules as Cloudflare does."""
 
 import logging
+from json import loads
 from types import SimpleNamespace
 
 import pytest
@@ -146,7 +147,10 @@ def test_a_change_of_services_updates_the_expression_and_nothing_else(waf):
     waf.rules["zone"] = [Rule(**vars(placed) | theirs | {"description": "paused by Ops"}), *other_rules()]
     waf.events.clear()
     assert waf.run(SERVER_NAME=f"{B} {A}") == 0
-    assert waf.events == [("zones", "dummy-token"), ("get", "zone"), ("edit", "zone")]
+    assert waf.events == [("zones", "dummy-token"), ("get", "zone"), ("write", "ban_rules.json"), ("edit", "zone")]
+    # The plugin page must not show it as blocking anything.
+    state = {"enabled": False, "action": "managed_challenge"}
+    assert loads(waf.cache.get_cache("ban_rules.json")) == {"zone": {"zone": "example.com", "ref": "bunkerweb_bans"} | state}
     rule, *others = waf.rules["zone"]
     assert vars(rule) == vars(placed) | theirs | {"description": "paused by Ops", "expression": expression(A, B)}
     assert others == other_rules()
@@ -429,10 +433,11 @@ def test_nothing_is_done_after_a_failed_cache_restore(waf):
         ("delete", True, {"CLOUDFLARE_EDGE_BAN_RULE": "no"}),
     ),
 )
-def test_the_token_never_shows_in_the_logs(waf, caplog, action, placed, settings):
+def test_the_logs_keep_the_sentences_of_cloudflare_but_neither_its_response_nor_the_token(waf, caplog, action, placed, settings):
     waf.rules["zone"] = []
     if placed:
         assert waf.run() == 0
-    waf.errors[action, "dummy-token" if action == "zones" else "zone"] = APIError(500, "refused dummy-token")
+    waf.errors[action, "dummy-token" if action == "zones" else "zone"] = APIError(500, "raw body", "refused dummy-token", "try later")
     assert waf.run(**settings) == 2
-    assert "refused" in caplog.text and "dummy-token" not in caplog.text
+    assert "HTTP 500: refused [redacted]; try later" in caplog.text
+    assert "raw body" not in caplog.text and "dummy-token" not in caplog.text

@@ -19,6 +19,13 @@ from cloudflare_client import CloudflareAPI, server_names, service_token, servic
 
 LOGGER = setup_logger("CLOUDFLARE.ZONE-STATUS", getenv("LOG_LEVEL", "INFO"))
 STATE = "zone_status.json"
+# What is kept of each zone, with its possible values and the permission that reading it takes. All but "aop", its zone-level
+# Authenticated Origin Pulls, go by the ID of the setting: "tls_client_auth" is whether Cloudflare presents the shared certificate.
+FIELDS = {
+    "ssl": (("off", "flexible", "full", "strict", "origin_pull"), "Zone Settings:Read"),
+    "tls_client_auth": (("on", "off"), "Zone Settings:Read"),
+    "aop": ((True, False), "SSL and Certificates:Read"),
+}
 
 
 def report_error(what, error):
@@ -29,15 +36,13 @@ def report_error(what, error):
 
 
 def zone_setting(client, zone_id, field):
-    if field == "ssl":
-        value = client.zones.settings.get("ssl", zone_id=zone_id).value
-        if value in ("off", "flexible", "full", "strict", "origin_pull"):
-            return value
+    if field == "aop":
+        value = client.origin_tls_client_auth.settings.get(zone_id=zone_id).enabled
     else:
-        enabled = client.origin_tls_client_auth.settings.get(zone_id=zone_id).enabled
-        if isinstance(enabled, bool):
-            return enabled
-    raise ValueError(f"Invalid {field} setting")
+        value = client.zones.settings.get(field, zone_id=zone_id).value
+    if value not in FIELDS[field][0]:
+        raise ValueError(f"Invalid {field} setting")
+    return value
 
 
 def snapshot():
@@ -84,8 +89,8 @@ def snapshot():
             if zone_id in zones:
                 continue
             name = visible[zone_id]
-            zone = zones[zone_id] = {"name": name, "paused": zone_id in api.paused, "ssl": None, "aop": None}
-            for field, permission in (("ssl", "Zone Settings:Read"), ("aop", "SSL and Certificates:Read")):
+            zone = zones[zone_id] = {"name": name, "paused": zone_id in api.paused} | dict.fromkeys(FIELDS)
+            for field, (_, permission) in FIELDS.items():
                 try:
                     zone[field] = zone_setting(api.client(token), zone_id, field)
                 except APIConnectionError:
