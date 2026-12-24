@@ -296,6 +296,9 @@ Whichever you want in the end, start in `global` scope and in `log` mode, which 
 > [!NOTE]
 > If the `Zone-level` setting is already on in the dashboard, set `CLOUDFLARE_AOP_SCOPE=zone` before `enforce`: in `global` scope, BunkerWeb doesn't know the certificate of your zone.
 
+> [!WARNING]
+> Cloudflare doesn't support Authenticated Origin Pulls with Cloudflare Tunnel: `cloudflared` presents no client certificate, so `enforce` would deny every request that comes through the tunnel. Leave `CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS=no` for these services, and add the address of `cloudflared` to their `CLOUDFLARE_ADDITIONAL_TRUSTED_FROM`.
+
 ### Your own zone only
 
 In `zone` scope, the plugin creates a client certificate, uploads it to Cloudflare, turns on the `Zone-level` setting and renews the certificate every two years.

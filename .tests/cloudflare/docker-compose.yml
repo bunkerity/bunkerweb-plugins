@@ -55,6 +55,8 @@ services:
       - aop.example.com_CLOUDFLARE_AOP_MODE=enforce
       - aop.example.com_CLOUDFLARE_DENY_NON_TRUSTED_IPS=no
       - aop.example.com_AUTO_REDIRECT_HTTP_TO_HTTPS=no
+      # One address outside Cloudflare, trusted by hand on a single service, as for cloudflared.
+      - www.example.com_CLOUDFLARE_ADDITIONAL_TRUSTED_FROM=192.0.2.30
       # Otherwise NGINX answers 400 past a hundred headers, before the plugin can hide the last ones.
       - MAX_HEADERS=200
       # --- third service: TCP, where the deny is all there is ---
@@ -150,6 +152,16 @@ services:
     networks:
       evil-net:
         ipv4_address: 192.0.2.20
+
+  # Outside Cloudflare too, but www.example.com adds its address to the trusted ones.
+  added-client:
+    image: curlimages/curl:latest
+    command: ["sleep", "infinity"]
+    volumes:
+      - client-certs:/certs:ro
+    networks:
+      evil-net:
+        ipv4_address: 192.0.2.30
 
 volumes:
   # Client certificates made by cf-api-mock.

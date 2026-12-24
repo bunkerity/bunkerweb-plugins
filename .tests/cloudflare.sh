@@ -174,6 +174,9 @@ for i in $(seq 120) ; do
 	flood+=(-H "X-Flood-$i: $i")
 done
 expect "ip=192.0.2.10 cf= jwt=" "not even behind 120 other headers" evil-client "${flood[@]}" "${headers[@]}" "$aop"
+# cloudflared connects from an address of its own, which only the service that adds it trusts.
+expect "ip=203.0.113.50 cf=203.0.113.50 jwt=token" "an address added by hand is trusted like a Cloudflare range" added-client "${headers[@]}" "$www"
+expect "ip=192.0.2.30 cf= jwt=" "but only by the service that adds it" added-client "${headers[@]}" "$aop"
 
 # A scheduler that starts without its disk sends an empty cache, then the files again once its jobs are done. The
 # CA stays here: its path is in the configuration, which such a scheduler writes anew.
