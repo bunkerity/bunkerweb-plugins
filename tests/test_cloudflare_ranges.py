@@ -10,6 +10,7 @@ from hashlib import sha256, sha512
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from runpy import run_path
+from socket import create_server
 from ssl import PROTOCOL_TLS_SERVER, PEM_cert_to_DER_cert, SSLContext
 from threading import Thread
 from types import SimpleNamespace
@@ -98,7 +99,7 @@ class FakeJob:
         self.refuses = False
 
     def is_cached_file(self, name, expire):
-        assert expire == "day"
+        assert expire in ("day", "week")
         return self.fresh and name in self.files
 
     def cache_hash(self, name):
@@ -147,9 +148,9 @@ def job(monkeypatch):
     monkeypatch.setitem(sys.modules, "jobs", SimpleNamespace(Job=lambda *_: cache))
     monkeypatch.setattr(sys, "path", sys.path[:])
 
-    def run():
+    def run(script="cf-trusted-ips-download.py"):
         with pytest.raises(SystemExit) as stop:
-            run_path(str(PLUGIN / "jobs" / "cf-trusted-ips-download.py"))
+            run_path(str(PLUGIN / "jobs" / script))
         return stop.value.code
 
     yield SimpleNamespace(run=run, cache=cache, logs=logs, pages=pages, requested=requested)
@@ -194,6 +195,19 @@ class TestDownloadJob:
         job.pages[path] = answer
         assert job.run() == 2
         assert job.cache.files == {CONF: b"previous"}
+
+    @pytest.mark.parametrize("script, setting", (("cf-trusted-ips-download.py", "CLOUDFLARE_IPS_V4_URL"), ("cf-aop-ca-download.py", "CLOUDFLARE_AOP_CA_URL")))
+    def test_a_silent_server_is_awaited_only_once(self, job, monkeypatch, script, setting):
+        """The scheduler publishes nothing until its jobs are done, and what is in use is still good."""
+        monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
+        monkeypatch.setenv("CLOUDFLARE_API_TIMEOUT", "1")
+        with create_server(("127.0.0.1", 0)) as silent:
+            monkeypatch.setenv(setting, f"http://127.0.0.1:{silent.getsockname()[1]}")
+            assert job.run(script) == 2
+            silent.setblocking(False)
+            silent.accept()[0].close()
+            with pytest.raises(BlockingIOError):
+                silent.accept()
 
     def test_a_refused_write_is_a_failure(self, job):
         job.cache.refuses = True

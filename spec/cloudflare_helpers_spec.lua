@@ -54,6 +54,13 @@ describe("cloudflare helpers", function()
 		end)
 	end)
 
+	describe("cert_key", function()
+		it("finds the certificate whatever the case of the name", function()
+			assert.are.equal(helpers.cert_key("www.example.com"), helpers.cert_key("WWW.Example.COM"))
+			assert.are_not.equal(helpers.cert_key("www.example.com"), helpers.cert_key("example.com"))
+		end)
+	end)
+
 	describe("cache_key", function()
 		it("keeps the verdicts of different ranges apart", function()
 			-- An old worker still writes verdicts after a reload purged the cache.

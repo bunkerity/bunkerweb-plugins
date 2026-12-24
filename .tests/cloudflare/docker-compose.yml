@@ -28,7 +28,7 @@ services:
       # cannot see it. Nothing else here needs prefixing: the scheduler derives every
       # `<server>_<SETTING>` entry from the global value on its own.
       - MULTISITE=yes
-      - SERVER_NAME=www.example.com
+      - SERVER_NAME=www.example.com aop.example.com
       - API_WHITELIST_IP=127.0.0.0/8 172.16.0.0/12 192.168.0.0/16
       - LOG_LEVEL=info
       # --- cloudflare: trusted IPs + deny (mock IP-list endpoints) ---
@@ -41,7 +41,6 @@ services:
       - CLOUDFLARE_REAL_IP_HEADER=CF-Connecting-IP
       # --- cloudflare: origin CA certs (mock CF API) ---
       - CLOUDFLARE_API_TOKEN=dummy-token
-      - CLOUDFLARE_ZONE_ID=zone-mock-123
       - CLOUDFLARE_MANAGE_ORIGIN_CERTS=yes
       - CLOUDFLARE_API_URL=http://cf-api-mock:8080
       - CLOUDFLARE_ORIGIN_CERT_TYPE=rsa
@@ -49,6 +48,12 @@ services:
       - CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS=yes
       - CLOUDFLARE_AOP_MODE=log
       - CLOUDFLARE_AOP_CA_URL=http://cf-api-mock:8080/aop-ca.pem
+      # --- second service: enforced AOP, and no deny so that a client outside Cloudflare reaches
+      # the application, to see which headers it gets through. BunkerWeb's own redirect to HTTPS
+      # is off because it answers plain HTTP before the plugin can. ---
+      - aop.example.com_CLOUDFLARE_AOP_MODE=enforce
+      - aop.example.com_CLOUDFLARE_DENY_NON_TRUSTED_IPS=no
+      - aop.example.com_AUTO_REDIRECT_HTTP_TO_HTTPS=no
       # --- isolate the cloudflare verdict from other deny sources / SSL sources ---
       - USE_REAL_IP=no
       - USE_BAD_BEHAVIOR=no
@@ -73,12 +78,15 @@ services:
       - bw-universe
       - bw-services
 
+  # Upstream that answers with the headers it received.
   hello:
-    image: nginxdemos/nginx-hello
+    image: nginx:alpine
+    volumes:
+      - ./upstream.conf:/etc/nginx/conf.d/default.conf:ro
     networks:
       - bw-services
 
-  # Mock Cloudflare public IP-range endpoints (static).
+  # Mock Cloudflare public IP-range endpoints (static, down while /tmp/down exists).
   cfips-mock:
     image: nginx:alpine
     volumes:
@@ -86,9 +94,11 @@ services:
     networks:
       - bw-services
 
-  # Mock Cloudflare API (dynamic: signs the CSR, serves the AOP CA).
+  # Mock Cloudflare API (dynamic: signs the CSR, serves the AOP CA, controlled by /__ctl).
   cf-api-mock:
     build: ./cf-api-mock
+    volumes:
+      - client-certs:/certs
     networks:
       - bw-services
 
@@ -96,6 +106,8 @@ services:
   cf-client:
     image: curlimages/curl:latest
     command: ["sleep", "infinity"]
+    volumes:
+      - client-certs:/certs:ro
     networks:
       cf-net:
         ipv4_address: 173.245.48.2
@@ -104,9 +116,23 @@ services:
   evil-client:
     image: curlimages/curl:latest
     command: ["sleep", "infinity"]
+    volumes:
+      - client-certs:/certs:ro
     networks:
       evil-net:
         ipv4_address: 192.0.2.10
+
+  # Untrusted until the downloaded list, the only one with its address, is applied.
+  new-client:
+    image: curlimages/curl:latest
+    command: ["sleep", "infinity"]
+    networks:
+      evil-net:
+        ipv4_address: 192.0.2.20
+
+volumes:
+  # Client certificates made by cf-api-mock.
+  client-certs:
 
 networks:
   # The BunkerWeb internal API/service networks don't need fixed addressing, so

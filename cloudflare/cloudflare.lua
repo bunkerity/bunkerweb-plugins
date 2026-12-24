@@ -32,6 +32,7 @@ local match_trusted = cloudflare_helpers.match_trusted
 local classify_cache = cloudflare_helpers.classify_cache
 local parse_additional = cloudflare_helpers.parse_additional
 local cache_key = cloudflare_helpers.cache_key
+local cert_key = cloudflare_helpers.cert_key
 local parse_trusted_ips = cloudflare_helpers.parse_trusted_ips
 local trusted_list_empty = cloudflare_helpers.trusted_list_empty
 local is_spoofed_header = cloudflare_helpers.is_spoofed_header
@@ -107,7 +108,7 @@ function cloudflare:set()
 	-- loaded for this server, otherwise BunkerWeb may enable a TLS vhost with no
 	-- usable certificate until the daily cert job catches up.
 	if self.variables["CLOUDFLARE_MANAGE_ORIGIN_CERTS"] == "yes" then
-		local data = self.internalstore:get("plugin_cloudflare_" .. self.ctx.bw.server_name, true)
+		local data = self.internalstore:get(cert_key(self.ctx.bw.server_name), true)
 		if data then
 			https_configured = "yes"
 			self.ctx.bw.https_configured = "yes"
@@ -198,7 +199,7 @@ function cloudflare:ssl_certificate()
 		return self:ret(true, "no SNI provided")
 	end
 	local data
-	data, err = self.internalstore:get("plugin_cloudflare_" .. server_name, true)
+	data, err = self.internalstore:get(cert_key(server_name), true)
 	if not data and err ~= "not found" then
 		return self:ret(
 			false,
@@ -243,7 +244,7 @@ function cloudflare:load_data(data, server_name)
 	-- core plugin) so private keys never reach the API-exposed datastore.
 	for key in server_name:gmatch("%S+") do
 		local ok
-		ok, err = self.internalstore:set("plugin_cloudflare_" .. key, { cert_chain, priv_key }, nil, true)
+		ok, err = self.internalstore:set(cert_key(key), { cert_chain, priv_key }, nil, true)
 		if not ok then
 			return false, "error while setting data into internalstore : " .. err
 		end

@@ -13,19 +13,11 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
-from fake_scheduler import APIError, SERVICE
+from fake_scheduler import APIConnectionError, APIError, SERVICE
 
 STATE = "aop_zones.json"
 SETTINGS = {"CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS": "yes", "CLOUDFLARE_AOP_SCOPE": "zone"}
 PEM = serialization.Encoding.PEM
-
-
-class APIConnectionError(APIError):
-    pass
-
-
-class APITimeoutError(APIConnectionError):
-    pass
 
 
 def pin(pem):
@@ -52,7 +44,6 @@ def customer_cert(days=365, status="active"):
 def job(job, tmp_path, monkeypatch):
     run, api = job.run, job.client.origin_tls_client_auth
 
-    monkeypatch.setattr(sys.modules["cloudflare"], "APIConnectionError", APIConnectionError, raising=False)
     job.now = datetime.now(timezone.utc).replace(microsecond=0)
     monkeypatch.setattr(time, "time", lambda: job.now.timestamp())
 
@@ -355,7 +346,7 @@ def test_stops_at_first_connection_error_without_losing_completed_or_skipped_zon
     job.now += timedelta(days=2)
     job.events.clear()
     job.client.reset_mock()
-    timeout = Mock(side_effect=APITimeoutError(None, "timed out"))
+    timeout = Mock(side_effect=APIConnectionError())
     if first_call:
         job.client.zones.list.side_effect = timeout
     else:

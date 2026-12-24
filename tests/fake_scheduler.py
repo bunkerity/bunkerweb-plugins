@@ -24,6 +24,11 @@ class APIError(Exception):
         self.status_code = status_code
 
 
+class APIConnectionError(APIError):
+    def __init__(self):
+        super().__init__(None, "Request timed out.")
+
+
 @contextmanager
 def stage(target):
     """As in BunkerWeb, publication replaces the directory before the DB commits."""
@@ -97,7 +102,7 @@ def job(tmp_path, monkeypatch, caplog):
     factory = Mock(return_value=client)
     monkeypatch.setitem(sys.modules, "logger", SimpleNamespace(setup_logger=lambda name, *_: logging.getLogger(name)))
     monkeypatch.setitem(sys.modules, "jobs", SimpleNamespace(Job=lambda *_: cache))
-    monkeypatch.setitem(sys.modules, "cloudflare", SimpleNamespace(Cloudflare=factory, APIError=APIError))
+    monkeypatch.setitem(sys.modules, "cloudflare", SimpleNamespace(Cloudflare=factory, APIError=APIError, APIConnectionError=APIConnectionError))
     monkeypatch.setitem(sys.modules, "common_utils", SimpleNamespace(get_redis_client=redis, bytes_hash=lambda data: sha512(data).hexdigest()))
     monkeypatch.setitem(sys.modules, "cache_restore", SimpleNamespace(StagedDirectory=stage, checked_cache_path=Path.joinpath, write_atomic=Path.write_bytes))
     monkeypatch.setattr(sys, "path", sys.path[:])

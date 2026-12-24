@@ -105,8 +105,8 @@ def delivery_status(status: int, cached_any: bool, pending: bool) -> Tuple[int, 
     """Resolve a job's exit code so a successful cache write is never stranded.
 
     The scheduler ships ``/var/cache/bunkerweb`` to the BunkerWeb instances only when a job
-    in the same batch exits ``1`` (``JobScheduler.run_pending``). So a job that caches a
-    file and then exits ``>=2`` because a *later* item failed leaves that file in the
+    in the same batch exits ``1`` or ``3`` (``JobScheduler.run_pending``). So a job that caches
+    a file and then exits ``2`` because a *later* item failed leaves that file in the
     scheduler's cache and the database only. On the next run its hash still matches, so
     nothing is re-cached, the job exits ``0``, and the file is never delivered — the
     instances keep enforcing the previous one indefinitely.

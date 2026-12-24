@@ -51,6 +51,12 @@ function _M.parse_trusted_ips(text)
 	return trusted_ips
 end
 
+-- Build the key of the certificate served for a name. Names are case-insensitive, and nginx gives the
+-- SNI as the client wrote it.
+function _M.cert_key(server_name)
+	return "plugin_cloudflare_" .. server_name:lower()
+end
+
 -- Build the cache key of a verdict. ranges_id identifies the ranges it was computed from: during
 -- a reload the old workers still write verdicts after the cache was purged, and without it the
 -- new workers would apply those for a whole day.

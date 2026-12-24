@@ -11,7 +11,7 @@ for deps_path in (dirname(__file__), *(join(sep, "usr", "share", "bunkerweb", *p
     if deps_path not in sys_path:
         sys_path.append(deps_path)
 
-from cloudflare import APIError  # type: ignore
+from cloudflare import APIConnectionError, APIError  # type: ignore
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
@@ -27,7 +27,9 @@ from cloudflare_helpers import delivery_status, error_message, request_type_for 
 LOGGER = setup_logger("CLOUDFLARE.MANAGE-ORIGIN-CERTS", getenv("LOG_LEVEL", "INFO"))
 PENDING_MARKER = "pending_delivery"
 CERT_FILES = ("csr.pem", "private.key", "origin_cert.pem", "cert.id")
-RETIRE_AFTER = timedelta(hours=12)
+# BunkerWeb does not send again what an instance cut off from the scheduler has missed. While an old
+# certificate waits for its revocation, every pass delivers the new one: a week gives each instance several chances.
+RETIRE_AFTER = timedelta(days=7)
 
 
 def needs_renewal(files, domains, cert_type):
@@ -134,6 +136,8 @@ def revoke_due(service, token, client, cert_id, previous):
         else:
             try:
                 revoke(client, item["id"])
+            except APIConnectionError:
+                raise
             except Exception as error:
                 LOGGER.error(f"Could not revoke origin certificate {item['id']} for {service}: {error_message(error, token)}")
                 failed = True
@@ -166,7 +170,7 @@ def manage_service(service, token):
         files = {}
 
     if not changed and retired == previous:
-        return False, failed
+        return bool(retired), failed
 
     new_id = None
     try:
@@ -202,7 +206,7 @@ def manage_service(service, token):
         raise
     if new_id:
         LOGGER.info(f"Successfully generated origin certificate for {','.join(domains)}")
-    return changed, failed
+    return changed or bool(retired), failed
 
 
 status = 0
@@ -216,10 +220,15 @@ try:
         api_token = ""
         try:
             api_token = service_token(server)
-            changed, failed = manage_service(server, api_token)
-            cached_any |= changed
+            deliver, failed = manage_service(server, api_token)
+            cached_any |= deliver
             if failed:
                 status = 2
+        except APIConnectionError as error:
+            # The other services would wait just as long, and the scheduler publishes nothing until its jobs are done.
+            LOGGER.error(f"Can't reach the Cloudflare API, leaving the remaining origin certificates to the next run: {error_message(error, api_token)}")
+            status = 2
+            break
         except Exception as error:
             LOGGER.error(f"Failed to manage origin certificates for {server}: {error_message(error, api_token)}")
             status = 2

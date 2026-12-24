@@ -26,7 +26,7 @@
     "CLOUDFLARE_ZONE_ID": {
       "context": "multisite",
       "default": "",
-      "help": "Cloudflare Zone ID (if no zone ID is provided, the plugin will try to get it from the API).",
+      "help": "Cloudflare Zone ID, preferred when several zones cover a server name. Found from the server names when empty.",
       "id": "cloudflare-zone-id",
       "label": "Cloudflare Zone ID",
       "regex": "^.*$",
@@ -138,7 +138,7 @@
     "CLOUDFLARE_STRIP_SPOOFED_HEADERS": {
       "context": "multisite",
       "default": "yes",
-      "help": "Strip client-supplied Cloudflare headers from untrusted connections to prevent spoofing.",
+      "help": "Strip CF-* (Cloudflare Access ones included) and True-Client-IP headers from untrusted connections, underscore variants from all.",
       "id": "cloudflare-strip-spoofed-headers",
       "label": "Strip spoofed Cloudflare headers",
       "regex": "^(yes|no)$",
@@ -156,7 +156,7 @@
     "CLOUDFLARE_AOP_MODE": {
       "context": "multisite",
       "default": "log",
-      "help": "Log mode warns about invalid Cloudflare client certificates; enforce mode denies those connections.",
+      "help": "Log mode warns about connections without a valid Cloudflare client certificate; enforce mode denies them, plain HTTP included.",
       "id": "cloudflare-aop-mode",
       "label": "Authenticated Origin Pulls mode",
       "regex": "^(log|enforce)$",
@@ -233,8 +233,7 @@
       "name": "cf-trusted-ips-download",
       "file": "cf-trusted-ips-download.py",
       "every": "day",
-      "reload": true,
-      "async": true
+      "reload": true
     },
     {
       "name": "cf-manage-origin-certs",
@@ -246,8 +245,7 @@
       "name": "cf-aop-ca-download",
       "file": "cf-aop-ca-download.py",
       "every": "week",
-      "reload": true,
-      "async": true
+      "reload": true
     },
     {
       "name": "cf-manage-aop-certs",
