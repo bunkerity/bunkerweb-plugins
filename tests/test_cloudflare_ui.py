@@ -90,7 +90,7 @@ class Sources:
         self.caches = {
             STATUS: {
                 "zones": {ZONE: {"name": "example.com", "paused": False, "ssl": "strict", "aop": True}},
-                "services": {WWW: {"zones": [ZONE], "outside": [], "error": ""}},
+                "services": {WWW: {"zones": [ZONE], "outside": [], "error": "", "token": True}},
             },
             AOP: {
                 "zones": {ZONE: {"name": "example.com", "certificates": [pin(600)], "since": ago(days=30), "only": True, "changed": ago(days=29)}},
@@ -182,7 +182,7 @@ def fact(sources, label):
 
 def add_service(sources, name, zones, **settings):
     sources.services[name] = {"USE_CLOUDFLARE": "yes", **settings}
-    sources.caches[STATUS]["services"][name] = {"zones": zones, "outside": [], "error": ""}
+    sources.caches[STATUS]["services"][name] = {"zones": zones, "outside": [], "error": "", "token": True}
     sources.caches[("cf-manage-origin-certs", "origin_cert.pem", name)] = certificate(5000)
 
 
@@ -242,11 +242,20 @@ def name_outside(sources):
 
 
 def no_zone(sources):
-    sources.caches[STATUS]["services"][WWW] = {"zones": [], "outside": [WWW], "error": "No visible Cloudflare zone covers this service."}
+    sources.caches[STATUS]["services"][WWW] = {"zones": [], "outside": [WWW], "error": "No visible Cloudflare zone covers this service.", "token": True}
 
 
 def no_token(sources):
-    sources.caches[STATUS]["services"][WWW] = {"zones": [], "outside": [], "error": "No Cloudflare API token configured."}
+    sources.caches[STATUS]["services"][WWW] = {"zones": [], "outside": [], "error": "No Cloudflare API token configured.", "token": False}
+
+
+def no_permission(sources):
+    sources.caches[STATUS]["services"][WWW] = {"zones": [], "outside": [], "error": "Cloudflare does not let the token list the zones.", "token": True}
+
+
+def nothing_needs_the_zones(sources):
+    sources.service.update(CLOUDFLARE_AOP_SCOPE="global", CLOUDFLARE_EDGE_BAN_RULE="no")
+    sources.zone["aop"] = False
 
 
 def rule_not_created(sources):
@@ -282,6 +291,7 @@ def rule_without_account(sources):
         (name_outside, "Names outside your Cloudflare zones", f"{WWW}: www.example.net", "Zone:Read"),
         (no_zone, "Names outside your Cloudflare zones", WWW, "Zone:Read"),
         (no_token, "Zones could not be read", f"{WWW}: No Cloudflare API token configured.", "CLOUDFLARE_API_TOKEN"),
+        (no_permission, "Zones could not be read", f"{WWW}: Cloudflare does not let the token list the zones.", "Zone:Read"),
         (rule_not_created, "Banned addresses are not blocked at Cloudflare", "example.com", "Zone WAF:Edit"),
         (rule_without_redis, "Banned addresses are not blocked at Cloudflare", "example.com", "USE_REDIS"),
         (rule_without_sync, "Banned addresses are not blocked at Cloudflare", "example.com", "USE_CLOUDFLARE_EDGE_BAN_SYNC"),
@@ -342,7 +352,7 @@ def test_a_rule_is_not_confirmed_by_a_failed_run(sources):
 
 def test_a_situation_shared_by_many_services_is_one_entry(sources):
     for index in range(50):
-        add_service(sources, f"app{index}.example.com", [ZONE])
+        add_service(sources, f"app{index}.example.com", [ZONE], CLOUDFLARE_EDGE_BAN_RULE="yes")
     sources.zone["paused"] = True
     sources.caches[STATUS]["services"]["app7.example.com"]["outside"] = ["example.net"]
     sources.caches[STATUS]["services"]["app9.example.com"]["outside"] = ["example.net", "example.org"]
@@ -351,6 +361,48 @@ def test_a_situation_shared_by_many_services_is_one_entry(sources):
 
     assert paused["subjects"] == ["example.com"]
     assert outside["subjects"] == ["app7.example.com: example.net", "app9.example.com: example.net, example.org"]
+
+
+@pytest.mark.parametrize(
+    "situation, subject",
+    [
+        (no_token, f"{WWW}: No Cloudflare API token configured."),
+        (no_permission, f"{WWW}: Cloudflare does not let the token list the zones."),
+        (no_zone, WWW),
+        (name_outside, f"{WWW}: www.example.net"),
+    ],
+)
+def test_zones_that_nothing_depends_on_are_only_unknown(sources, situation, subject):
+    """The README asks for neither a token nor Zone:Read to those who only want the rest."""
+    nothing_needs_the_zones(sources)
+    situation(sources)
+
+    (unknown,) = page(sources)["list_unknown"]
+
+    assert "Zone:Read" in unknown["title"]
+    assert unknown["subjects"] == [subject]
+    assert row(sources)["zone"]["state"] == "unknown"
+    assert titles(sources) == [] and not row(sources)["attention"]
+
+
+@pytest.mark.parametrize("needed", [{"CLOUDFLARE_AOP_SCOPE": "zone"}, {"CLOUDFLARE_EDGE_BAN_RULE": "yes"}])
+def test_either_feature_depends_on_the_zones(sources, needed):
+    nothing_needs_the_zones(sources)
+    sources.service.update(needed)
+    no_permission(sources)
+    assert titles(sources) == ["Zones could not be read"]
+
+
+def test_only_a_missing_token_explains_a_missing_certificate(sources):
+    nothing_needs_the_zones(sources)
+    no_certificate(sources)
+
+    no_token(sources)
+    assert titles(sources) == []
+    assert "CLOUDFLARE_API_TOKEN" in row(sources)["certificate"]["detail"]
+
+    no_permission(sources)
+    assert titles(sources) == ["No origin certificate"]
 
 
 def test_the_certificate_that_a_missing_token_explains_is_not_listed_twice(sources):

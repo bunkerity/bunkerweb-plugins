@@ -118,8 +118,9 @@ UNKNOWNS = {
     "settings": "Services: their settings could not be read.",
     "jobs": "Jobs: the history of their runs could not be read.",
     "status": "Zones and SSL modes: cf-zone-status, which runs every hour, has left no readable result.",
-    "ssl": "SSL mode: CLOUDFLARE_API_TOKEN needs the permission Zone Settings:Read.",
-    "pulls": "Zone-level Authenticated Origin Pulls: CLOUDFLARE_API_TOKEN needs the permission SSL and Certificates:Read.",
+    "zones": "Zones and SSL modes: reading them takes a valid CLOUDFLARE_API_TOKEN with the permission Zone:Read.",
+    "ssl": "SSL mode: it could not be read. CLOUDFLARE_API_TOKEN may lack the permission Zone Settings:Read.",
+    "pulls": "Zone-level Authenticated Origin Pulls: could not be read. CLOUDFLARE_API_TOKEN may lack the permission SSL and Certificates:Read.",
     "stored_certificate": "Origin certificate: the stored file could not be read.",
     "zone_certificates": "Zone certificates: the result of cf-manage-aop-certs could not be read.",
     "rules": "WAF rules: the result of cf-edge-ban-rule could not be read.",
@@ -165,6 +166,7 @@ def _zone_status(raw):
             "outside": ", ".join(service["outside"]),
             # Without any zone, all its names are outside: the error says the same.
             "error": "" if service["outside"] else str(service["error"]),
+            "token": service["token"],
         }
         for name, service in status["services"].items()
     }
@@ -284,6 +286,10 @@ class Page:
             return None
         return "zone" if settings["CLOUDFLARE_AOP_SCOPE"] == "zone" else "global"
 
+    def needs_zones(self, settings):
+        """Whether something that a service asks for depends on its zones. Otherwise they only tell more about it."""
+        return self.scope(settings) == "zone" or settings["CLOUDFLARE_EDGE_BAN_RULE"] == "yes"
+
     def last_success(self, job):
         """What to show of the last successful run of a job: a word, or a date."""
         if self.jobs is None:
@@ -291,17 +297,17 @@ class Page:
         date = self.jobs.get(job, {}).get("success")
         return _cell("" if date else "No successful run", date=date)
 
-    def zone_cell(self, name):
-        zones = self.zones(name)
+    def zone_cell(self, name, settings):
+        zones, needed = self.zones(name), self.needs_zones(settings)
         if zones is None:
             # The service alone is named when it was added since the last reading.
             return _cell("Unknown", state=self.report("status", *([] if self.status is None else [name])))
         details, state = [], ""
         if error := self.status[name]["error"]:
-            state = self.report("unreadable", f"{name}: {error}")
+            state = self.report("unreadable" if needed else "zones", f"{name}: {error}")
             details.append(error)
         if outside := self.status[name]["outside"]:
-            state = self.report("outside", name if outside == name else f"{name}: {outside}")
+            state = self.report("outside" if needed else "zones", name if outside == name else f"{name}: {outside}")
             details.append(f"Outside your zones: {outside}")
         for zone in zones.values():
             if zone["paused"]:
@@ -334,9 +340,9 @@ class Page:
         if dates is None:
             return _cell("Unknown", state=self.report("stored_certificate", name)), False
         if not dates:
-            # The entry about its unreadable zones says it already.
-            explained = self.status and self.status.get(name, {}).get("error")
-            return _cell("Missing", state="attention" if explained else self.report("no_certificate", name)), False
+            if self.status and not self.status.get(name, {"token": True})["token"]:
+                return _cell("Missing", "The plugin needs CLOUDFLARE_API_TOKEN to create it"), False
+            return _cell("Missing", state=self.report("no_certificate", name)), False
         end, overdue = dates
         day, expired = f"{end:%Y-%m-%d}", end <= self.now
         if overdue < self.now:
@@ -410,7 +416,7 @@ class Page:
     def row(self, name, settings):
         certificate, certified = self.certificate_cell(name, settings)
         cells = {
-            "zone": self.zone_cell(name),
+            "zone": self.zone_cell(name, settings),
             "ssl": self.ssl_cell(name, settings, certified),
             "certificate": certificate,
             "pulls": self.pulls_cell(name, settings),

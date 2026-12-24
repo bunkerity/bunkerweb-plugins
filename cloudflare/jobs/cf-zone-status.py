@@ -45,22 +45,33 @@ def snapshot():
     zones, by_service = {}, {}
     missing_permissions = set()
     status = 0
+
+    def missing(permission, what):
+        """No failure: who does without what depends on it has no reason to grant it."""
+        if permission not in missing_permissions:
+            LOGGER.info(f"Reading {what} takes a valid token with the optional permission {permission}")
+            missing_permissions.add(permission)
+
     for service in services():
         if setting(service, "USE_CLOUDFLARE", "no") != "yes":
             continue
-        entry = by_service[service] = {"zones": [], "outside": [], "error": ""}
+        entry = by_service[service] = {"zones": [], "outside": [], "error": "", "token": True}
         try:
             token = service_token(service)
             if not token:
-                entry["error"] = "No Cloudflare API token configured."
+                entry |= {"error": "No Cloudflare API token configured.", "token": False}
                 continue
             visible = api.zones(token)
         except APIConnectionError:
             raise
         except Exception as error:
-            report_error(f"Cloudflare zones for {service}", error)
-            entry["error"] = "Could not read the Cloudflare zones."
-            status = 2
+            if getattr(error, "status_code", None) == 403:
+                missing("Zone:Read", "the zones")
+                entry["error"] = "Cloudflare does not let the token list the zones."
+            else:
+                report_error(f"Cloudflare zones for {service}", error)
+                entry["error"] = "Could not read the Cloudflare zones."
+                status = 2
             continue
         try:
             matches = api.service_zones(service, token)
@@ -80,12 +91,11 @@ def snapshot():
                 except APIConnectionError:
                     raise
                 except Exception as error:
-                    if getattr(error, "status_code", None) != 403:
+                    if getattr(error, "status_code", None) == 403:
+                        missing(permission, field.upper())
+                    else:
                         report_error(f"{field.upper()} for {name}", error)
                         status = 2
-                    elif permission not in missing_permissions:
-                        LOGGER.info(f"Reading {field.upper()} requires the optional permission {permission}")
-                        missing_permissions.add(permission)
     return {"zones": zones, "services": by_service}, status
 
 

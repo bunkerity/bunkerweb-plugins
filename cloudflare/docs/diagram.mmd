@@ -1,6 +1,6 @@
 flowchart TD
     accTitle: BunkerWeb Cloudflare plugin
-    accDescr: A visitor reaches Cloudflare's edge, which proxies to BunkerWeb. BunkerWeb restores the real client IP from CF-Connecting-IP, optionally denies any connection not coming from a Cloudflare IP and optionally verifies Cloudflare's Authenticated Origin Pull client certificate before forwarding to the upstream. Cloudflare's IP ranges and the origin-pull CA are shipped with the plugin and used until the first download. The BunkerWeb scheduler runs jobs that refresh both, manage Origin CA certificates, set up the client certificate of your own zone, push BunkerWeb bans to a Cloudflare edge IP List and keep the WAF rule that blocks them.
+    accDescr: A visitor reaches Cloudflare's edge, which proxies to BunkerWeb. BunkerWeb restores the real client IP from CF-Connecting-IP, optionally denies any connection not coming from a Cloudflare IP and optionally verifies Cloudflare's Authenticated Origin Pull client certificate before forwarding to the upstream. Cloudflare's IP ranges and the origin-pull CA are shipped with the plugin and used until the first download. The BunkerWeb scheduler runs jobs that refresh both, manage Origin CA certificates, set up the client certificate of your own zone, push BunkerWeb bans to a Cloudflare edge IP List, keep the WAF rule that blocks them and read the state of your zones. A status page in the web UI shows that state, what the other jobs did and the recent failures.
 
     visitor([Visitor])
     edge[[Cloudflare edge]]
@@ -24,9 +24,11 @@ flowchart TD
         zone["cf-manage-aop-certs"]
         ban["cf-edge-ban-sync"]
         rule["cf-edge-ban-rule"]
+        status["cf-zone-status"]
     end
     cfapi[[Cloudflare API]]
     shipped["Shipped with the plugin<br/>(IP ranges + origin-pull CA)"]
+    page["Status page<br/>(web UI)"]
 
     visitor -->|request| edge
     edge -->|"CF IP + CF-Connecting-IP"| realip
@@ -43,6 +45,9 @@ flowchart TD
     zone -.->|upload the client certificate| cfapi
     ban -.->|push ban changes to IP List| cfapi
     rule -.->|WAF rule on the IP List| cfapi
+    status -.->|read the state of your zones| cfapi
+    status -.->|state of your zones| page
+    verdict -.->|recent failures| page
 
     classDef ok fill:#eafaf0,stroke:#27ae60,color:#14532d;
     classDef deny fill:#fdecea,stroke:#e74c3c,color:#7f1d1d;
@@ -51,4 +56,4 @@ flowchart TD
     class allow,upstream ok;
     class deny deny;
     class edge,cfapi cf;
-    class visitor,realip,verdict,ip,cert,aop,zone,ban,rule,shipped app;
+    class visitor,realip,verdict,ip,cert,aop,zone,ban,rule,status,shipped,page app;

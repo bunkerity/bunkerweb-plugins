@@ -10,12 +10,12 @@ SDK is pointed here via CLOUDFLARE_API_URL):
   GET    /certificates/<id>    -> the stored cert
   DELETE /certificates/<id>    -> revoke
   GET    /aop-ca.pem           -> the mock CA in PEM (Authenticated Origin Pull CA)
-  /zones, /accounts            -> zone AOP and custom rules, see `zone_api`; IP lists, see `lists_api`
+  /zones, /accounts            -> SSL mode, zone AOP and custom rules, see `zone_api`; IP lists, see `lists_api`
   GET    /__ctl?<name>=<value> -> test-only control, see `ctl`
   GET    /__edge               -> test-only: the custom rules in order, then the listed addresses
 
 Everything else answers 404 on purpose, /user/tokens/verify included: an account token is
-refused by it. Issuing a certificate doesn't require /zones either, which the test checks.
+refused by it.
 
 It also leaves client certificates in /certs for the test to present: client.pem, signed by the
 mock CA the way Cloudflare's own is by the real one, rogue.pem, signed by another CA, and for
@@ -44,6 +44,7 @@ ctl = {
     "aop": "ok",  # ko: the CA can't be downloaded
     "create": "ok",  # ko: no certificate can be issued
     "days": "3650",  # what is left to live for the certificates issued from now on
+    "ssl": "ok",  # ko: the token lacks the permission to read the SSL mode of the zones
 }
 
 
@@ -93,9 +94,16 @@ def make_rule(action, expression, **rule):
 # set up zone AOP two years ago, and there is no custom rule, hence no ruleset to hold them.
 _certificate, _marker, _key = client_pem(*make_ca("BunkerWeb Authenticated Origin Pulls CA"), days=10).decode().partition("-----BEGIN PRIVATE KEY")
 _zones = {
-    "zone-com": {"name": "example.com", "enabled": False, "certificates": [], "rules": [make_rule("managed_challenge", "ip.src in $bunkerweb_bans")]},
+    "zone-com": {
+        "name": "example.com",
+        "ssl": "full",
+        "enabled": False,
+        "certificates": [],
+        "rules": [make_rule("managed_challenge", "ip.src in $bunkerweb_bans")],
+    },
     "zone-org": {
         "name": "example.org",
+        "ssl": "strict",
         "enabled": True,
         "certificates": [{"id": "old", "status": "active", "certificate": _certificate, "private_key": _marker + _key}],
         "rules": None,
@@ -131,6 +139,10 @@ def ruleset(zone):
 
 def zone_api(zone, body, *route):
     match route:
+        case "GET", "settings", "ssl":
+            if ctl["ssl"] != "ok":
+                raise PermissionError
+            return {"id": "ssl", "value": zone["ssl"], "editable": True}
         case "GET", "origin_tls_client_auth":
             return zone["certificates"]
         case "POST", "origin_tls_client_auth":
@@ -223,6 +235,8 @@ class Handler(BaseHTTPRequestHandler):
                     result = lists_api(body, self.command, *path)
         except ValueError:
             return self._error(400)
+        except PermissionError:
+            return self._error(403)
         return self._error(404) if result is None else self._send(200, envelope(result))
 
     def do_GET(self):

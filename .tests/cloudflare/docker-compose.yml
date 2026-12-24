@@ -41,7 +41,7 @@ services:
       - CLOUDFLARE_AUTO_REAL_IP=yes
       - CLOUDFLARE_REAL_IP_HEADER=CF-Connecting-IP
       # --- cloudflare: origin CA certs (mock CF API) ---
-      - CLOUDFLARE_API_TOKEN=dummy-token
+      - CLOUDFLARE_API_TOKEN=${MOCK_TOKEN-dummy-token}
       - CLOUDFLARE_MANAGE_ORIGIN_CERTS=yes
       - CLOUDFLARE_API_URL=http://cf-api-mock:8080
       - CLOUDFLARE_ORIGIN_CERT_TYPE=rsa
@@ -55,6 +55,8 @@ services:
       - aop.example.com_CLOUDFLARE_AOP_MODE=enforce
       - aop.example.com_CLOUDFLARE_DENY_NON_TRUSTED_IPS=no
       - aop.example.com_AUTO_REDIRECT_HTTP_TO_HTTPS=no
+      # Otherwise NGINX answers 400 past a hundred headers, before the plugin can hide the last ones.
+      - MAX_HEADERS=200
       # --- third service: TCP, where the deny is all there is ---
       - tcp.example.com_SERVER_TYPE=stream
       - tcp.example.com_LISTEN_STREAM_PORT=1234

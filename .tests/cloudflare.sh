@@ -158,7 +158,7 @@ expect "ip= cf= jwt=" "TCP: a Cloudflare-range client gets in" cf-client "$tcp"
 
 echo "ℹ️ Testing Authenticated Origin Pulls ..."
 expect 403 "enforce: plain HTTP is denied" cf-client http://aop.example.com:8080/
-expect 403 "enforce: HTTPS without a client certificate is denied" cf-client "$aop"
+expect 403 "enforce: HTTPS without a client certificate is denied" cf-client "${visitor[@]}" "$aop"
 expect 403 "enforce: a certificate signed by another CA is denied" cf-client --cert /certs/rogue.pem "$aop"
 expect "ip=173.245.48.2 cf= jwt=" "enforce: a certificate signed by the loaded CA is accepted" cf-client --cert /certs/client.pem "$aop"
 expect "ip=173.245.48.2 cf= jwt=" "log: a certificate signed by another CA is accepted" cf-client --cert /certs/rogue.pem "$www"
@@ -168,12 +168,20 @@ echo "ℹ️ Testing which Cloudflare headers reach the application ..."
 headers=(--cert /certs/client.pem "${visitor[@]}" -H "Cf-Access-Jwt-Assertion: token")
 expect "ip=203.0.113.50 cf=203.0.113.50 jwt=token" "Cloudflare headers from a Cloudflare range reach the application" cf-client "${headers[@]}" "$aop"
 expect "ip=192.0.2.10 cf= jwt=" "Cloudflare headers from anywhere else don't" evil-client "${headers[@]}" "$aop"
+# Lua only reads the first hundred headers of a request, unless it asks for all of them.
+flood=()
+for i in $(seq 120) ; do
+	flood+=(-H "X-Flood-$i: $i")
+done
+expect "ip=192.0.2.10 cf= jwt=" "not even behind 120 other headers" evil-client "${flood[@]}" "${headers[@]}" "$aop"
 
-zone_calls() {
-	docker compose logs cf-api-mock 2>/dev/null | grep -c "MOCK [A-Z]* /zones"
+# How many requests the mock API got: calls <regex for the method and the path>
+calls() {
+	docker compose logs cf-api-mock 2>/dev/null | grep -cE "MOCK $1"
 }
-[ "$(zone_calls)" -eq 0 ] || fail "the plugin looked at the zones while zone AOP and the edge ban rule are off"
-echo "✅ The zones are left alone as long as zone AOP and the edge ban rule are off"
+changes="(POST|PUT|DELETE) /zones"
+[ "$(calls "$changes")" -eq 0 ] || fail "the plugin changed a zone while zone AOP and the edge ban rule are off"
+echo "✅ The zones are only read as long as zone AOP and the edge ban rule are off"
 
 # Start the scheduler again on the same database, with the settings exported just before. It runs all its jobs
 # once, then says that it is ready.
@@ -243,6 +251,51 @@ expect_uploads() {
 	echo "✅ $1"
 }
 
+ctl() {
+	docker compose exec -T cfips-mock wget -qO /dev/null "http://cf-api-mock:8080/__ctl?$1" || fail "could not control the mock CF API"
+}
+
+# What the status page reads, or shows: expect_status <what it proves> <zones|bans|failures|page> [line...], see
+# status.py. The workers only share their metrics every 5 seconds.
+expect_status() {
+	local got retry=0
+	until got="$(docker compose exec -T -e LOG_LEVEL=error bw-scheduler python3 - "$2" <status.py)"
+		[ "$got" = "$(printf '%s\n' "${@:3}")" ] ; do
+		retry=$((retry + 1))
+		[ $retry -lt 30 ] || fail "$1: got '$got'"
+		sleep 1
+	done
+	echo "✅ $1"
+}
+
+echo "ℹ️ Testing what the status page reads, and what it shows ..."
+expect_status "the zones are stored with their SSL mode and their zone AOP" zones "example.com ssl=full aop=False" "example.org ssl=strict aop=True"
+expect_status "the instance keeps who failed which check, where, and whether it was denied" failures \
+	"trust www.example.com 192.0.2.10 denied=True" \
+	"aop aop.example.com 173.245.48.2 denied=True" \
+	"aop www.example.com 173.245.48.2 denied=False" \
+	"aop www.example.com 192.0.2.10 denied=False"
+end="$(handshake www.example.com | docker compose exec -T bw-scheduler openssl x509 -noout -enddate -dateopt iso_8601)" || fail "could not read the expiry date of the served certificate"
+end="${end#*=}"
+end="${end% *}"
+expect_status "the page shows them, with the expiry date of the served certificate and what needs attention" page \
+	"aop.example.com | example.com | Full | $end | Enforced | Accepted | Off" \
+	"tcp.example.com | example.com | Full | $end | Log only | Refused | Off" \
+	"www.example.com | example.com | Full | $end | Log only | Refused | Off" \
+	"www.example.org | example.org | Full (strict) | $end | Log only | Refused | Off" \
+	"aop.example.com | 173.245.48.2 | Client certificate | Refused" \
+	"www.example.com | 173.245.48.2 | Client certificate | Logged only" \
+	"www.example.com | 192.0.2.10 | Client certificate | Logged only" \
+	"www.example.com | 192.0.2.10 | Origin address | Refused" \
+	"Zone-level Authenticated Origin Pulls still on: example.org (unknown certificate)" \
+	"Cloudflare does not verify the origin certificate: example.com"
+ctl "ssl=ko"
+replay hours
+expect_status "without the permission to read it, the SSL mode is unknown and the pass succeeds" zones "example.com ssl=None aop=False" "example.org ssl=None aop=True"
+docker compose logs bw-scheduler 2>/dev/null | grep -F "the optional permission Zone Settings:Read" >/dev/null || fail "the log does not name the missing permission"
+echo "✅ The log names the missing permission"
+ctl "ssl=ok"
+
 echo "ℹ️ Turning on zone AOP, the edge ban sync and its rule ..."
 org=https://www.example.org:8443/
 accepted="ip=173.245.48.2 cf= jwt="
@@ -259,9 +312,11 @@ expect_edge "the rule is the last one of each zone, for the server names of Bunk
 out="$(docker compose exec -T bw-scheduler bwcli ban 1.2.3.4 -exp 3600 2>&1)" || fail "bwcli ban failed: $out"
 replay minutes
 expect_edge "a ban reaches the list" "${rules[@]}" "bunkerweb_bans 1.2.3.4"
+expect_status "the status page counts it" bans "bunkerweb_bans 1"
 out="$(docker compose exec -T bw-scheduler bwcli unban 1.2.3.4 2>&1)" || fail "bwcli unban failed: $out"
 replay minutes
 expect_edge "an unban takes it out of the list" "${rules[@]}"
+expect_status "the status page no longer counts it" bans "bunkerweb_bans 0"
 
 echo "ℹ️ Hourly passes: from the shared certificate to the one of the zone ..."
 replay hours
@@ -277,6 +332,7 @@ replay hours
 wait_for "the pass after an outage should deliver again: the shared certificate still gets in" presents client 403 "$aop"
 echo "✅ The next pass delivers again, and the shared certificate is refused"
 expect "$accepted" "the certificate of the zone gets in" cf-client --cert /certs/example.com.pem "$aop"
+expect_status "the zones are stored again: zone AOP is now on for example.com" zones "example.com ssl=full aop=True" "example.org ssl=strict aop=True"
 for name in aop.example.com www.example.com ; do
 	handshake "$name" | grep -F "No client certificate CA names sent" >/dev/null || fail "$name names a CA, while Cloudflare has to present a certificate signed by another"
 done
@@ -311,14 +367,22 @@ docker compose exec -T cf-client grep -vxE "example\.(com|org) (200 403|over)" /
 echo "✅ At no time was Cloudflare refused, nor a certificate signed by another CA accepted"
 
 unset AOP_MODE AOP_SCOPE EDGE_BAN_SYNC EDGE_BAN_RULE
-calls_before="$(zone_calls)"
+
+echo "ℹ️ Without any API token ..."
+api="[A-Z]+ /(zones|accounts|certificates)"
+calls_before="$(calls "$api")"
+export MOCK_TOKEN=
+apply_settings
+no_token="No Cloudflare API token configured."
+expect_status "each service says why its zone is unknown" zones "aop.example.com: $no_token" "tcp.example.com: $no_token" "www.example.com: $no_token" "www.example.org: $no_token"
+[ "$(calls "$api")" = "$calls_before" ] || fail "the plugin called the API without a token"
+echo "✅ The API was not called"
+unset MOCK_TOKEN
+changes_before="$(calls "$changes")"
 
 # From here on BunkerWeb and the scheduler start again from nothing, no database and no cache, while
 # the mock account keeps the certificates issued above. The plugin no longer knows them: they stand
 # for certificates that somebody else made for the same names.
-ctl() {
-	docker compose exec -T cfips-mock wget -qO /dev/null "http://cf-api-mock:8080/__ctl?$1" || fail "could not control the mock CF API"
-}
 echo "ℹ️ Starting from scratch while the IP lists and the AOP CA can't be downloaded ..."
 docker compose exec -T cfips-mock touch /tmp/down || fail "could not take the IP lists down"
 ctl "aop=ko&days=10"
@@ -370,8 +434,8 @@ echo "✅ The new certificate is served"
 daily_pass
 docker compose logs cf-api-mock 2>/dev/null | grep -F "MOCK DELETE /certificates" && fail "the plugin revoked a certificate it had not issued, or had only just replaced"
 echo "✅ No certificate was revoked, neither the ones of somebody else nor the one just replaced"
-[ "$(zone_calls)" = "$calls_before" ] || fail "the plugin looked at the zones although zone AOP and the edge ban rule are off again"
-echo "✅ The zones were left alone since"
+[ "$(calls "$changes")" = "$changes_before" ] || fail "the plugin changed a zone although zone AOP and the edge ban rule are off again"
+echo "✅ The zones were only read since"
 
 echo "ℹ️ The same names without multisite, as in the first example of the README ..."
 MULTISITE=no docker compose up -d bw-scheduler || fail "docker compose up failed"

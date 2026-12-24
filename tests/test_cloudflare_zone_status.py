@@ -36,8 +36,8 @@ def test_shared_zone_is_read_once_per_run_and_only_changes_are_written(job, capl
     assert job.status() == {
         "zones": {"zone": {"name": "example.com", "paused": True, "ssl": "strict", "aop": False}},
         "services": {
-            SERVICE: {"zones": ["zone"], "outside": [], "error": ""},
-            "example.com": {"zones": ["zone"], "outside": ["local.test"], "error": ""},
+            SERVICE: {"zones": ["zone"], "outside": [], "error": "", "token": True},
+            "example.com": {"zones": ["zone"], "outside": ["local.test"], "error": "", "token": True},
         },
     }
     job.client.zones.list.assert_called_once_with(status="active", per_page=50)
@@ -72,7 +72,7 @@ def test_only_the_services_with_a_token_query_their_own_zones(job):
 def test_no_token_or_no_enabled_service_makes_no_api_call(job):
     assert job.run(SCRIPT, CLOUDFLARE_API_TOKEN="") == 0
     service = job.status()["services"][SERVICE]
-    assert service["error"] and not service["zones"] and not service["outside"]
+    assert service["error"] and not service["zones"] and not service["outside"] and not service["token"]
     assert job.run(SCRIPT, USE_CLOUDFLARE="no") == 0
     job.factory.assert_not_called()
 
@@ -95,7 +95,7 @@ def test_an_unreadable_token_file_does_not_hide_the_other_services(job, tmp_path
 
 
 def test_unreadable_zones_are_reported_without_disclosing_the_response_and_other_tokens_still_work(job, caplog):
-    job.client.zones.list.side_effect = [APIError(403, "raw body dummy-token"), job.client.zones.list.return_value]
+    job.client.zones.list.side_effect = [APIError(500, "raw body dummy-token"), job.client.zones.list.return_value]
     assert job.run(SCRIPT, MULTISITE="yes", SERVER_NAME=f"one two {SERVICE}", **{f"{SERVICE}_CLOUDFLARE_API_TOKEN": "other-token"}) == 2
     assert job.client.zones.list.call_count == 2
     services = job.status()["services"]
@@ -104,6 +104,16 @@ def test_unreadable_zones_are_reported_without_disclosing_the_response_and_other
     assert any(record.levelno == logging.ERROR for record in caplog.records)
     for secret in ("raw body", "dummy-token", "other-token"):
         assert secret not in caplog.text and secret.encode() not in job.cache.get_cache(STATE)
+
+
+def test_a_token_that_may_not_list_the_zones_is_no_failure(job, caplog):
+    """Cloudflare answers 403 to a token without Zone:Read, which issuing origin certificates does not take."""
+    job.client.zones.list.side_effect = APIError(403, "raw body dummy-token")
+    assert job.run(SCRIPT, MULTISITE="yes", SERVER_NAME=f"one {SERVICE}") == 0
+    assert all(service["error"] and service["token"] for service in job.status()["services"].values())
+    assert [record.levelno for record in caplog.records if "Zone:Read" in record.message] == [logging.INFO]
+    assert not any(record.levelno >= logging.ERROR for record in caplog.records)
+    assert "dummy-token" not in caplog.text
 
 
 @pytest.mark.parametrize("field, permission", [("ssl", "Zone Settings:Read"), ("aop", "SSL and Certificates:Read")])
