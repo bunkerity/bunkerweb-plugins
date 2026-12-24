@@ -1,6 +1,264 @@
 #!/usr/bin/env python3
-"""Placeholder: declared in plugin.json, written by the next commit."""
+"""Deliver zone client certificates to the origins before Cloudflare can present them."""
 
-from sys import exit as sys_exit
+from base64 import b64decode
+from datetime import datetime, timedelta, timezone
+from json import dumps, loads
+from os import getenv, sep
+from os.path import dirname, join
+from pathlib import Path
+from sys import exit as sys_exit, path as sys_path
+from time import time
 
-sys_exit(0)
+for deps_path in (dirname(__file__), *(join(sep, "usr", "share", "bunkerweb", *paths) for paths in (("deps", "python"), ("utils",), ("db",)))):
+    if deps_path not in sys_path:
+        sys_path.append(deps_path)
+
+import cloudflare  # type: ignore
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from cache_restore import checked_cache_path, write_atomic  # type: ignore
+from jobs import Job  # type: ignore
+from logger import setup_logger  # type: ignore
+
+from cloudflare_client import CloudflareAPI, server_names, service_token, services, setting  # type: ignore
+from cloudflare_helpers import delivery_status  # type: ignore
+
+LOGGER = setup_logger("CLOUDFLARE.MANAGE-AOP-CERTS", getenv("LOG_LEVEL", "INFO"))
+STATE = "aop_zones.json"
+PENDING_MARKER = "pending_delivery"
+KEY_DIR = Path("/var/tmp/bunkerweb/cloudflare")
+ISSUER = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "BunkerWeb Authenticated Origin Pulls CA")])
+PEM = serialization.Encoding.PEM
+NOW = datetime.fromtimestamp(time(), timezone.utc)
+
+
+def pin(cert):
+    return "".join(cert.public_bytes(PEM).decode().split())
+
+
+def private_pem(key):
+    return key.private_bytes(PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+
+
+def staged_pair(path, name):
+    if path.is_file():
+        data = path.read_bytes()
+        try:
+            cert = x509.load_pem_x509_certificate(data)
+            key = serialization.load_pem_private_key(data, password=None)
+            if cert.not_valid_after_utc > NOW and cert.public_key() == key.public_key():
+                return cert, key
+        except ValueError:
+            LOGGER.warning(f"Lost the staged AOP key for {name}, generating a new pair")
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, name[:64])]))
+        .issuer_name(ISSUER)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(NOW)
+        .not_valid_after(NOW + timedelta(days=730))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .sign(rsa.generate_private_key(public_exponent=65537, key_size=2048), hashes.SHA256())
+    )
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.parent.chmod(0o700)
+    write_atomic(path, cert.public_bytes(PEM) + private_pem(key))
+    path.chmod(0o600)
+    LOGGER.info(f"Generated an AOP certificate for {name}, waiting for delivery before upload")
+    return cert, key
+
+
+def manage_zone(client, zone_id, name, previous, pending):
+    api = client.origin_tls_client_auth
+    records = api.zone_certificates.list(zone_id=zone_id)
+    enabled = api.settings.get(zone_id=zone_id).enabled
+    if not isinstance(enabled, bool):
+        raise ValueError("Missing AOP setting")
+    certificates = set()
+    active = timed_out = False
+    renew = True
+    for record in records:
+        if record.status in ("deleted", "pending_deletion"):
+            continue
+        cert = x509.load_pem_x509_certificate(record.certificate.encode())
+        if cert.not_valid_after_utc <= NOW:
+            continue
+        certificates.add(pin(cert))
+        active |= record.status == "active"
+        timed_out |= record.status == "deployment_timed_out"
+        expiring = cert.not_valid_after_utc - NOW < timedelta(days=30)
+        if cert.issuer != ISSUER and expiring:
+            LOGGER.warning(f"Your AOP certificate for {name} expires on {cert.not_valid_after_utc}, renew it in Cloudflare")
+        renew &= cert.issuer == ISSUER and expiring
+
+    if timed_out:
+        LOGGER.error(f"AOP certificate for {name} is in deployment_timed_out, check its deployment in Cloudflare")
+    delivered = set(previous.get("certificates", ())) if not pending else set()
+    path = checked_cache_path(KEY_DIR, f"aop-{zone_id}.pem")
+    if renew and not timed_out:
+        cert, key = staged_pair(path, name)
+        staged = pin(cert)
+        if staged in certificates:
+            path.unlink()
+        elif staged in delivered and (not certificates or NOW - datetime.fromisoformat(previous.get("changed", NOW.isoformat())) >= timedelta(days=1)):
+            # A lost response must be reconciled by listing certificates before retrying this POST.
+            uploads = client.with_options(max_retries=0).origin_tls_client_auth.zone_certificates
+            created = uploads.create(zone_id=zone_id, certificate=cert.public_bytes(PEM).decode(), private_key=private_pem(key).decode())
+            if not created or not created.id:
+                raise ValueError("Missing AOP certificate ID")
+            path.unlink()
+            LOGGER.info(f"Uploaded the AOP certificate for {name}")
+        certificates.add(staged)
+    elif path.is_file():
+        # A previous upload may have succeeded despite a lost response, or the owner supplied a certificate.
+        path.unlink()
+        LOGGER.info(f"Cloudflare already has an AOP certificate for {name}, removed the staged key")
+    # Wait for Cloudflare to list the new certificate on a subsequent run.
+    if not enabled and not renew and not timed_out and certificates <= delivered:
+        if not api.settings.update(zone_id=zone_id, enabled=True).enabled:
+            raise ValueError("AOP was not enabled")
+        LOGGER.info(f"Enabled zone AOP for {name}")
+
+    zone = {"name": name, "certificates": sorted(certificates), "only": False}
+    if enabled and active:
+        if "since" not in previous:
+            LOGGER.info(f"Zone AOP is active for {name}, allowing 25 hours for TLS sessions to expire")
+        zone["since"] = previous.get("since", NOW.isoformat())
+        zone["only"] = NOW - datetime.fromisoformat(zone["since"]) >= timedelta(hours=25)
+        if zone["only"] and not previous.get("only"):
+            LOGGER.info(f"Zone AOP for {name} is ready to reject the shared certificate")
+    elif "since" in previous:
+        LOGGER.warning(f"Zone AOP for {name} is no longer active, accepting the shared certificate again")
+    return zone, timed_out
+
+
+def report_error(name, error):
+    # SDK exceptions can contain the entire response, including private_key.
+    code = getattr(error, "status_code", None)
+    reason = f"HTTP {code}" if isinstance(code, int) else type(error).__name__
+    LOGGER.error(f"Failed to manage zone AOP for {name}: {reason}")
+
+
+def reconcile(previous, pending):
+    zones, by_service = {}, {}
+    failed, managed = set(), set()
+    status = 0
+    for service in services():
+        if (
+            setting(service, "USE_CLOUDFLARE", "no") != "yes"
+            or setting(service, "CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "no") != "yes"
+            or setting(service, "CLOUDFLARE_AOP_SCOPE", "global") != "zone"
+            or setting(service, "USE_MTLS", "no") == "yes"
+        ):
+            continue
+        managed.add(service)
+        try:
+            token = service_token(service)
+            if not token:
+                LOGGER.error(f"No API token for zone AOP on {service}")
+                continue
+            visible = API.zones(token)
+            try:
+                matches = API.service_zones(service, token)
+            except ValueError:
+                matches = {}
+            missing = set(server_names(service)).difference(*matches.values())
+            for name in sorted(missing):
+                LOGGER.warning(f"No visible zone covers {name}, keeping the shared AOP certificate for {service}")
+            for zone_id in matches:
+                if zone_id in zones or zone_id in failed:
+                    continue
+                name = visible[zone_id]
+                try:
+                    zones[zone_id], timed_out = manage_zone(API.client(token), zone_id, name, previous["zones"].get(zone_id, {}), pending)
+                    if timed_out:
+                        status = 2
+                except cloudflare.APIConnectionError:
+                    raise
+                except Exception as error:
+                    report_error(name, error)
+                    failed.add(zone_id)
+            if failed.isdisjoint(matches):
+                by_service[service] = {"zones": sorted(matches), "only": not missing and all(zones[z]["only"] for z in matches)}
+        except Exception as error:
+            report_error(service, error)
+            if isinstance(error, cloudflare.APIConnectionError):
+                # Another timeout would delay publication for every plugin.
+                return {"zones": previous["zones"] | zones, "services": previous["services"] | by_service}, 2
+
+    # Keep the last complete policy if any of the service's zones could not be read.
+    preserve = set()
+    for service in managed - by_service.keys():
+        status = 2
+        if service in previous["services"]:
+            by_service[service] = previous["services"][service]
+            preserve.update(by_service[service]["zones"])
+
+    previously_managed = {zone_id for service in previous["services"].values() for zone_id in service["zones"]}
+    for zone_id, old in previous["zones"].items():
+        if zone_id in zones:
+            continue
+        if zone_id in preserve or zone_id in failed:
+            zones[zone_id] = old.copy()
+            continue
+        # Cloudflare still presents these to the whole zone after a return to global scope.
+        checked_cache_path(KEY_DIR, f"aop-{zone_id}.pem").unlink(missing_ok=True)
+        remaining = {}
+        for value in old["certificates"]:
+            der = b64decode(value.removeprefix("-----BEGINCERTIFICATE-----").removesuffix("-----ENDCERTIFICATE-----"))
+            expiry = x509.load_der_x509_certificate(der).not_valid_after_utc
+            if expiry > NOW:
+                remaining[value] = expiry
+        if remaining:
+            expiry = min(remaining.values())
+            if zone_id in previously_managed or expiry - NOW <= timedelta(days=30):
+                LOGGER.warning(
+                    f"An unmanaged AOP certificate for {old['name']} expires on {expiry}. To avoid HTTP 400, disable zone AOP in the Cloudflare dashboard before then."
+                )
+            zones[zone_id] = {"name": old["name"], "certificates": list(remaining), "only": False}
+    return {"zones": zones, "services": by_service}, status
+
+
+status = 0
+cached_any = False
+try:
+    JOB = Job(LOGGER, __file__)
+    if not JOB.restore_ok:
+        raise RuntimeError("Cannot manage AOP certificates after a failed cache restore")
+    API = CloudflareAPI()
+    cached = JOB.get_cache(STATE)
+    previous = loads(cached) if cached is not None else {"zones": {}, "services": {}}
+    pending = JOB.get_cache(PENDING_MARKER) is not None
+    state, status = reconcile(previous, pending)
+    # A scheduler publication reaches only the instances online at that instant.
+    redeliver = False
+    for zone_id, zone in state["zones"].items():
+        old = previous["zones"].get(zone_id, {})
+        changed = old.get("changed")
+        if not changed or zone["certificates"] != old["certificates"] or zone["only"] != old["only"]:
+            changed = NOW.isoformat()
+        zone["changed"] = changed
+        redeliver |= NOW - datetime.fromisoformat(changed) < timedelta(days=2)
+    if state != previous:
+        ok, message = JOB.cache_file(STATE, dumps(state).encode())
+        if not ok:
+            raise RuntimeError(f"Could not cache the AOP zones: {message}")
+        cached_any = True
+    status, keep_marker = delivery_status(status, cached_any, pending)
+    if keep_marker or redeliver:
+        status = 3 if status >= 2 else 1
+    if keep_marker != pending:
+        ok, message = JOB.cache_file(PENDING_MARKER, b"1") if keep_marker else JOB.del_cache(PENDING_MARKER)
+        if not ok:
+            raise RuntimeError(f"Could not update the pending delivery marker: {message}")
+except Exception as error:
+    LOGGER.error(f"Failed to manage the AOP certificate cache: {error}")
+    status = 3 if cached_any or status in (1, 3) else 2
+
+sys_exit(status)

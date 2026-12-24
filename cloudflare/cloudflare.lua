@@ -1,3 +1,4 @@
+local cjson = require("cjson")
 local class = require("middleclass")
 local cloudflare_helpers = require("cloudflare.cloudflare_helpers")
 local ipmatcher = require("resty.ipmatcher")
@@ -26,6 +27,7 @@ local get_multiple_variables = utils.get_multiple_variables
 local has_variable = utils.has_variable
 local read_files = utils.read_files
 local ipmatcher_new = ipmatcher.new
+local aop_allowed = cloudflare_helpers.aop_allowed
 local match_trusted = cloudflare_helpers.match_trusted
 local classify_cache = cloudflare_helpers.classify_cache
 local parse_additional = cloudflare_helpers.parse_additional
@@ -139,6 +141,22 @@ function cloudflare:init()
 		return self:ret(false, "can't store cloudflare trusted IPs list into datastore : " .. err)
 	end
 	self.logger:log(INFO, "successfully loaded " .. tostring(#trusted_ips.ipv4 + #trusted_ips.ipv6) .. " IP/network")
+
+	local file, message, errno = open("/var/cache/bunkerweb/cloudflare/aop_zones.json", "r")
+	if file then
+		ok, data = pcall(cjson.decode, file:read("*a"))
+		file:close()
+		if not ok or type(data) ~= "table" or type(data.zones) ~= "table" or type(data.services) ~= "table" then
+			self.logger:log(ERR, "invalid Cloudflare AOP zone cache")
+		else
+			ok, err = self.datastore:set("plugin_cloudflare_aop_zones", data, nil, true)
+			if not ok then
+				self.logger:log(ERR, "can't store Cloudflare AOP zones into datastore : " .. err)
+			end
+		end
+	elseif errno ~= ENOENT then
+		self.logger:log(ERR, "can't read Cloudflare AOP zones : " .. message)
+	end
 
 	-- Load the origin certificates written by cf-manage-origin-certs.py
 	local multisite
@@ -275,12 +293,17 @@ function cloudflare:access()
 		and (get_variable("USE_MTLS", true, self.ctx)) ~= "yes"
 	then
 		local verify = var.ssl_client_verify
-		if verify ~= "SUCCESS" then
+		local state = self.datastore:get("plugin_cloudflare_aop_zones", true)
+		local cert = state and var.ssl_client_raw_cert
+		if not aop_allowed(self.variables["CLOUDFLARE_AOP_SCOPE"], state, var.server_name, verify, cert) then
 			-- The variable has no value over plain HTTP, which can't carry a certificate at all:
 			-- letting it through would make port 80 a way around the check.
 			local reason = "connection did not present a valid Cloudflare client certificate ("
 				.. (verify and "ssl_client_verify=" .. verify or "plain HTTP")
 				.. ")"
+			if verify == "SUCCESS" then
+				reason = "the shared Cloudflare client certificate is no longer accepted for this service"
+			end
 			self:set_metric("counters", "failed_cloudflare_aop", 1)
 			if self.variables["CLOUDFLARE_AOP_MODE"] == "enforce" then
 				return self:ret(true, reason, get_deny_status())

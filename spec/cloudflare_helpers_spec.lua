@@ -3,6 +3,46 @@ local fake = require("spec/helpers/fake_ipmatcher")
 local helpers = require("cloudflare/cloudflare_helpers")
 
 describe("cloudflare helpers", function()
+	describe("aop_allowed", function()
+		local state = {
+			zones = {
+				a = { certificates = { "old", "new" } },
+				b = { certificates = { "second" } },
+				c = { certificates = { "other" } },
+			},
+			services = {
+				ready = { zones = { "a", "b" }, only = true },
+				waiting = { zones = { "a", "b" }, only = false },
+				missing = { zones = {}, only = false },
+			},
+		}
+		local failed = "FAILED:unable to verify the first certificate"
+		for _, scope in ipairs({ "global", "zone" }) do
+			it("requires a verified certificate before the first delivery in " .. scope, function()
+				assert.is_true(helpers.aop_allowed(scope, nil, "ready", "SUCCESS", "shared"))
+				assert.is_false(helpers.aop_allowed(scope, nil, "ready", failed, "old"))
+				assert.is_false(helpers.aop_allowed(scope, nil, "ready", nil, nil))
+			end)
+			for _, name in ipairs({ "ready", "waiting", "missing", "unknown" }) do
+				it("checks the certificates of " .. name .. " in " .. scope, function()
+					local function allowed(verify, cert)
+						return helpers.aop_allowed(scope, state, name, verify, cert)
+					end
+					assert.equals(scope == "global" or name ~= "ready", allowed("SUCCESS", "shared"))
+					assert.equals(scope == "global" or name ~= "ready", allowed(failed, "other"))
+					assert.is_true(allowed(failed, "old"))
+					assert.is_true(allowed(failed, "\tn e\r\nw\n"))
+					assert.is_true(allowed(failed, "second"))
+					assert.is_true(allowed("SUCCESS", "old"))
+					assert.is_false(allowed(failed, "old-more"))
+					assert.is_false(allowed("NONE", nil))
+					assert.is_false(allowed(failed, ""))
+					assert.is_false(allowed(nil, nil))
+				end)
+			end
+		end
+	end)
+
 	describe("parse_additional", function()
 		it("returns an empty list for nil or empty input", function()
 			assert.same({}, helpers.parse_additional(nil))

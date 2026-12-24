@@ -1,0 +1,484 @@
+"""Exercise successive hourly runs, including the boundary between staging and delivery."""
+
+import json
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from stat import S_IMODE
+from types import SimpleNamespace
+from unittest.mock import Mock, call
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+
+from fake_scheduler import APIError, SERVICE
+
+STATE = "aop_zones.json"
+SETTINGS = {"CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS": "yes", "CLOUDFLARE_AOP_SCOPE": "zone"}
+PEM = serialization.Encoding.PEM
+
+
+class APIConnectionError(APIError):
+    pass
+
+
+class APITimeoutError(APIConnectionError):
+    pass
+
+
+def pin(pem):
+    return "".join(pem.split())
+
+
+def customer_cert(days=365, status="active"):
+    key = ec.generate_private_key(ec.SECP256R1())
+    now = datetime.fromtimestamp(time.time(), timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, SERVICE)]))
+        .issuer_name(x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "Customer CA")]))
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(days=10))
+        .not_valid_after(now + timedelta(days=days))
+        .sign(key, hashes.SHA256())
+    )
+    return SimpleNamespace(certificate=cert.public_bytes(PEM).decode().replace("\n", "\r\n"), status=status, private_key="never-log-this")
+
+
+@pytest.fixture
+def job(job, tmp_path, monkeypatch):
+    run, api = job.run, job.client.origin_tls_client_auth
+
+    monkeypatch.setattr(sys.modules["cloudflare"], "APIConnectionError", APIConnectionError, raising=False)
+    job.now = datetime.now(timezone.utc).replace(microsecond=0)
+    monkeypatch.setattr(time, "time", lambda: job.now.timestamp())
+
+    def private_path(root, name):
+        assert str(root) == "/var/tmp/bunkerweb/cloudflare"
+        return tmp_path / "tmp/cloudflare" / name
+
+    monkeypatch.setattr(sys.modules["cache_restore"], "checked_cache_path", private_path)
+    job.cache.job_path = tmp_path / "cache"
+    job.cache.job_path.mkdir()
+    job.pem = tmp_path / "tmp/cloudflare/aop-zone.pem"
+    job.state = lambda: json.loads(job.cache.get_cache(STATE))
+    job.run = lambda **settings: run("cf-manage-aop-certs.py", **(SETTINGS | settings))
+    job.certs, job.settings = api.zone_certificates, api.settings
+    job.client.with_options.return_value = job.client
+    job.remote = {"zone": [], "other": []}
+    job.enabled = set()
+
+    def upload(*, zone_id, certificate, private_key):
+        entry = SimpleNamespace(id="new", certificate=certificate, private_key="never-log-this", status="pending_deployment")
+        job.remote[zone_id].append(entry)
+        return entry
+
+    def enable(*, zone_id, enabled):
+        assert enabled
+        job.enabled.add(zone_id)
+        return SimpleNamespace(enabled=True)
+
+    job.certs.list.side_effect = lambda *, zone_id: job.remote[zone_id]
+    job.certs.create.side_effect = upload
+    job.settings.get.side_effect = lambda *, zone_id: SimpleNamespace(enabled=zone_id in job.enabled)
+    job.settings.update.side_effect = enable
+    return job
+
+
+def test_stages_delivers_uploads_then_waits_for_active_and_tls_sessions(job, caplog):
+    assert job.run() == 1
+    assert S_IMODE(job.pem.parent.stat().st_mode) == 0o700
+    assert S_IMODE(job.pem.stat().st_mode) == 0o600
+    raw = job.pem.read_bytes()
+    cert = x509.load_pem_x509_certificate(raw)
+    key = serialization.load_pem_private_key(raw, password=None)
+    assert isinstance(key, rsa.RSAPrivateKey) and key.key_size == 2048
+    assert key.public_key() == cert.public_key()
+    assert cert.issuer != cert.subject
+    assert not cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+    assert cert.not_valid_after_utc - cert.not_valid_before_utc == timedelta(days=730)
+    public = cert.public_bytes(PEM).decode()
+    assert job.state() == {
+        "zones": {"zone": {"name": "example.com", "certificates": [pin(public)], "only": False, "changed": job.now.isoformat()}},
+        "services": {SERVICE: {"zones": ["zone"], "only": False}},
+    }
+    job.certs.create.assert_not_called()
+    job.settings.update.assert_not_called()
+
+    job.cache.cache_file("pending_delivery", b"1")
+    assert job.run() == 1
+    assert job.cache.get_cache("pending_delivery") is None
+    job.certs.create.assert_not_called()
+    job.settings.update.assert_not_called()
+    assert job.pem.read_bytes() == raw
+    job.events.clear()
+    assert job.run() == 1
+    assert not job.pem.exists()
+    uploaded = job.remote["zone"][0]
+    assert uploaded.certificate == public
+    private = job.certs.create.call_args.kwargs["private_key"]
+    assert serialization.load_pem_private_key(private.encode(), password=None).public_key() == cert.public_key()
+    job.settings.update.assert_not_called()
+    assert job.run() == 1
+    job.settings.update.assert_called_once_with(zone_id="zone", enabled=True)
+    assert not job.events
+    assert "since" not in job.state()["zones"]["zone"]
+
+    uploaded.status = "active"
+    assert job.run() == 1
+    assert job.state()["zones"]["zone"]["since"] == job.now.isoformat()
+    job.now += timedelta(hours=25) - timedelta(seconds=1)
+    assert job.run() == 1
+    assert not job.state()["services"][SERVICE]["only"]
+    job.now += timedelta(seconds=1)
+    assert job.run() == 1
+    assert job.state()["zones"]["zone"]["only"]
+    assert job.state()["services"][SERVICE]["only"]
+    assert job.run() == 1
+    job.certs.create.assert_called_once()
+    for data in [caplog.text, *(f.read_text() for f in job.cache.job_path.iterdir())]:
+        assert "PRIVATE KEY" not in data and private.splitlines()[1] not in data and "never-log-this" not in data
+
+    job.enabled.clear()
+    assert job.run() == 1
+    assert "zone" in job.enabled
+    assert "since" not in job.state()["zones"]["zone"]
+    assert not job.state()["services"][SERVICE]["only"]
+    assert job.run() == 1
+    assert job.state()["zones"]["zone"]["since"] == job.now.isoformat()
+
+
+def test_redelivers_for_two_days_after_each_change_without_rewriting_the_cache(job):
+    assert job.run() == 1
+    job.events.clear()
+    job.now += timedelta(hours=1)
+    assert job.run() == 1
+    job.certs.create.assert_called_once()
+    job.now += timedelta(hours=46)
+    assert job.run() == 1
+    job.now += timedelta(hours=1)
+    assert job.run() == 0
+    assert not job.events
+
+    job.remote["zone"][0].status = "active"
+    assert job.run() == 1
+    assert job.state()["zones"]["zone"]["changed"] != job.now.isoformat()
+    assert job.run() == 0
+    job.now += timedelta(hours=25)
+    assert job.run() == 1
+    assert job.state()["zones"]["zone"]["only"]
+    assert job.state()["zones"]["zone"]["changed"] == job.now.isoformat()
+    job.now += timedelta(hours=47)
+    assert job.run() == 1
+    job.now += timedelta(hours=1)
+    assert job.run() == 0
+
+    job.enabled.clear()
+    assert job.run() == 1
+    assert not job.state()["zones"]["zone"]["only"]
+    assert job.state()["zones"]["zone"]["changed"] == job.now.isoformat()
+    job.remote["zone"][0].status = "pending_deployment"
+    job.events.clear()
+    job.now += timedelta(hours=47)
+    assert job.run() == 1
+    job.now += timedelta(hours=1)
+    assert job.run() == 0
+    assert not job.events
+
+
+def test_renews_only_inside_thirty_days_and_keeps_both_certificates(job):
+    assert job.run() == 1
+    assert job.run() == 1
+    assert job.run() == 1
+    old = job.remote["zone"][0]
+    old.status = "active"
+    assert job.run() == 1
+    job.now += timedelta(days=700)
+    assert job.run() == 1
+    assert job.state()["services"][SERVICE]["only"]
+    assert not job.pem.exists()
+    job.now += timedelta(seconds=1)
+    assert job.run() == 1
+    assert job.pem.is_file() and job.certs.create.call_count == 1
+    assert job.state()["services"][SERVICE]["only"]
+    before_upload = job.state()
+    job.now += timedelta(hours=23)
+    assert job.run() == 1
+    assert job.state() == before_upload
+    job.certs.create.assert_called_once()
+    job.now += timedelta(hours=1)
+    assert job.run() == 1
+    new = job.remote["zone"][1]
+    assert old.certificate != new.certificate
+    assert set(before_upload["zones"]["zone"]["certificates"]) == {pin(old.certificate), pin(new.certificate)}
+    new.status = "active"
+    job.remote["zone"].reverse()
+    assert job.run() == 1
+    job.now += timedelta(days=30)
+    assert job.run() == 1
+    assert job.state()["zones"]["zone"]["certificates"] == [pin(new.certificate)]
+    assert job.certs.create.call_count == 2
+    job.certs.delete.assert_not_called()
+
+
+def test_waits_until_every_customer_certificate_is_delivered(job, caplog):
+    first, second = customer_cert(), customer_cert(days=29)
+    job.remote["zone"].append(first)
+    assert job.run() == 1
+    job.settings.update.assert_not_called()
+    job.remote["zone"].append(second)
+    assert job.run() == 1
+    assert set(job.state()["zones"]["zone"]["certificates"]) == {pin(first.certificate), pin(second.certificate)}
+    assert any(r.levelname == "WARNING" and "example.com" in r.message and "expir" in r.message for r in caplog.records)
+    job.settings.update.assert_not_called()
+    job.cache.cache_file("pending_delivery", b"1")
+    assert job.run() == 1
+    job.settings.update.assert_not_called()
+    assert job.run() == 1
+    job.settings.update.assert_called_once_with(zone_id="zone", enabled=True)
+    assert not job.pem.exists()
+    job.certs.create.assert_not_called()
+    job.certs.delete.assert_not_called()
+    assert "never-log-this" not in caplog.text + job.cache.get_cache(STATE).decode()
+
+
+def test_ignores_expired_and_removed_certificates(job):
+    stale = [customer_cert(days=-1), customer_cert(status="pending_deletion"), customer_cert(status="deleted")]
+    job.remote["zone"] = stale
+    assert job.run() == 1
+    assert job.pem.exists()
+    assert not set(job.state()["zones"]["zone"]["certificates"]).intersection(pin(c.certificate) for c in stale)
+    assert job.run() == 1
+    job.certs.create.assert_called_once()
+    job.certs.delete.assert_not_called()
+
+
+def test_a_customer_certificate_appearing_before_upload_takes_precedence(job):
+    assert job.run() == 1
+    customer = customer_cert(days=7)
+    job.remote["zone"].append(customer)
+    assert job.run() == 1
+    assert not job.pem.exists()
+    assert job.state()["zones"]["zone"]["certificates"] == [pin(customer.certificate)]
+    assert job.run() == 1
+    job.certs.create.assert_not_called()
+
+
+def test_timeout_is_reported_without_reissuing(job, caplog):
+    assert job.run() == 1
+    assert job.run() == 1
+    job.remote["zone"][0].status = "deployment_timed_out"
+    job.now += timedelta(days=710)
+    assert job.run() == 2
+    assert any(r.levelname == "ERROR" and "deployment_timed_out" in r.message for r in caplog.records)
+    assert not job.pem.exists()
+    job.certs.create.assert_called_once()
+
+
+def test_lost_private_key_starts_over_before_upload(job):
+    assert job.run() == 1
+    first = job.state()
+    job.pem.unlink()
+    assert job.run() == 1
+    assert job.state() != first
+    job.certs.create.assert_not_called()
+    assert job.run() == 1
+    assert job.state()["zones"]["zone"]["certificates"] == [pin(job.remote["zone"][0].certificate)]
+
+
+def test_lost_upload_response_is_reconciled_without_logging_it_or_uploading_twice(job, caplog):
+    assert job.run() == 1
+    upload = job.certs.create.side_effect
+
+    def lose_response(**kwargs):
+        raise APIError(500, f"dummy-token {upload(**kwargs)} {kwargs['private_key']}")
+
+    job.certs.create.side_effect = lose_response
+    assert job.run() == 3
+    job.client.with_options.assert_called_once_with(max_retries=0)
+    assert job.pem.is_file()
+    assert not job.enabled
+    assert job.run() == 1
+    job.certs.create.assert_called_once()
+    assert not job.pem.exists()
+    assert job.enabled == {"zone"}
+    for secret in ("never-log-this", "PRIVATE KEY", "dummy-token", "private_key"):
+        assert secret not in caplog.text + job.cache.get_cache(STATE).decode()
+
+
+def test_failing_zone_keeps_its_state_while_another_changes(job):
+    job.client.zones.list.return_value.append(SimpleNamespace(id="other", name="example.org"))
+    settings = {"MULTISITE": "yes", "SERVER_NAME": f"{SERVICE} example.org"}
+    job.remote["zone"].append(customer_cert())
+    job.enabled.add("zone")
+    assert job.run() == 1
+    job.now += timedelta(hours=25)
+    assert job.run() == 1
+    before = job.state()
+    job.settings.get.side_effect = [APIError(403, "denied"), SimpleNamespace(enabled=False)]
+    assert job.run(**settings) == 3
+    assert job.cache.get_cache("pending_delivery") == b"1"
+    state = job.state()
+    assert state["zones"]["zone"] == before["zones"]["zone"]
+    assert state["services"][SERVICE] == before["services"][SERVICE]
+    assert state["services"]["example.org"] == {"zones": ["other"], "only": False}
+    assert state["zones"]["other"]["certificates"]
+    job.settings.get.side_effect = lambda *, zone_id: SimpleNamespace(enabled=zone_id in job.enabled)
+    assert job.run(**settings) == 1
+    job.certs.create.assert_not_called()
+    assert job.run(**settings) == 1
+    assert job.enabled == {"zone"}
+    assert job.run(**settings) == 1
+    assert job.enabled == {"zone", "other"}
+
+
+@pytest.mark.parametrize("first_call", [True, False])
+def test_stops_at_first_connection_error_without_losing_completed_or_skipped_zones(job, first_call):
+    settings = {
+        "MULTISITE": "yes",
+        "SERVER_NAME": f"{SERVICE} example.org example.net",
+        "example.org_SERVER_NAME": "example.org example.net",
+        "example.org_CLOUDFLARE_API_TOKEN": "second",
+        "example.net_CLOUDFLARE_API_TOKEN": "third",
+    }
+    job.client.zones.list.return_value.extend([SimpleNamespace(id="other", name="example.org"), SimpleNamespace(id="third", name="example.net")])
+    for zone_id in ("zone", "other", "third"):
+        job.remote[zone_id] = [customer_cert()]
+        job.enabled.add(zone_id)
+    assert job.run(**settings) == 1
+    job.now += timedelta(hours=25)
+    assert job.run(**settings) == 1
+    before = job.state()
+    job.now += timedelta(days=2)
+    job.events.clear()
+    job.client.reset_mock()
+    timeout = Mock(side_effect=APITimeoutError(None, "timed out"))
+    if first_call:
+        job.client.zones.list.side_effect = timeout
+    else:
+        job.remote["zone"].append(customer_cert())
+        job.certs.list.side_effect = lambda *, zone_id: job.remote[zone_id] if zone_id == "zone" else timeout()
+
+    assert job.run(**settings) == (2 if first_call else 3)
+    timeout.assert_called_once()
+    assert job.client.zones.list.call_count == (1 if first_call else 2)
+    if first_call:
+        assert not job.events
+    else:
+        assert job.cache.get_cache("pending_delivery") == b"1"
+        before["zones"]["zone"]["certificates"] = sorted(pin(record.certificate) for record in job.remote["zone"])
+        before["zones"]["zone"]["changed"] = job.now.isoformat()
+    assert job.state() == before
+
+
+def test_shared_and_multizone_services_wait_for_all_names(job, caplog):
+    job.client.zones.list.return_value.append(SimpleNamespace(id="other", name="example.org"))
+    settings = {"MULTISITE": "yes", "SERVER_NAME": f"{SERVICE} example.com", f"{SERVICE}_SERVER_NAME": f"{SERVICE} example.org"}
+    job.remote["zone"].append(customer_cert())
+    job.remote["other"].append(customer_cert(status="pending_deployment"))
+    job.enabled.update(job.remote)
+    assert job.run(**settings) == 1
+    assert job.certs.list.call_args_list == [call(zone_id="zone"), call(zone_id="other")]
+    assert job.settings.get.call_args_list == job.certs.list.call_args_list
+    job.now += timedelta(hours=25)
+    job.remote["other"][0].status = "active"
+    assert job.run(**settings) == 1
+    services = job.state()["services"]
+    assert services["example.com"]["only"]
+    assert set(services[SERVICE]["zones"]) == {"zone", "other"}
+    assert not services[SERVICE]["only"]
+    job.now += timedelta(hours=25)
+    assert job.run(**settings) == 1
+    assert job.state()["services"][SERVICE]["only"]
+    settings[f"{SERVICE}_SERVER_NAME"] += " missing.test"
+    assert job.run(**settings) == 1
+    assert not job.state()["services"][SERVICE]["only"]
+    assert any(r.levelname == "WARNING" and "missing.test" in r.message for r in caplog.records)
+
+
+def test_warns_on_return_to_global_then_each_run_in_the_last_thirty_days(job, caplog):
+    job.remote["zone"].append(customer_cert(days=90))
+    expiry = job.now + timedelta(days=90)
+    assert job.run() == 1
+    job.factory.reset_mock()
+    for days, expected in [(90, 1), (89, 0), (30, 1), (29, 1)]:
+        caplog.clear()
+        job.now = expiry - timedelta(days=days)
+        assert job.run(CLOUDFLARE_AOP_SCOPE="global") == (1 if days >= 89 else 0)
+        warnings = [r.message for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == expected
+        if expected:
+            assert "example.com" in warnings[0] and str(expiry.date()) in warnings[0]
+            assert "disable zone AOP" in warnings[0] and "Cloudflare dashboard" in warnings[0]
+    job.factory.assert_not_called()
+
+
+def test_return_to_global_keeps_only_unexpired_certificates_and_no_timer(job):
+    job.enabled.add("zone")
+    job.remote["zone"].extend([customer_cert(days=2), customer_cert(days=3)])
+    assert job.run() == 1
+    job.now += timedelta(hours=25)
+    assert job.run() == 1
+    job.factory.reset_mock()
+    assert job.run(CLOUDFLARE_AOP_SCOPE="global") == 1
+    state = job.state()
+    assert not state["services"] and len(state["zones"]["zone"]["certificates"]) == 2
+    assert "since" not in state["zones"]["zone"] and not state["zones"]["zone"]["only"]
+    assert job.run(CLOUDFLARE_AOP_SCOPE="global") == 1
+    job.now += timedelta(days=1)
+    assert job.run(CLOUDFLARE_AOP_SCOPE="global") == 1
+    assert job.state()["zones"]["zone"]["certificates"] == [pin(job.remote["zone"][1].certificate)]
+    job.now += timedelta(days=1)
+    assert job.run(CLOUDFLARE_AOP_SCOPE="global") == 1
+    assert not job.state()["zones"]
+    job.factory.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "setting", [{"USE_MTLS": "yes"}, {"CLOUDFLARE_AOP_SCOPE": "global"}, {"USE_CLOUDFLARE": "no"}, {"CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS": "no"}]
+)
+def test_no_api_or_writes_when_disabled(job, setting):
+    assert job.run(**setting) == 0
+    job.factory.assert_not_called()
+    assert not job.events
+    assert not job.pem.exists()
+
+
+def test_missing_token_or_unreadable_zones_preserve_previous_state(job, caplog):
+    assert job.run() == 1
+    before = job.state()
+    assert job.run(CLOUDFLARE_API_TOKEN="") == 3
+    errors = [r.message for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1 and "token" in errors[0] and SERVICE in errors[0]
+    job.client.zones.list.side_effect = APIError(403, "denied")
+    assert job.run() == 3
+    assert job.state() == before and job.pem.exists()
+    job.certs.create.assert_not_called()
+
+
+def test_uncovered_service_is_rechecked_on_the_next_run(job, caplog):
+    job.client.zones.list.return_value = []
+    assert job.run() == 1
+    assert job.state()["services"][SERVICE] == {"zones": [], "only": False}
+    assert any(r.levelname == "WARNING" and SERVICE in r.message for r in caplog.records)
+    job.certs.list.assert_not_called()
+    job.client.zones.list.return_value.append(SimpleNamespace(id="zone", name="example.com"))
+    assert job.run() == 1
+    assert job.state()["services"][SERVICE]["zones"] == ["zone"]
+    assert job.client.zones.list.call_count == 2
+    assert job.pem.exists()
+    assert job.run(CLOUDFLARE_AOP_SCOPE="global") == 1
+    assert not job.pem.exists()
+    job.certs.create.assert_not_called()
+
+
+def test_failed_restore_does_not_replace_the_last_good_cache(job):
+    assert job.run() == 1
+    before = job.state()
+    job.cache.restore_ok = False
+    assert job.run() == 2
+    assert job.state() == before
+    job.certs.create.assert_not_called()

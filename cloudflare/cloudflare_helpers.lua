@@ -4,6 +4,30 @@
 
 local _M = {}
 
+-- A zone certificate is presented to every origin in the zone, including those still in global scope.
+function _M.aop_allowed(scope, state, server, verify, raw)
+	local service = scope == "zone" and state and state.services[server]
+	local exclusive = service and service.only
+	if verify == "SUCCESS" and not exclusive then
+		return true
+	end
+	if not state or not verify or not raw or raw == "" then
+		return false
+	end
+	local cert = raw:gsub("%s", "")
+	for key, value in pairs(exclusive and service.zones or state.zones) do
+		local zone = state.zones[exclusive and value or key]
+		if zone then
+			for _, known in ipairs(zone.certificates) do
+				if known == cert then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
 -- Split a space-separated string of IPs/networks into a list. Tolerates nil/empty
 -- (the setting may be absent in the phase where initialize() runs).
 function _M.parse_additional(str)
