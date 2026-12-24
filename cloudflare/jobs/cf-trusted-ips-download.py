@@ -4,13 +4,12 @@ from os import getenv, sep
 from os.path import dirname, join
 from sys import exit as sys_exit, path as sys_path
 
-# BunkerWeb deps + this job's own directory (for cloudflare_helpers).
-sys_path.insert(0, dirname(__file__))
-for deps_path in [join(sep, "usr", "share", "bunkerweb", *paths) for paths in (("deps", "python"), ("utils",), ("db",))]:
+# BunkerWeb deps + this job's own directory (for its helper modules).
+for deps_path in (dirname(__file__), *(join(sep, "usr", "share", "bunkerweb", *paths) for paths in (("deps", "python"), ("utils",), ("db",)))):
     if deps_path not in sys_path:
         sys_path.append(deps_path)
 
-from requests import Session
+from requests import RequestException, Session
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -18,7 +17,8 @@ from logger import setup_logger  # type: ignore
 from common_utils import bytes_hash  # type: ignore
 from jobs import Job  # type: ignore
 
-from cloudflare_helpers import CF_IPS_V4_DEFAULT_URL, CF_IPS_V6_DEFAULT_URL, check_line, delivery_status  # type: ignore
+from cloudflare_helpers import CF_IPS_V4_DEFAULT_URL, CF_IPS_V6_DEFAULT_URL, delivery_status  # type: ignore
+from cloudflare_ranges_helpers import parse_ranges, render_conf  # type: ignore
 
 LOGGER = setup_logger("CLOUDFLARE.TRUSTED-IPS-DOWNLOAD", getenv("LOG_LEVEL", "INFO"))
 try:
@@ -70,69 +70,48 @@ try:
     JOB = Job(LOGGER, __file__)
 
     # Don't go further if the cache is fresh (the job runs daily; CF ranges change rarely)
-    if JOB.is_cached_file("ipv4.list", "day") and JOB.is_cached_file("ipv6.list", "day"):
-        LOGGER.info("Cloudflare's IPv4 and IPv6 trusted IPs/nets lists are already in cache, skipping download...")
+    if JOB.is_cached_file("trusted_ips.conf", "day"):
+        LOGGER.info("Cloudflare's trusted IPs/nets are already in cache, skipping download...")
         sys_exit(0)
 
-    # URLs are overridable (testing / Cloudflare-compatible mirrors); each pair carries
-    # its own type so an override URL is never mislabelled by sniffing its suffix.
+    # URLs are overridable (testing / Cloudflare-compatible mirrors)
     sources = (
-        (getenv("CLOUDFLARE_IPS_V4_URL", CF_IPS_V4_DEFAULT_URL), "ipv4"),
-        (getenv("CLOUDFLARE_IPS_V6_URL", CF_IPS_V6_DEFAULT_URL), "ipv6"),
+        (getenv("CLOUDFLARE_IPS_V4_URL", CF_IPS_V4_DEFAULT_URL), 4),
+        (getenv("CLOUDFLARE_IPS_V6_URL", CF_IPS_V6_DEFAULT_URL), 6),
     )
 
     session = make_session()
 
-    # Download and write data to cache
-    for url, _type in sources:
-        i = 0
-        content = b""
+    # All or nothing: a family that is missing or doubtful keeps the previous version of both.
+    ranges = []
+    for url, version in sources:
+        LOGGER.info(f"Downloading Cloudflare's ipv{version} list from {url}...")
         try:
-            LOGGER.info(f"Downloading Cloudflare's {_type} list from {url}...")
-            resp = session.get(url, stream=True, timeout=_timeout, allow_redirects=True, verify=True)
+            resp = session.get(url, timeout=_timeout)
+            resp.raise_for_status()
+            family = parse_ranges(resp.text, version)
+        except (RequestException, ValueError) as e:
+            LOGGER.error(f"Can't use Cloudflare's ipv{version} list from {url}, keeping the current ranges : {e}")
+            sys_exit(2)
+        LOGGER.info(f"Downloaded {len(family)} trusted ipv{version} IPs/nets")
+        ranges += family
 
-            if resp.status_code != 200:
-                LOGGER.warning(f"Got status code {resp.status_code}, skipping {_type} list download...")
-                status = 2
-                continue
+    content = render_conf(ranges)
+    new_hash = bytes_hash(content)
+    if new_hash == JOB.cache_hash("trusted_ips.conf"):
+        LOGGER.info("Cloudflare's trusted IPs/nets are identical to the cached ones, reload is not needed")
+        sys_exit(0)
 
-            for line in resp.iter_lines():
-                line = line.strip().split(b" ")[0]
+    cached, err = JOB.cache_file("trusted_ips.conf", content, checksum=new_hash)
+    if not cached:
+        LOGGER.error(f"Error while caching the trusted IPs/nets : {err}")
+        sys_exit(2)
+    cached_any = True
+    status = 1
 
-                if not line or line.startswith((b"#", b";")):
-                    continue
-
-                ok, data = check_line(line)
-                if ok:
-                    content += data + b"\n"
-                    i += 1
-
-            if not content:
-                LOGGER.warning(f"No valid {_type} IPs/nets found at {url}, skipping...")
-                status = 2
-                continue
-
-            # Check if file has changed
-            new_hash = bytes_hash(content)
-            old_hash = JOB.cache_hash(f"{_type}.list")
-            if new_hash == old_hash:
-                LOGGER.info(f"New {_type}.list file is identical to cache file, reload is not needed")
-                continue
-
-            # Put file in cache
-            cached, err = JOB.cache_file(f"{_type}.list", content, checksum=new_hash)
-            if not cached:
-                LOGGER.error(f"Error while caching {_type} list : {err}")
-                status = 2
-                continue
-
-            LOGGER.info(f"Downloaded {i} trusted {_type} IPs/nets")
-
-            cached_any = True
-            status = status or 1
-        except BaseException as e:
-            status = 2
-            LOGGER.error(f"Exception while getting Cloudflare {_type} list from {url} :\n{e}")
+    # What plugin versions up to 1.14 cached instead.
+    for name in ("ipv4.list", "ipv6.list"):
+        JOB.del_cache(name)
 except SystemExit as e:
     status = e.code
 except:

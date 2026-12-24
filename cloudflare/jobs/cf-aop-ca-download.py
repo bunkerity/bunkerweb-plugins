@@ -5,8 +5,7 @@ from os.path import dirname, join
 from sys import exit as sys_exit, path as sys_path
 
 # BunkerWeb deps + this job's own directory (for cloudflare_helpers).
-sys_path.insert(0, dirname(__file__))
-for deps_path in [join(sep, "usr", "share", "bunkerweb", *paths) for paths in (("deps", "python"), ("utils",), ("db",))]:
+for deps_path in (dirname(__file__), *(join(sep, "usr", "share", "bunkerweb", *paths) for paths in (("deps", "python"), ("utils",), ("db",)))):
     if deps_path not in sys_path:
         sys_path.append(deps_path)
 
@@ -30,7 +29,8 @@ cached_any = False
 # the "still fresh" path below exits 0 for a whole week. So a CA that was cached but never
 # delivered would sit scheduler-side while the rendered conf on the instance already points
 # at /var/cache/bunkerweb/cloudflare/aop_ca.pem — configs are generated scheduler-side and
-# shipped, so the {% if ca_path.is_file() %} guard tests the scheduler's copy, not theirs.
+# shipped, so the choice between the cached CA and the one shipped with the plugin looks at
+# the scheduler's copy, not theirs.
 # This marker carries the pending delivery across runs (see delivery_status()).
 PENDING_MARKER = "pending_delivery"
 

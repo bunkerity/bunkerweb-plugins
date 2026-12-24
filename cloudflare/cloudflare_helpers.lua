@@ -14,10 +14,24 @@ function _M.parse_additional(str)
 	return list
 end
 
--- Build the per-server cache key. A separator between server_name and the element
--- (an IP) prevents "example.com" .. "1.2.3.4" colliding with "example.com1" .. "2.3.4".
-function _M.cache_key(server_name, ele)
-	return "plugin_cloudflare_" .. tostring(server_name) .. "_" .. tostring(ele)
+-- Parse trusted_ips.conf, the file nginx includes as is: one "set_real_ip_from <range>;" per line.
+function _M.parse_trusted_ips(text)
+	local trusted_ips = { ipv4 = {}, ipv6 = {} }
+	for line in text:gmatch("[^\n]+") do
+		local range = line:match("^%s*set_real_ip_from%s+([^;%s]+)%s*;")
+		if range then
+			local list = trusted_ips[range:find(":", 1, true) and "ipv6" or "ipv4"]
+			list[#list + 1] = range
+		end
+	end
+	return trusted_ips
+end
+
+-- Build the cache key of a verdict. ranges_id identifies the ranges it was computed from: during
+-- a reload the old workers still write verdicts after the cache was purged, and without it the
+-- new workers would apply those for a whole day.
+function _M.cache_key(ranges_id, ele)
+	return "plugin_cloudflare_" .. tostring(ranges_id) .. "_" .. tostring(ele)
 end
 
 -- Map a cached trust verdict to an action. The cache stores the *string* result of
@@ -34,21 +48,23 @@ function _M.classify_cache(cached)
 	return "allow"
 end
 
--- True when no trusted ranges are loaded yet (all categories empty/absent). The deny
--- feature must fail OPEN in this state instead of denying everyone: the Cloudflare
--- ranges are public and load within seconds of startup, so an empty list means
--- "not ready", not "deny all" — and it avoids caching a bogus "ko" for legitimate IPs.
+-- True while a Cloudflare family is missing. The deny feature must fail OPEN in this state
+-- instead of denying the visitors that come through the missing ranges. The additional ranges
+-- don't count: they say nothing about Cloudflare's own.
 function _M.trusted_list_empty(trusted_ips)
-	if not trusted_ips then
-		return true
+	trusted_ips = trusted_ips or {}
+	return (trusted_ips.ipv4 or {})[1] == nil or (trusted_ips.ipv6 or {})[1] == nil
+end
+
+-- True when a request header must not reach the upstream. Many applications read CF_Connecting_IP
+-- as CF-Connecting-IP, and Cloudflare never sends the underscore form: it is rejected even from a
+-- trusted peer, which may otherwise send every Cloudflare header.
+function _M.is_spoofed_header(name, trusted)
+	local normalized = name:lower():gsub("_", "-")
+	if normalized:sub(1, 3) ~= "cf-" and normalized ~= "true-client-ip" then
+		return false
 	end
-	for _, kind in ipairs({ "ipv4", "ipv6", "additional" }) do
-		local list = trusted_ips[kind]
-		if list and #list > 0 then
-			return false
-		end
-	end
-	return true
+	return not trusted or name:find("_", 1, true) ~= nil
 end
 
 -- Decide whether addr is a trusted Cloudflare/additional IP. Checks ipv4, then ipv6,
