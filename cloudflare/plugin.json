@@ -264,6 +264,12 @@
       "file": "cf-edge-ban-rule.py",
       "every": "hour",
       "reload": false
+    },
+    {
+      "name": "cf-zone-status",
+      "file": "cf-zone-status.py",
+      "every": "hour",
+      "reload": false
     }
   ]
 }

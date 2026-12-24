@@ -44,6 +44,7 @@ class CloudflareAPI:
     def __init__(self) -> None:
         self._clients: Dict[str, Cloudflare] = {}
         self._zones: Dict[str, Union[Dict[str, str], Exception]] = {}
+        self.paused: set[str] = set()
 
     def client(self, token: str) -> Cloudflare:
         if token not in self._clients:
@@ -58,8 +59,10 @@ class CloudflareAPI:
         """The name of every active zone the token can read, by ID."""
         if token not in self._zones:
             try:
+                listed = list(self.client(token).zones.list(status="active", per_page=50))
                 # An internationalized name may come back in Unicode, while server names are in ASCII form.
-                self._zones[token] = {zone.id: zone.name.encode("idna").decode() for zone in self.client(token).zones.list(status="active", per_page=50)}
+                self._zones[token] = {zone.id: zone.name.encode("idna").decode() for zone in listed}
+                self.paused.update(zone.id for zone in listed if getattr(zone, "paused", False))
             except Exception as error:
                 # Remembered as well: with many services, waiting for the same timeout each time would take hours.
                 self._zones[token] = error

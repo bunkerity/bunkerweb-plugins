@@ -4,6 +4,16 @@
 
 local _M = {}
 
+function _M.failure(bw, peer, reason, enforce, security_mode)
+	return {
+		date = bw.start_time or os.time(),
+		ip = peer,
+		server_name = bw.server_name,
+		denied = enforce and security_mode ~= "detect",
+		reason = reason,
+	}
+end
+
 -- A zone certificate is presented to every origin in the zone, including those still in global scope.
 function _M.aop_allowed(scope, state, server, verify, raw)
 	local service = scope == "zone" and state and state.services[server]

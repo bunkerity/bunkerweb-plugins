@@ -448,7 +448,7 @@ def edge(job, monkeypatch):
     return SimpleNamespace(run=run, lists=lists, items=lists.items, poll=lists.bulk_operations.get, clock=clock, redis=job.redis)
 
 
-def test_only_differences_are_sent_and_deletion_finishes_before_addition(edge, caplog):
+def test_only_differences_are_sent_and_deletion_finishes_before_addition(edge, job, caplog):
     keys = [
         b"bans_ip_{8.8.8.8}",
         b"bans_ip_::ffff:1.1.1.1",
@@ -477,6 +477,22 @@ def test_only_differences_are_sent_and_deletion_finishes_before_addition(edge, c
     ]
     assert not any(record.levelno >= logging.WARNING for record in caplog.records)
     assert any("Redis" in message and "3" in message and "5" in message for message in caplog.messages)
+    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "bunkerweb_bans", "count": 3}
+
+
+def test_an_already_synced_list_is_counted_once_and_kept_during_pending_operations(edge, job):
+    settings = {"CLOUDFLARE_BAN_LIST_NAME": "my_bans"}
+    edge.lists.list.return_value[0].name = "my_bans"
+    for _ in range(2):
+        assert edge.run([], **settings) == 0
+    assert job.events == [("write", "edge_bans.json")]
+    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "count": 0}
+    edge.poll.return_value.status = "running"
+    assert edge.run([b"bans_ip_1.1.1.1"], **settings) == 0
+    assert job.events == [("write", "edge_bans.json")]
+    edge.poll.return_value.status = "completed"
+    assert edge.run([b"bans_ip_1.1.1.1"], ["1.1.1.1"], **settings) == 0
+    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "count": 1}
 
 
 def test_equal_canonical_sets_make_no_write_and_use_core_redis_defaults(edge):
@@ -514,11 +530,12 @@ def test_failed_addition_is_reported(edge, caplog):
     assert "List full" in caplog.text
 
 
-def test_running_deletion_defers_addition_until_the_next_pass(edge, caplog):
+def test_running_deletion_defers_addition_until_the_next_pass(edge, job, caplog):
     edge.poll.return_value.status = "running"
     assert edge.run([b"bans_ip_1.1.1.1"], ["8.8.8.8"]) == 0
     assert 9 <= edge.clock.now <= 10
     assert "Successfully" not in caplog.text
+    assert job.cache.get_cache("edge_bans.json") is None
     edge.items.delete.assert_called_once()
     edge.items.create.assert_not_called()
 

@@ -18,6 +18,7 @@ local HTTP_SERVICE_UNAVAILABLE = ngx.HTTP_SERVICE_UNAVAILABLE
 local HTTP_INTERNAL_SERVER_ERROR = ngx.HTTP_INTERNAL_SERVER_ERROR
 local HTTP_OK = ngx.HTTP_OK
 local get_deny_status = utils.get_deny_status
+local get_security_mode = utils.get_security_mode
 local get_phase = ngx.get_phase
 local parse_pem_cert = ssl.parse_pem_cert
 local parse_pem_priv_key = ssl.parse_pem_priv_key
@@ -28,6 +29,7 @@ local has_variable = utils.has_variable
 local read_files = utils.read_files
 local ipmatcher_new = ipmatcher.new
 local aop_allowed = cloudflare_helpers.aop_allowed
+local failure = cloudflare_helpers.failure
 local match_trusted = cloudflare_helpers.match_trusted
 local classify_cache = cloudflare_helpers.classify_cache
 local parse_additional = cloudflare_helpers.parse_additional
@@ -277,6 +279,17 @@ function cloudflare:peer_trust(addr)
 	return verdict
 end
 
+local function record_failure(self, metric, peer, reason, enforce)
+	self:set_metric("counters", metric, 1)
+	self:set_metric("tables", metric, failure(self.ctx.bw, peer, reason, enforce, get_security_mode(self.ctx)))
+end
+
+local function deny_untrusted(self, peer)
+	local reason = peer .. " is not trusted"
+	record_failure(self, "failed_cloudflare_trust", peer, reason, true)
+	return self:ret(true, reason, get_deny_status())
+end
+
 function cloudflare:access()
 	-- Check if access is needed
 	if not self:is_needed() then
@@ -305,11 +318,15 @@ function cloudflare:access()
 			if verify == "SUCCESS" then
 				reason = "the shared Cloudflare client certificate is no longer accepted for this service"
 			end
-			self:set_metric("counters", "failed_cloudflare_aop", 1)
-			if self.variables["CLOUDFLARE_AOP_MODE"] == "enforce" then
+			local enforce = self.variables["CLOUDFLARE_AOP_MODE"] == "enforce"
+			if not enforce then
+				reason = "Authenticated Origin Pulls: " .. reason .. ", log mode, request allowed"
+			end
+			record_failure(self, "failed_cloudflare_aop", var.realip_remote_addr, reason, enforce)
+			if enforce then
 				return self:ret(true, reason, get_deny_status())
 			end
-			self.logger:log(WARN, "Authenticated Origin Pulls: " .. reason .. ", log mode, request allowed")
+			self.logger:log(WARN, reason)
 		end
 	end
 
@@ -342,8 +359,7 @@ function cloudflare:access()
 		strip_cf_headers(trusted)
 	end
 	if deny and not trusted then
-		self:set_metric("counters", "failed_cloudflare_trust", 1)
-		return self:ret(true, realip_remote_addr .. " is not trusted", get_deny_status())
+		return deny_untrusted(self, realip_remote_addr)
 	end
 	if trusted then
 		return self:ret(true, realip_remote_addr .. " is trusted (type : " .. verdict .. ")")
@@ -375,8 +391,8 @@ function cloudflare:preread()
 		return self:ret(true, "trust check error (fail open)")
 	end
 	if verdict == "ko" then
-		self:set_metric("counters", "failed_cloudflare_trust", 1)
-		return self:ret(true, realip_remote_addr .. " is not trusted", get_deny_status())
+		-- BunkerWeb 1.6.20 does not collect stream metrics. The denial appears in the log.
+		return deny_untrusted(self, realip_remote_addr)
 	end
 	return self:ret(true, realip_remote_addr .. " is trusted (type : " .. verdict .. ")")
 end

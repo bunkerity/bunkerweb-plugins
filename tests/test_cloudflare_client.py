@@ -82,6 +82,18 @@ def test_nothing_outlives_a_run(api):
     assert api.module.Cloudflare.call_args.kwargs["base_url"] == "http://proxy"
 
 
+def test_paused_zones_come_from_the_same_listing_and_expire_with_it(api):
+    api.client.zones.list.return_value[0].paused = True
+    run = api.module.CloudflareAPI()
+    run.zones("token")
+    assert run.paused == {"z1"}
+    api.client.zones.list.assert_called_once()
+    api.client.zones.list.return_value[0].paused = False
+    run = api.module.CloudflareAPI()
+    run.zones("token")
+    assert not run.paused
+
+
 def test_a_single_site_is_named_after_its_first_server_name(api):
     api.env("MULTISITE", "no")
     api.env("SERVER_NAME", "www.example.com example.com")

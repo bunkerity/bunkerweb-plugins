@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+from json import dumps
 from os import getenv, sep
 from os.path import dirname, join
 from sys import exit as sys_exit, path as sys_path
@@ -12,6 +13,7 @@ for deps_path in (dirname(__file__), *(join(sep, "usr", "share", "bunkerweb", *p
 
 from cloudflare import Cloudflare  # type: ignore
 
+from jobs import Job  # type: ignore
 from logger import setup_logger  # type: ignore
 from common_utils import get_redis_client  # type: ignore
 
@@ -124,9 +126,6 @@ try:
             obsolete.append({"id": item.id})
         else:
             missing.discard(str(ip))
-    if not obsolete and not missing:
-        LOGGER.info("Cloudflare edge IP List already in sync with BunkerWeb bans, nothing to do")
-        sys_exit(0)
 
     # Free capacity first. Cloudflare allows only one pending operation per account.
     deadline = monotonic() + 10
@@ -136,7 +135,17 @@ try:
     if missing:
         operation = lists.items.create(list_id=list_id, account_id=account_id, body=[{"ip": ip} for ip in sorted(missing)])
         wait_for_operation(operation.operation_id, deadline)
-    LOGGER.info("Successfully synced BunkerWeb bans to the Cloudflare edge IP List")
+    if obsolete or missing:
+        LOGGER.info("Successfully synced BunkerWeb bans to the Cloudflare edge IP List")
+    else:
+        LOGGER.info("Cloudflare edge IP List already in sync with BunkerWeb bans, nothing to do")
+
+    JOB = Job(LOGGER, __file__)
+    content = dumps({"list": list_name, "count": len(banned)}).encode()
+    if content != JOB.get_cache("edge_bans.json"):
+        ok, message = JOB.cache_file("edge_bans.json", content)
+        if not ok:
+            raise RuntimeError(f"Could not save edge_bans.json: {message}")
 except Exception as error:
     LOGGER.error(f"Failed to sync Cloudflare edge bans: {error_message(error, token)}")
     sys_exit(2)

@@ -3,6 +3,29 @@ local fake = require("spec/helpers/fake_ipmatcher")
 local helpers = require("cloudflare/cloudflare_helpers")
 
 describe("cloudflare helpers", function()
+	describe("failure", function()
+		local bw = { start_time = 123, server_name = "example.com", remote_addr = "203.0.113.1" }
+		local peer = "192.0.2.10"
+
+		it("records the peer and dates the failure even without a stream start time", function()
+			local reason = peer .. " is not trusted"
+			assert.same(
+				{ date = 123, server_name = "example.com", ip = peer, denied = true, reason = reason },
+				helpers.failure(bw, peer, reason, true, "block")
+			)
+			local before = os.time()
+			local stream = helpers.failure({ server_name = "stream.example.com" }, peer, reason, true, "block")
+			assert.is_number(stream.date)
+			assert.is_true(stream.date >= before and stream.date <= os.time())
+		end)
+
+		it("reports no denial in AOP log mode or BunkerWeb detection mode", function()
+			assert.is_false(helpers.failure(bw, peer, "no certificate", false, "block").denied)
+			assert.is_false(helpers.failure(bw, peer, "no certificate", true, "detect").denied)
+			assert.is_false(helpers.failure(bw, peer, "untrusted", true, "detect").denied)
+		end)
+	end)
+
 	describe("aop_allowed", function()
 		local state = {
 			zones = {
