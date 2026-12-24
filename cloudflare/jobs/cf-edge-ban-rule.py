@@ -11,7 +11,7 @@ for deps_path in (dirname(__file__), *(join(sep, "usr", "share", "bunkerweb", *p
     if deps_path not in sys_path:
         sys_path.append(deps_path)
 
-from cloudflare import APIError  # type: ignore
+from cloudflare import APIConnectionError, APIError  # type: ignore
 
 from jobs import Job  # type: ignore
 from logger import setup_logger  # type: ignore
@@ -51,6 +51,8 @@ def wanted_zones():
                 raise ValueError("Missing API token")
             for zone_id, names in API.service_zones(service, token).items():
                 zones.setdefault(zone_id, (token, set()))[1].update(names)
+        except APIConnectionError:
+            raise
         except Exception as error:
             LOGGER.error(f"Failed to find the zone of {service} for the edge ban rule: {error_message(error, token)}")
             unknown.update(server_names(service))
@@ -65,6 +67,8 @@ def zone_token(zone_id):
         try:
             if token and zone_id in API.zones(token):
                 return token
+        except APIConnectionError:
+            raise
         except Exception as error:
             failure = error_message(error, token)
     if failure:
@@ -151,9 +155,12 @@ try:
             elif not any(find_zone({zone_id: zone}, name) for name in UNKNOWN):
                 LOGGER.warning(f"No API token can read {zone}, remove its custom rule {PLACED[zone_id]['ref']} manually")
                 remember(zone_id)
+        except APIConnectionError:
+            raise
         except Exception as error:
             LOGGER.error(f"Failed to manage the edge ban rule of {zone}: {error_message(error, token)}")
             status = 2
+# An API that does not answer ends the run: waiting for it again in each zone would hold back the whole scheduler.
 except Exception as error:
     LOGGER.error(f"Failed to manage the edge ban rules: {error}")
     status = 2

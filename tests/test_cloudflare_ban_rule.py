@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from fake_scheduler import APIError
+from fake_scheduler import APIConnectionError, APIError
 
 SCRIPT = "cf-edge-ban-rule.py"
 A, B = "a.example.com", "b.example.com"
@@ -313,6 +313,26 @@ def test_a_rule_created_twice_is_managed_as_one(waf):
     assert [rule.expression for rule in waf.rules["zone"]] == [expression(A, B)] * 2
     assert waf.run(CLOUDFLARE_EDGE_BAN_RULE="no") == 0
     assert waf.rules["zone"] == []
+
+
+@pytest.mark.parametrize(
+    "silent, change",
+    ((("zones", "first"), {}), (("get", "zone"), {}), (("zones", "first"), {"CLOUDFLARE_EDGE_BAN_RULE": "no"})),
+    ids=("finding the zones", "managing a zone", "removing a rule"),
+)
+def test_an_unreachable_api_is_not_awaited_again_for_each_zone(waf, silent, change):
+    """The scheduler publishes nothing, for any plugin, until its jobs are done."""
+    waf.names["other"] = "example.org"
+    waf.tokens = {"first": ["zone"], "second": ["other"]}
+    settings = {"SERVER_NAME": f"{A} example.org", f"{A}_CLOUDFLARE_API_TOKEN": "first", "example.org_CLOUDFLARE_API_TOKEN": "second"}
+    assert waf.run(**settings) == 0
+    placed = {zone_id: [vars(rule).copy() for rule in rules] for zone_id, rules in waf.rules.items()}
+    assert len(placed) == 2
+    waf.events.clear()
+    waf.errors[silent] = APIConnectionError()
+    assert waf.run(**settings | change) == 2
+    assert waf.events[-1] == silent and waf.events.count(silent) == 1
+    assert {zone_id: [vars(rule) for rule in rules] for zone_id, rules in waf.rules.items()} == placed
 
 
 def test_an_enabled_service_without_token_is_an_error(waf, caplog):
