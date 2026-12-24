@@ -31,7 +31,9 @@ except ValueError:
     CLOUDFLARE_API_TIMEOUT = 10.0
 PENDING_MARKER = "pending_delivery"
 CERT_FILES = ("csr.pem", "private.key", "origin_cert.pem", "cert.id")
-RETIRE_AFTER = timedelta(hours=12)
+# BunkerWeb does not send again what an instance cut off from the scheduler has missed. While an old
+# certificate waits for its revocation, every pass delivers the new one: a week gives each instance several chances.
+RETIRE_AFTER = timedelta(days=7)
 MULTISITE = getenv("MULTISITE", "no") == "yes"
 _clients = {}
 
@@ -182,7 +184,7 @@ def manage_service(service, token):
         files = {}
 
     if not changed and retired == previous:
-        return False, failed
+        return bool(retired), failed
 
     new_id = None
     try:
@@ -218,7 +220,7 @@ def manage_service(service, token):
         raise
     if new_id:
         LOGGER.info(f"Successfully generated origin certificate for {','.join(domains)}")
-    return changed, failed
+    return changed or bool(retired), failed
 
 
 status = 0
@@ -232,8 +234,8 @@ try:
         api_token = ""
         try:
             api_token = get_env_secret(f"{server}_CLOUDFLARE_API_TOKEN", "CLOUDFLARE_API_TOKEN").removeprefix("Bearer ").strip()
-            changed, failed = manage_service(server, api_token)
-            cached_any |= changed
+            deliver, failed = manage_service(server, api_token)
+            cached_any |= deliver
             if failed:
                 status = 2
         except Exception as error:

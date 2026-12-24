@@ -203,8 +203,8 @@ def assert_pair(service):
     return private
 
 
-def retire(job, hours, cert_id="old"):
-    since = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+def retire(job, days, cert_id="old"):
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     (job.service / "retired.json").write_text(json.dumps([{"id": cert_id, "since": since}]))
 
 
@@ -223,7 +223,7 @@ def test_never_revokes_an_unowned_certificate_with_the_same_names(job):
     assert isinstance(assert_pair(job.service), rsa.RSAPrivateKey)
 
 
-def test_issue_then_commit_then_revoke_only_after_twelve_hours(job):
+def test_issue_then_commit_then_deliver_for_a_week_before_revoking(job):
     previous = seed(job)
     code = job.run(CLOUDFLARE_ORIGIN_CERT_TYPE="rsa")
     assert [action for action, _ in job.events] == ["create", "commit"]
@@ -234,10 +234,11 @@ def test_issue_then_commit_then_revoke_only_after_twelve_hours(job):
     (entry,) = retired(job)
     assert entry["id"] == "old"
     assert job.certs.issued_at <= datetime.fromisoformat(entry["since"]) <= datetime.now(timezone.utc)
-    retire(job, 11.99)
-    assert job.run() == 0
+    # An instance that missed the first delivery gets the new certificate from one of the next ones.
+    retire(job, 6.99)
+    assert job.run() == 1
     job.certs.delete.assert_not_called()
-    retire(job, 12)
+    retire(job, 7)
     assert job.run() == 0
     job.certs.delete.assert_called_once_with("old")
     assert retired(job) == []
@@ -271,7 +272,8 @@ def test_changed_names_and_type_use_a_fresh_key_and_csr(job):
     assert job.certs.create.call_args.kwargs["hostnames"] == names.split()
     assert job.certs.create.call_args.kwargs["request_type"] == "origin-ecc"
     assert not (job.service / "csr.conf").exists()
-    assert job.run(SERVER_NAME=names, CLOUDFLARE_ORIGIN_CERT_TYPE="ecdsa") == 0
+    job.run(SERVER_NAME=names, CLOUDFLARE_ORIGIN_CERT_TYPE="ecdsa")
+    job.certs.create.assert_called_once()
     assert job.run(SERVER_NAME=names) == 1
     assert job.certs.create.call_args.kwargs["request_type"] == "origin-rsa"
     assert [entry["id"] for entry in retired(job)] == ["old", "new-1"]
@@ -442,7 +444,7 @@ def test_disable_removes_material_and_defers_revocation(job, setting):
     assert set(snapshot(job.service)) == {"retired.json"}
     assert [item["id"] for item in retired(job)] == ["old"]
     job.certs.delete.assert_not_called()
-    retire(job, 13)
+    retire(job, 8)
     assert job.run(**{setting: "no"}) == 0
     job.certs.delete.assert_called_once_with("old")
     assert not retired(job)
@@ -463,12 +465,12 @@ def test_disable_without_a_token_reports_ids_for_manual_revocation(job, caplog):
         (APIError(400, "already revoked"), 0),
         (APIError(404, "missing"), 0),
         (APIError(400, "Failed to read certificate from Database"), 0),
-        (APIError(500, "busy"), 2),
+        (APIError(500, "busy"), 3),
     ],
 )
 def test_retired_ids_are_retried_only_on_real_errors(job, error, status):
     job.service.mkdir()
-    retire(job, 13)
+    retire(job, 8)
     job.certs.delete.side_effect = error
     assert job.run(USE_CLOUDFLARE="no") == status
     job.certs.delete.assert_called_once_with("old")
@@ -477,7 +479,7 @@ def test_retired_ids_are_retried_only_on_real_errors(job, error, status):
 
 def test_never_revokes_the_live_id_even_if_also_in_retired(job):
     seed(job)
-    retire(job, 14)
+    retire(job, 8)
     assert job.run(CLOUDFLARE_ORIGIN_CERT_TYPE="ecdsa") == 0
     job.certs.delete.assert_not_called()
 
