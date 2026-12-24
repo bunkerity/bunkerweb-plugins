@@ -132,7 +132,8 @@ jobs:
           # requests and urllib3 are needed by tests/test_syswarden_client.py: it loads
           # syswarden/jobs/syswarden_client.py, the one job module that deliberately owns
           # the HTTP dependencies so the helper modules stay importable with the stdlib alone.
-          pip install pytest requests urllib3
+          # The Cloudflare job tests use cryptography to sign real CSRs.
+          pip install pytest requests urllib3 cryptography
           # pytest-cov is reporting only: without it the tests still run, as before.
           if pip install pytest-cov; then
             pytest tests/ -q --cov=. --cov-report=
