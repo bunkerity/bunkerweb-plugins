@@ -25,8 +25,8 @@ LOGGER = setup_logger("CLOUDFLARE.AOP-CA-DOWNLOAD", getenv("LOG_LEVEL", "INFO"))
 status = 0
 cached_any = False
 
-# The scheduler ships /var/cache/bunkerweb to the instances only when a job exits 1, and
-# the "still fresh" path below exits 0 for a whole week. So a CA that was cached but never
+# The scheduler ships /var/cache/bunkerweb to the instances only when a job exits 1 or 3,
+# and the "still fresh" path below exits 0 for a whole week. So a CA that was cached but never
 # delivered would sit scheduler-side while the rendered conf on the instance already points
 # at /var/cache/bunkerweb/cloudflare/aop_ca.pem — configs are generated scheduler-side and
 # shipped, so the choice between the cached CA and the one shipped with the plugin looks at

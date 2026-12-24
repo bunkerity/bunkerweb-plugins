@@ -29,8 +29,8 @@ status = 0
 cached_any = False
 
 # A cache file written while a *later* item of the same run fails would make the job
-# exit >=2, and the scheduler ships /var/cache/bunkerweb to the instances only when a job
-# exits 1. This marker carries that pending delivery over to the next run so a refreshed
+# exit 2, and the scheduler ships /var/cache/bunkerweb to the instances only when a job
+# exits 1 or 3. This marker carries that pending delivery over to the next run so a refreshed
 # file can never sit in the scheduler's cache forever (see delivery_status()).
 PENDING_MARKER = "pending_delivery"
 
