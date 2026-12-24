@@ -336,6 +336,10 @@ If you come from 1.14:
   loaded an Origin CA certificate for it. Check that `CLOUDFLARE_API_TOKEN` is
   set, `CLOUDFLARE_MANAGE_ORIGIN_CERTS=yes`, and the token has
   `Zone:SSL and Certificates:Edit`.
+- **BunkerWeb serves its default certificate for a while after a restart.** An instance
+  that starts together with the scheduler gets its certificates once the jobs are done,
+  unless the scheduler still has its cache: give it a volume for `/data`, which
+  BunkerWeb's Kubernetes manifests don't.
 - **Authenticated Origin Pulls denies legitimate traffic (or never enforces).**
   In `enforce` mode the plugin denies any connection whose `$ssl_client_verify`
   isn't `SUCCESS`. Go back to `log` and follow the steps in
