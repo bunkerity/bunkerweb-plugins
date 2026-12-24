@@ -49,22 +49,26 @@ https_code() {
 		--connect-to www.example.com:8443:bunkerweb:8443 https://www.example.com:8443/ 2>/dev/null
 }
 
-# Readiness: wait until the untrusted client is DENIED over HTTPS. The plugin fails open
-# while the trusted-IP list is empty (BunkerWeb's loading page + the window before
-# cf-trusted-ips-download.py runs), so a 403 here means the list AND the origin cert have
-# been downloaded, synced to BunkerWeb and reloaded — fully ready.
-echo "ℹ️ Waiting for the cloudflare plugin to enforce deny over HTTPS ..."
+# curl writes the TLS details to stderr: redirect inside the container so they survive `exec -T`.
+served_cert() {
+	docker compose exec -T cf-client sh -c 'curl -ksv --connect-to www.example.com:8443:bunkerweb:8443 https://www.example.com:8443/ 2>&1' 2>/dev/null
+}
+
+# Readiness: wait for the origin certificate, the last thing to arrive. The ranges shipped with the
+# plugin deny untrusted clients from the first render, before any job ran, so a 403 alone proves
+# nothing about the jobs. The certificate does: it is issued by a job, delivered, then loaded.
+echo "ℹ️ Waiting for the origin certificate to be served and for the deny over HTTPS ..."
 success="ko"
 retry=0
 while [ $retry -lt 180 ] ; do
-	if [ "$(https_code evil-client)" = "403" ] ; then
+	if served_cert | grep -q "Mock Cloudflare Origin CA" && [ "$(https_code evil-client)" = "403" ] ; then
 		success="ok"
 		break
 	fi
 	retry=$((retry + 1))
 	sleep 1
 done
-[ "$success" = "ok" ] || fail "untrusted client never got denied — trusted IP list / origin cert not ready"
+[ "$success" = "ok" ] || fail "the origin certificate was never served, or the untrusted client never denied"
 echo "✅ Untrusted client (192.0.2.10) is denied (403)"
 
 # Every nginx worker must deny, not only the one that happened to answer above. BunkerWeb
@@ -107,10 +111,9 @@ docker compose logs bw-scheduler 2>/dev/null | grep -F "Successfully generated o
 docker compose logs cf-api-mock 2>/dev/null | grep -F "POST /certificates" >/dev/null || fail "the mock CF API was never asked to sign a certificate"
 echo "✅ Origin certificate generated via the mock CF API"
 
-# ... and BunkerWeb serves it over SNI. Redirect curl's verbose output inside the
-# container (sh -c '... 2>&1') so the TLS lines survive `docker compose exec -T`.
+# ... and BunkerWeb serves it over SNI.
 echo "ℹ️ Checking the served origin certificate ..."
-out="$(docker compose exec -T cf-client sh -c 'curl -ksv --connect-to www.example.com:8443:bunkerweb:8443 https://www.example.com:8443/ 2>&1' 2>/dev/null)"
+out="$(served_cert)"
 echo "$out" | grep -qE "subject:.*CN ?= ?www\.example\.com" || fail "served certificate subject is not CN=www.example.com (got: $(echo "$out" | grep -i subject | tr -d '\r'))"
 echo "$out" | grep -q "Mock Cloudflare Origin CA" || fail "served certificate is not issued by the mock Origin CA"
 echo "✅ BunkerWeb serves the Cloudflare origin certificate over SNI"
