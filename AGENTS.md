@@ -25,7 +25,7 @@ New-plugin scaffolding lives in `templates/`. Run commands from the repository r
 Release metadata lives in two places:
 
 1. **Individual plugin version** in each `plugin.json` (all share one version, currently `1.14`; `misc/check_compatibility.py` fails CI when they differ). Bump with `./misc/update_version.sh <new_version>` **run from the repo root** (it uses `find .` + `README.md` relative paths) — it rewrites every `plugin.json` **and the README badge** to that plugin version.
-2. **Plugins-collection compatibility** in `COMPATIBILITY.json`. Historical entries used a separate version stream. Starting with `1.12`, add an entry matching the plugin release version and list only validated BunkerWeb versions (`1.6.17` for `1.14`). CI checks the entry for the actual manifest version, not the highest historical key.
+2. **Plugins-collection compatibility** in `COMPATIBILITY.json`. Historical entries used a separate version stream. Starting with `1.12`, add an entry matching the plugin release version and list only validated BunkerWeb versions (`1.6.17` and `1.6.20` for `1.14`). CI checks the entry for the actual manifest version, not the highest historical key.
 
 `update_version.sh` only touches (1) and the README badges. When bumping: run the script for (1), and edit `COMPATIBILITY.json` by hand for (2). Preserve historical compatibility entries. The root `README.md` section "Compatibility and releases" names the current release, its BunkerWeb version and a tag example: update it by hand too.
 
