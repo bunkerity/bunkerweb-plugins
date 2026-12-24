@@ -54,10 +54,10 @@ served_cert() {
 	docker compose exec -T cf-client sh -c 'curl -ksv --connect-to www.example.com:8443:bunkerweb:8443 https://www.example.com:8443/ 2>&1' 2>/dev/null
 }
 
-# Poll an observable state: wait_for <what went wrong if it never comes> <command>
+# Poll an observable state: wait_for <what went wrong if it never comes> <command> [arguments]
 wait_for() {
 	local retry=0
-	until "$2" ; do
+	until "${@:2}" ; do
 		retry=$((retry + 1))
 		[ $retry -lt 180 ] || fail "$1"
 		sleep 1
@@ -158,6 +158,149 @@ headers=(--cert /certs/client.pem "${visitor[@]}" -H "Cf-Access-Jwt-Assertion: t
 expect "ip=203.0.113.50 cf=203.0.113.50 jwt=token" "Cloudflare headers from a Cloudflare range reach the application" cf-client "${headers[@]}" "$aop"
 expect "ip=192.0.2.10 cf= jwt=" "Cloudflare headers from anywhere else don't" evil-client "${headers[@]}" "$aop"
 
+zone_calls() {
+	docker compose logs cf-api-mock 2>/dev/null | grep -c "MOCK [A-Z]* /zones"
+}
+[ "$(zone_calls)" -eq 0 ] || fail "the plugin looked at the zones while zone AOP and the edge ban rule are off"
+echo "✅ The zones are left alone as long as zone AOP and the edge ban rule are off"
+
+# Start the scheduler again on the same database, with the settings exported just before. It runs all its jobs
+# once, then says that it is ready.
+scheduler_ready() {
+	docker compose exec -T bw-scheduler test -f /var/tmp/bunkerweb/scheduler.healthy 2>/dev/null
+}
+apply_settings() {
+	docker compose up -d bw-scheduler || fail "docker compose up failed"
+	wait_for "the scheduler never applied the new settings" scheduler_ready
+}
+
+# Without a break, the certificate that Cloudflare presents to the zone at that instant (see cf-api-mock) has to
+# get in and one signed by another CA must not: probe <zone> <url>, until /tmp/stop exists.
+probe() {
+	docker compose exec -dT cf-client sh -c '
+		code() {
+			curl -sk -o /dev/null -w "%{http_code}" --connect-to ::bunkerweb: --cert "$1" "$2"
+		}
+		until [ -e /tmp/stop ] ; do
+			# curl reads the file twice, for the certificate then for the key.
+			cp "/certs/$1.pem" "/tmp/$1.pem"
+			echo "$1 $(code "/tmp/$1.pem" "$2") $(code /certs/rogue.pem "$2")"
+			sleep 1
+		done >>/tmp/probes
+		echo "$1 over" >>/tmp/probes
+	' probe "$1" "$2" || fail "could not start the probe of $1"
+}
+probes_over() {
+	[ "$(docker compose exec -T cf-client grep -c over /tmp/probes)" = "2" ]
+}
+
+# presents <certificate> <answer> <url>
+presents() {
+	[ "$(answer cf-client --cert "/certs/$1.pem" "$3")" = "$2" ]
+}
+
+# The custom rules in order and the listed addresses, as the mock API has them: expect_edge <what it proves> [line...]
+edge() {
+	docker compose exec -T cfips-mock wget -qO - http://cf-api-mock:8080/__edge
+}
+expect_edge() {
+	local got
+	got="$(edge)"
+	[ "$got" = "$(printf '%s\n' "${@:2}")" ] || fail "$1: got '$got'"
+	echo "✅ $1"
+}
+# shellcheck disable=SC2016
+owner_rule='example.com v1 managed_challenge ip.src in $bunkerweb_bans'
+# shellcheck disable=SC2016
+rules=("$owner_rule"
+	'example.com v1 block (ip.src in $bunkerweb_bans and lower(http.host) in {"aop.example.com" "www.example.com"})'
+	'example.org v1 block (ip.src in $bunkerweb_bans and lower(http.host) in {"www.example.org"})')
+
+# One pass of the plugin's jobs that are due every <unit>: replay <unit> [options], see replay.py. It writes to
+# the logs of the scheduler, like any other pass.
+replay() {
+	docker compose exec -T bw-scheduler sh -c 'python3 - "$@" >/proc/1/fd/1 2>&1' replay "$@" <replay.py || fail "the pass failed ($*)"
+}
+
+# The zones whose certificate was uploaded, then the private keys that the scheduler still holds:
+# expect_uploads <what it proves> <zones> <keys>
+expect_uploads() {
+	local zones keys
+	zones="$(docker compose logs --no-log-prefix cf-api-mock 2>/dev/null | sed -n 's#^MOCK POST /zones/\(.*\)/origin_tls_client_auth 200$#\1#p' | xargs)"
+	keys="$(docker compose exec -T bw-scheduler find /var/tmp/bunkerweb/cloudflare -type f | sort | xargs)"
+	[ "$zones" = "$2" ] && [ "$keys" = "$3" ] || fail "$1: got '$zones' with '$keys' left"
+	echo "✅ $1"
+}
+
+echo "ℹ️ Turning on zone AOP, the edge ban sync and its rule ..."
+org=https://www.example.org:8443/
+accepted="ip=173.245.48.2 cf= jwt="
+probe example.com "$aop"
+export AOP_MODE=enforce AOP_SCOPE=zone EDGE_BAN_SYNC=yes EDGE_BAN_RULE=yes
+apply_settings
+expect "$accepted" "renewal: the certificate that the zone already had gets in" cf-client --cert /certs/example.org.pem "$org"
+probe example.org "$org"
+com_key=/var/tmp/bunkerweb/cloudflare/aop-zone-com.pem
+org_key=/var/tmp/bunkerweb/cloudflare/aop-zone-org.pem
+expect_uploads "the first pass uploads nothing: the instances get the certificates first" "" "$com_key $org_key"
+
+expect_edge "the rule is the last one of each zone, for the server names of BunkerWeb alone" "${rules[@]}"
+out="$(docker compose exec -T bw-scheduler bwcli ban 1.2.3.4 -exp 3600 2>&1)" || fail "bwcli ban failed: $out"
+replay minutes
+expect_edge "a ban reaches the list" "${rules[@]}" "bunkerweb_bans 1.2.3.4"
+out="$(docker compose exec -T bw-scheduler bwcli unban 1.2.3.4 2>&1)" || fail "bwcli unban failed: $out"
+replay minutes
+expect_edge "an unban takes it out of the list" "${rules[@]}"
+
+echo "ℹ️ Hourly passes: from the shared certificate to the one of the zone ..."
+replay hours
+expect_uploads "the next pass uploads the first certificate of a zone, without its key left behind" "zone-com" "$org_key"
+replay hours --later 24
+expect_uploads "a renewed certificate is uploaded a day after its delivery" "zone-com zone-org" ""
+replay hours --later 1
+wait_for "example.org still accepts the shared certificate" presents client 403 "$org"
+expect "$accepted" "example.com, enabled an hour ago, still accepts the shared certificate" cf-client --cert /certs/client.pem "$aop"
+replay hours --later 25 --offline
+expect "$accepted" "an instance that the scheduler could not reach goes on as before" cf-client --cert /certs/client.pem "$aop"
+replay hours
+wait_for "the pass after an outage should deliver again: the shared certificate still gets in" presents client 403 "$aop"
+echo "✅ The next pass delivers again, and the shared certificate is refused"
+expect "$accepted" "the certificate of the zone gets in" cf-client --cert /certs/example.com.pem "$aop"
+docker compose exec -T bw-scheduler openssl s_client -connect bunkerweb:8443 -servername aop.example.com </dev/null 2>/dev/null \
+	| grep -F "No client certificate CA names sent" >/dev/null || fail "zone scope should not name a CA: the certificate that Cloudflare has to present is signed by none it knows"
+expect "$accepted" "global scope in the same zone: the shared certificate gets in" cf-client --cert /certs/client.pem "$www"
+expect "$accepted" "global scope in the same zone: the certificate of the zone does too" cf-client --cert /certs/example.com.pem "$www"
+expect 403 "global scope in the same zone: a certificate signed by another CA does not" cf-client --cert /certs/rogue.pem "$www"
+
+# Where one half of the pair uploaded for example.com can be read: traces <CERTIFICATE|PRIVATE KEY>. The first
+# lines are left out: those of the key hold the modulus, which is in the certificate as well.
+traces() {
+	local lines
+	lines="$(docker compose exec -T cf-client sed -n "/BEGIN $1/,/END $1/{/^.\{64\}\$/p}" /certs/example.com.pem | tail -n 8)"
+	docker compose exec -T bw-scheduler grep -rqF "$lines" /var/cache/bunkerweb && echo "scheduler"
+	docker compose exec -T bw-scheduler grep -rqF "$lines" /var/lib/bunkerweb && echo "database"
+	docker compose exec -T bunkerweb grep -rqF "$lines" /var/cache/bunkerweb && echo "instance"
+	docker compose logs 2>/dev/null | grep -F "$lines" >/dev/null && echo "logs"
+}
+[ "$(traces CERTIFICATE | xargs)" = "scheduler database instance" ] || fail "the certificate should be found where its key is looked for (got: $(traces CERTIFICATE | xargs))"
+[ "$(traces "PRIVATE KEY")" = "" ] || fail "the private key was left in: $(traces "PRIVATE KEY" | xargs)"
+echo "✅ The private key is nowhere but at Cloudflare"
+
+echo "ℹ️ Back to the global scope, without the rule ..."
+export AOP_SCOPE=global EDGE_BAN_RULE=no
+apply_settings
+expect "$accepted" "the shared certificate gets in again" cf-client --cert /certs/client.pem "$aop"
+expect "$accepted" "so does the certificate of the zone, which Cloudflare goes on presenting" cf-client --cert /certs/example.com.pem "$aop"
+expect_edge "the rule of the plugin is gone, the one of the owner is not" "$owner_rule"
+
+docker compose exec -T cf-client touch /tmp/stop
+wait_for "a probe died on the way" probes_over
+docker compose exec -T cf-client grep -vxE "example\.(com|org) (200 403|over)" /tmp/probes && fail "Cloudflare was refused, or a certificate signed by another CA was not (zone, status for each)"
+echo "✅ At no time was Cloudflare refused, nor a certificate signed by another CA accepted"
+
+unset AOP_MODE AOP_SCOPE EDGE_BAN_SYNC EDGE_BAN_RULE
+calls_before="$(zone_calls)"
+
 # From here on BunkerWeb and the scheduler start again from nothing, no database and no cache, while
 # the mock account keeps the certificates issued above. The plugin no longer knows them: they stand
 # for certificates that somebody else made for the same names.
@@ -183,7 +326,7 @@ expiry() {
 	served_cert | grep "expire date"
 }
 daily_pass() {
-	docker compose exec -T bw-scheduler python3 - <daily.py || fail "the daily pass failed"
+	replay days
 }
 old_expiry="$(expiry)" || fail "could not read the expiry date of the served certificate"
 
@@ -214,8 +357,10 @@ certificate_replaced() {
 wait_for "the new certificate was never served" certificate_replaced
 echo "✅ The new certificate is served"
 daily_pass
-docker compose logs cf-api-mock 2>/dev/null | grep -F "MOCK DELETE" && fail "the plugin revoked a certificate it had not issued, or had only just replaced"
+docker compose logs cf-api-mock 2>/dev/null | grep -F "MOCK DELETE /certificates" && fail "the plugin revoked a certificate it had not issued, or had only just replaced"
 echo "✅ No certificate was revoked, neither the ones of somebody else nor the one just replaced"
+[ "$(zone_calls)" = "$calls_before" ] || fail "the plugin looked at the zones although zone AOP and the edge ban rule are off again"
+echo "✅ The zones were left alone since"
 
 if [ "$1" = "verbose" ] ; then
 	docker compose logs
