@@ -1,0 +1,414 @@
+"""The WAF rule that applies the synced bans: the real job script, against zones that keep rules as Cloudflare does."""
+
+import logging
+from types import SimpleNamespace
+
+import pytest
+
+from fake_scheduler import APIError
+
+SCRIPT = "cf-edge-ban-rule.py"
+A, B = "a.example.com", "b.example.com"
+READ_ONLY = {"version": "3", "last_updated": "2026-12-24T00:00:00Z", "categories": ["custom"]}
+
+
+def expression(*names, ban_list="bunkerweb_bans"):
+    hosts = " ".join(f'"{name}"' for name in names)
+    return f"(ip.src in ${ban_list} and lower(http.host) in {{{hosts}}})"
+
+
+class Rule(SimpleNamespace):
+    """A rule as the SDK returns it: attributes, and through to_dict() every field of the answer."""
+
+    def to_dict(self, *, mode):
+        assert mode == "json", "last_updated would not be serializable"
+        return dict(vars(self))
+
+
+class Zones:
+    """What Cloudflare holds. An edit replaces the definition of a rule: a field it leaves out is lost."""
+
+    def __init__(self, events):
+        self.events = events
+        self.names = {"zone": "example.com"}
+        self.tokens = {"dummy-token": ["zone"]}
+        self.rules = {}
+        self.errors = {}
+
+    def connect(self, api_token, **_):
+        def call(action, zone_id):
+            self.events.append((action, zone_id))
+            if error := self.errors.get((action, zone_id)):
+                raise error
+            if zone_id not in self.tokens[api_token]:
+                raise APIError(403, "Authentication error")
+
+        def zones(**_):
+            self.events.append(("zones", api_token))
+            if error := self.errors.get(("zones", api_token)):
+                raise error
+            return [SimpleNamespace(id=zone_id, name=self.names[zone_id]) for zone_id in self.tokens[api_token]]
+
+        def find(rule_id, ruleset_id, zone_id):
+            assert ruleset_id == f"ruleset-{zone_id}"
+            for index, rule in enumerate(self.rules[zone_id]):
+                if rule.id == rule_id:
+                    return index
+            raise APIError(404, "could not find rule")
+
+        def store(definition, rule_id):
+            assert not READ_ONLY.keys() & definition.keys(), "read-only fields must not be sent"
+            return Rule(**{"id": rule_id, "ref": rule_id, "enabled": True, "description": ""} | definition | READ_ONLY)
+
+        def get(phase, *, zone_id):
+            assert phase == "http_request_firewall_custom"
+            call("get", zone_id)
+            if zone_id not in self.rules:
+                raise APIError(404, "could not find entrypoint ruleset")
+            # Cloudflare leaves "rules" out of an empty ruleset.
+            return SimpleNamespace(id=f"ruleset-{zone_id}", rules=self.rules[zone_id] or None)
+
+        def create_ruleset(*, zone_id, name, kind, phase, rules):
+            call("create ruleset", zone_id)
+            assert name and kind == "zone" and phase == "http_request_firewall_custom" and zone_id not in self.rules
+            self.rules[zone_id] = [store(rule, f"new-{index}") for index, rule in enumerate(rules)]
+
+        def create(ruleset_id, *, zone_id, **definition):
+            call("create", zone_id)
+            assert ruleset_id == f"ruleset-{zone_id}"
+            self.rules[zone_id].append(store(definition, "new"))
+
+        def edit(rule_id, *, ruleset_id, zone_id, extra_body):
+            call("edit", zone_id)
+            self.rules[zone_id][find(rule_id, ruleset_id, zone_id)] = store(extra_body, rule_id)
+
+        def delete(rule_id, *, ruleset_id, zone_id):
+            call("delete", zone_id)
+            del self.rules[zone_id][find(rule_id, ruleset_id, zone_id)]
+
+        rules = SimpleNamespace(create=create, edit=edit, delete=delete)
+        return SimpleNamespace(zones=SimpleNamespace(list=zones), rulesets=SimpleNamespace(phases=SimpleNamespace(get=get), create=create_ruleset, rules=rules))
+
+
+@pytest.fixture
+def waf(job):
+    """``waf.run(**settings)`` executes the job for one service that wants the rule."""
+    zones = Zones(job.events)
+    job.factory.side_effect = zones.connect
+    zones.cache = job.cache
+    wanted = {"USE_CLOUDFLARE_EDGE_BAN_SYNC": "yes", "USE_REDIS": "yes", "CLOUDFLARE_ACCOUNT_ID": "account", "CLOUDFLARE_EDGE_BAN_RULE": "yes"}
+    zones.run = lambda **settings: job.run(SCRIPT, **{"MULTISITE": "yes", "SERVER_NAME": A, **wanted, **settings})
+    return zones
+
+
+def other_rules():
+    """Rules of the user, some of them on the same list."""
+    return [
+        Rule(id="1", ref="office", action="skip", expression="ip.src eq 192.0.2.1", enabled=True, action_parameters={"ruleset": "current"}, **READ_ONLY),
+        Rule(id="2", ref="2", action="block", expression="ip.src in $bunkerweb_bans", enabled=False, description="mine", **READ_ONLY),
+        # The SDK types ref as optional.
+        Rule(id="3", ref=None, action="log", expression="ip.src in $bunkerweb_bans", enabled=True, **READ_ONLY),
+    ]
+
+
+def test_creates_the_ruleset_with_the_rule_then_touches_nothing(waf):
+    assert waf.run(SERVER_NAME=f"{B} {A}") == 0
+    (rule,) = waf.rules["zone"]
+    assert rule.expression == '(ip.src in $bunkerweb_bans and lower(http.host) in {"a.example.com" "b.example.com"})'
+    assert (rule.action, rule.ref, rule.enabled) == ("block", "bunkerweb_bans", True)
+    assert "BunkerWeb" in rule.description
+    waf.events.clear()
+    assert waf.run(SERVER_NAME=f"{B} {A}") == 0
+    assert waf.events == [("zones", "dummy-token"), ("get", "zone")]
+
+
+@pytest.mark.parametrize("existing", ([], other_rules()), ids=("empty", "with rules"))
+def test_the_rule_goes_last_in_an_existing_ruleset(waf, existing):
+    waf.rules["zone"] = [*existing]
+    assert waf.run() == 0
+    *others, rule = waf.rules["zone"]
+    assert rule.expression == '(ip.src in $bunkerweb_bans and lower(http.host) in {"a.example.com"})'
+    assert (rule.action, rule.ref) == ("block", "bunkerweb_bans")
+    assert others == existing
+
+
+def test_nothing_wanted_and_nothing_placed_means_no_call(waf):
+    assert waf.run(CLOUDFLARE_EDGE_BAN_RULE="no") == 0
+    assert waf.events == []
+
+
+def test_a_change_of_services_updates_the_expression_and_nothing_else(waf):
+    """The user turned the block into a challenge with its own page, and paused it: that is theirs to decide."""
+    waf.rules["zone"] = other_rules()
+    assert waf.run() == 0
+    placed = waf.rules["zone"][-1]
+    theirs = {"action": "managed_challenge", "action_parameters": {"response": {"status_code": 403}}, "enabled": False, "logging": {"enabled": True}}
+    waf.rules["zone"] = [Rule(**vars(placed) | theirs | {"description": "paused by Ops"}), *other_rules()]
+    waf.events.clear()
+    assert waf.run(SERVER_NAME=f"{B} {A}") == 0
+    assert waf.events == [("zones", "dummy-token"), ("get", "zone"), ("edit", "zone")]
+    rule, *others = waf.rules["zone"]
+    assert vars(rule) == vars(placed) | theirs | {"description": "paused by Ops", "expression": expression(A, B)}
+    assert others == other_rules()
+
+
+def test_a_server_name_cannot_break_out_of_the_expression(waf):
+    """BunkerWeb accepts any character but a few in a server name."""
+    assert waf.run(SERVER_NAME='a"}or(1).example.com') == 0
+    assert waf.rules["zone"][0].expression == r'(ip.src in $bunkerweb_bans and lower(http.host) in {"a\"}or(1).example.com"})'
+
+
+@pytest.mark.parametrize(
+    "change",
+    (
+        {"USE_CLOUDFLARE_EDGE_BAN_SYNC": "no"},
+        {"USE_REDIS": "no"},
+        {"CLOUDFLARE_ACCOUNT_ID": ""},
+        {"USE_CLOUDFLARE": "no"},
+        {"CLOUDFLARE_EDGE_BAN_RULE": "no"},
+        {"SERVER_NAME": ""},
+    ),
+    ids=lambda change: "=".join(*change.items()),
+)
+def test_the_rule_is_removed_then_forgotten_once_unwanted(waf, change):
+    waf.rules["zone"] = other_rules()
+    assert waf.run() == 0
+    assert waf.run(**change) == 0
+    assert waf.rules["zone"] == other_rules()
+    waf.events.clear()
+    assert waf.run(**change) == 0
+    assert waf.events == []
+
+
+@pytest.mark.parametrize(
+    "missing", ({"USE_CLOUDFLARE_EDGE_BAN_SYNC": "no"}, {"USE_REDIS": "no"}, {"CLOUDFLARE_ACCOUNT_ID": ""}), ids=lambda missing: [*missing][0]
+)
+def test_a_rule_without_the_ban_sync_is_reported(waf, caplog, missing):
+    """Nothing fills the list: the setting must not look effective."""
+    assert waf.run(CLOUDFLARE_EDGE_BAN_RULE="no", **missing) == 0
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+    assert waf.run(**missing) == 0
+    (warning,) = [record.message for record in caplog.records if record.levelno >= logging.WARNING]
+    assert [*missing][0] in warning
+    assert waf.events == []
+
+
+@pytest.mark.parametrize("first", (0, 1, 2), ids=("first service", "second service", "global"))
+def test_a_removal_uses_the_first_token_that_sees_the_zone(waf, first):
+    """The token that placed the rule may be gone, and another one revoked."""
+    assert waf.run() == 0
+    tokens = ["a-token", "b-token", "dummy-token"]
+    waf.tokens = {token: ["zone"] if index >= first else [] for index, token in enumerate(tokens)}
+    if first:
+        waf.errors["zones", "a-token"] = APIError(401, "revoked")
+    waf.events.clear()
+    settings = {f"{A}_CLOUDFLARE_API_TOKEN": "a-token", f"{B}_CLOUDFLARE_API_TOKEN": "b-token"}
+    assert waf.run(SERVER_NAME=f"{A} {B}", CLOUDFLARE_EDGE_BAN_RULE="no", **settings) == 0
+    assert waf.rules["zone"] == []
+    assert [token for action, token in waf.events if action == "zones"] == tokens[: first + 1]
+
+
+@pytest.mark.parametrize("token", ("dummy-token", ""), ids=("blind token", "no token"))
+def test_a_rule_out_of_reach_is_reported_then_forgotten(waf, caplog, token):
+    assert waf.run() == 0
+    waf.tokens["dummy-token"] = []
+    assert waf.run(CLOUDFLARE_EDGE_BAN_RULE="no", CLOUDFLARE_API_TOKEN=token) == 0
+    (warning,) = [record.message for record in caplog.records if record.levelno >= logging.WARNING]
+    assert "example.com" in warning and "bunkerweb_bans" in warning
+    waf.events.clear()
+    assert waf.run(CLOUDFLARE_EDGE_BAN_RULE="no") == 0
+    assert waf.events == []
+
+
+@pytest.mark.parametrize("gone", ("ruleset", "rule", "meanwhile"))
+def test_a_rule_already_gone_counts_as_removed(waf, gone):
+    assert waf.run() == 0
+    if gone == "ruleset":
+        del waf.rules["zone"]
+    elif gone == "rule":
+        waf.rules["zone"] = other_rules()
+    else:
+        waf.errors["delete", "zone"] = APIError(404, "could not find rule")
+    assert waf.run(CLOUDFLARE_EDGE_BAN_RULE="no") == 0
+    waf.events.clear()
+    assert waf.run(CLOUDFLARE_EDGE_BAN_RULE="no") == 0
+    assert waf.events == []
+
+
+@pytest.mark.parametrize("failing", (("zones", "dummy-token"), ("get", "zone"), ("delete", "zone")), ids=lambda failing: failing[0])
+def test_a_failed_removal_is_tried_again(waf, failing):
+    assert waf.run() == 0
+    waf.errors[failing] = APIError(500, "unavailable")
+    assert waf.run(CLOUDFLARE_EDGE_BAN_RULE="no") == 2
+    waf.errors.clear()
+    assert waf.run(CLOUDFLARE_EDGE_BAN_RULE="no") == 0
+    assert waf.rules["zone"] == []
+
+
+def test_a_new_list_name_replaces_the_rule(waf):
+    """The former list is no longer updated: its rule would keep blocking addresses that BunkerWeb has released."""
+    waf.rules["zone"] = other_rules()
+    assert waf.run(CLOUDFLARE_BAN_LIST_NAME="former") == 0
+    assert waf.rules["zone"][-1].expression == expression(A, ban_list="former")
+    waf.events.clear()
+    assert waf.run() == 0
+    assert [event for event in waf.events if event[0] in ("create", "delete")] == [("delete", "zone"), ("create", "zone")]
+    *others, rule = waf.rules["zone"]
+    assert (rule.ref, rule.expression) == ("bunkerweb_bans", expression(A))
+    assert others == other_rules()
+    assert waf.run(CLOUDFLARE_EDGE_BAN_RULE="no") == 0
+    assert waf.rules["zone"] == other_rules()
+
+
+def test_a_former_rule_that_cannot_be_removed_is_not_lost(waf):
+    assert waf.run(CLOUDFLARE_BAN_LIST_NAME="former") == 0
+    waf.errors["delete", "zone"] = APIError(500, "unavailable")
+    assert waf.run() == 2
+    waf.errors.clear()
+    assert waf.run() == 0
+    assert [rule.ref for rule in waf.rules["zone"]] == ["bunkerweb_bans"]
+
+
+def test_each_zone_gets_the_names_of_its_own_services(waf):
+    """The names of a service may be spread over several zones, and a zone shared between services with their own tokens."""
+    waf.names["org"] = "example.org"
+    waf.tokens = {"dummy-token": ["zone", "org"], "b-token": ["zone"]}
+    settings = {
+        "SERVER_NAME": f"{A} {B} off.example.com",
+        f"{A}_SERVER_NAME": f"{A} www.example.org WWW.example.com intranet.lan",
+        f"{B}_CLOUDFLARE_API_TOKEN": "b-token",
+        "off.example.com_CLOUDFLARE_EDGE_BAN_RULE": "no",
+    }
+    assert waf.run(**settings) == 0
+    assert waf.rules["zone"][0].expression == expression(A, B, "www.example.com")
+    assert waf.rules["org"][0].expression == expression("www.example.org")
+    assert waf.run(**settings | {f"{A}_SERVER_NAME": A}) == 0
+    assert waf.rules["zone"][0].expression == expression(A, B)
+    assert waf.rules["org"] == []
+
+
+def test_a_single_site_covers_all_its_names(waf):
+    assert waf.run(MULTISITE="no", SERVER_NAME=f"{B} {A}") == 0
+    assert waf.rules["zone"][0].expression == expression(A, B)
+
+
+@pytest.mark.parametrize("action", ("get", "create ruleset"))
+def test_a_failing_zone_does_not_stop_the_others(waf, caplog, action):
+    waf.names["org"] = "example.org"
+    waf.tokens["dummy-token"].append("org")
+    waf.errors[action, "zone"] = APIError(500, "refused dummy-token")
+    assert waf.run(SERVER_NAME=f"{A} www.example.org") == 2
+    assert "example.com" in caplog.text and "dummy-token" not in caplog.text
+    assert waf.rules["org"][0].expression == expression("www.example.org")
+    waf.errors.clear()
+    assert waf.run(SERVER_NAME=f"{A} www.example.org") == 0
+    assert waf.rules["zone"][0].expression == expression(A)
+
+
+def test_a_rule_created_twice_is_managed_as_one(waf):
+    """The SDK sends a creation again when its answer got lost."""
+    assert waf.run() == 0
+    waf.rules["zone"].append(Rule(**vars(waf.rules["zone"][0]) | {"id": "twin"}))
+    assert waf.run(SERVER_NAME=f"{A} {B}") == 0
+    assert [rule.expression for rule in waf.rules["zone"]] == [expression(A, B)] * 2
+    assert waf.run(CLOUDFLARE_EDGE_BAN_RULE="no") == 0
+    assert waf.rules["zone"] == []
+
+
+def test_an_enabled_service_without_token_is_an_error(waf, caplog):
+    assert waf.run(CLOUDFLARE_API_TOKEN="") == 2
+    assert A in caplog.text
+    assert waf.events == []
+
+
+def test_a_service_without_token_does_not_stop_the_others(waf):
+    assert waf.run(SERVER_NAME=f"{A} {B}", CLOUDFLARE_API_TOKEN="", **{f"{B}_CLOUDFLARE_API_TOKEN": "dummy-token"}) == 2
+    assert waf.rules["zone"][0].expression == expression(B)
+
+
+@pytest.mark.parametrize("other_wants_it", ("yes", "no"))
+@pytest.mark.parametrize("lost", ("listing fails", "zone hidden", "no token"))
+def test_a_service_that_cannot_be_looked_up_stays_protected(waf, lost, other_wants_it):
+    """Another token could still edit the zone: the rule must neither lose the service nor be removed."""
+    waf.tokens["a-token"] = ["zone"]
+    settings = {
+        "SERVER_NAME": f"{A} {B}",
+        "CLOUDFLARE_API_TOKEN": "",
+        f"{A}_CLOUDFLARE_API_TOKEN": "a-token",
+        f"{B}_CLOUDFLARE_API_TOKEN": "dummy-token",
+        f"{B}_CLOUDFLARE_EDGE_BAN_RULE": other_wants_it,
+    }
+    assert waf.run(**settings) == 0
+    before = [*waf.rules["zone"]]
+    if lost == "listing fails":
+        waf.errors["zones", "a-token"] = APIError(500, "unavailable")
+    elif lost == "zone hidden":
+        waf.tokens["a-token"] = []
+    else:
+        settings[f"{A}_CLOUDFLARE_API_TOKEN"] = ""
+    waf.events.clear()
+    assert waf.run(**settings) == 2
+    assert waf.rules["zone"] == before
+    assert {action for action, _ in waf.events} <= {"zones", "get"}
+
+
+def test_a_rule_still_wanted_is_not_forgotten_along_with_its_token(waf, caplog):
+    assert waf.run() == 0
+    assert waf.run(CLOUDFLARE_API_TOKEN="") == 2
+    assert "manually" not in caplog.text
+    assert waf.run(CLOUDFLARE_EDGE_BAN_RULE="no") == 0
+    assert waf.rules["zone"] == []
+
+
+def test_an_expression_over_the_limit_leaves_the_rule_alone(waf, caplog):
+    longest = "x" * (4096 - len(expression(".example.com"))) + ".example.com"
+    assert waf.run(SERVER_NAME=longest) == 0
+    assert len(waf.rules["zone"][0].expression) == 4096
+    before = [*waf.rules["zone"]]
+    waf.events.clear()
+    # The new list has a longer name: there, the former rule must survive as well.
+    assert waf.run(SERVER_NAME=f"x{longest}") == 2
+    assert waf.run(SERVER_NAME=longest, CLOUDFLARE_BAN_LIST_NAME="bunkerweb_bans_2") == 2
+    assert "4096" in caplog.text and "example.com" in caplog.text
+    assert waf.rules["zone"] == before
+    assert {action for action, _ in waf.events} == {"zones", "get"}
+
+
+def test_a_rule_whose_creation_timed_out_can_still_be_removed(waf):
+    waf.errors["create ruleset", "zone"] = TimeoutError("no answer")
+    assert waf.run() == 2
+    waf.rules["zone"] = [Rule(id="created", ref="bunkerweb_bans", expression=expression(A))]
+    assert waf.run(CLOUDFLARE_EDGE_BAN_RULE="no") == 0
+    assert waf.rules["zone"] == []
+
+
+def test_no_rule_is_created_when_it_cannot_be_remembered(waf, monkeypatch):
+    monkeypatch.setattr(waf.cache, "cache_file", lambda *_: (False, "database is locked"))
+    assert waf.run() == 2
+    assert waf.rules == {}
+
+
+def test_nothing_is_done_after_a_failed_cache_restore(waf):
+    waf.cache.restore_ok = False
+    assert waf.run() == 2
+    assert waf.events == []
+
+
+@pytest.mark.parametrize(
+    ("action", "placed", "settings"),
+    (
+        ("zones", False, {}),
+        ("zones", True, {"CLOUDFLARE_EDGE_BAN_RULE": "no"}),
+        ("get", False, {}),
+        ("create", False, {}),
+        ("edit", True, {"SERVER_NAME": B}),
+        ("delete", True, {"CLOUDFLARE_EDGE_BAN_RULE": "no"}),
+    ),
+)
+def test_the_token_never_shows_in_the_logs(waf, caplog, action, placed, settings):
+    waf.rules["zone"] = []
+    if placed:
+        assert waf.run() == 0
+    waf.errors[action, "dummy-token" if action == "zones" else "zone"] = APIError(500, "refused dummy-token")
+    assert waf.run(**settings) == 2
+    assert "refused" in caplog.text and "dummy-token" not in caplog.text

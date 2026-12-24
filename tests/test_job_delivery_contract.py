@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # Jobs whose cache is never read by an instance, so nothing has to be shipped.
 EXEMPT = {
+    "cf-edge-ban-rule.py": "ban_rules.json is read by the next run of this same job",
     # The ownership registry the push job keeps for itself, scheduler-side only.
     "syswarden-ban-push.py": "pushed.json is read by the next run of this same job",
     # ui/actions.py reads this straight from the database, which is always current.
