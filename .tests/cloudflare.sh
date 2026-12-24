@@ -54,21 +54,26 @@ served_cert() {
 	docker compose exec -T cf-client sh -c 'curl -ksv --connect-to www.example.com:8443:bunkerweb:8443 https://www.example.com:8443/ 2>&1' 2>/dev/null
 }
 
+# Poll an observable state: wait_for <what went wrong if it never comes> <command>
+wait_for() {
+	local retry=0
+	until "$2" ; do
+		retry=$((retry + 1))
+		[ $retry -lt 180 ] || fail "$1"
+		sleep 1
+	done
+}
+
 # Readiness: wait for the origin certificate, the last thing to arrive. The ranges shipped with the
 # plugin deny untrusted clients from the first render, before any job ran, so a 403 alone proves
 # nothing about the jobs. The certificate does: it is issued by a job, delivered, then loaded.
-echo "ℹ️ Waiting for the origin certificate to be served and for the deny over HTTPS ..."
-success="ko"
-retry=0
-while [ $retry -lt 180 ] ; do
-	if served_cert | grep -q "Mock Cloudflare Origin CA" && [ "$(https_code evil-client)" = "403" ] ; then
-		success="ok"
-		break
-	fi
-	retry=$((retry + 1))
-	sleep 1
-done
-[ "$success" = "ok" ] || fail "the origin certificate was never served, or the untrusted client never denied"
+origin_cert_served() {
+	served_cert | grep -q "Mock Cloudflare Origin CA"
+}
+echo "ℹ️ Waiting for the origin certificate to be served ..."
+wait_for "the origin certificate was never served" origin_cert_served
+code="$(https_code evil-client)"
+[ "$code" = "403" ] || fail "the untrusted client (192.0.2.10) should be denied (got $code)"
 echo "✅ Untrusted client (192.0.2.10) is denied (403)"
 
 # Every nginx worker must deny, not only the one that happened to answer above. BunkerWeb
@@ -121,6 +126,96 @@ echo "✅ BunkerWeb serves the Cloudflare origin certificate over SNI"
 # Feature F1: the Authenticated Origin Pull CA was downloaded.
 docker compose logs bw-scheduler 2>/dev/null | grep -F "Authenticated Origin Pull CA" >/dev/null || fail "AOP CA download job did not report success"
 echo "✅ Authenticated Origin Pull CA downloaded"
+
+# What the application received (see upstream.conf), or the status code when BunkerWeb refuses the
+# request: answer <client> [curl options] <url>
+answer() {
+	docker compose exec -T "$1" curl -skf -w "%{onerror}%{http_code}" --connect-to ::bunkerweb: "${@:2}" 2>/dev/null
+}
+
+# expect <answer> <what it proves> <client> [curl options] <url>
+expect() {
+	local got
+	got="$(answer "${@:3}")"
+	[ "$got" = "$1" ] || fail "$2: expected '$1', got '$got'"
+	echo "✅ $2"
+}
+
+www=https://www.example.com:8443/
+aop=https://aop.example.com:8443/
+visitor=(-H "CF-Connecting-IP: 203.0.113.50")
+
+echo "ℹ️ Testing Authenticated Origin Pulls ..."
+expect 403 "enforce: plain HTTP is denied" cf-client http://aop.example.com:8080/
+expect 403 "enforce: HTTPS without a client certificate is denied" cf-client "$aop"
+expect 403 "enforce: a certificate signed by another CA is denied" cf-client --cert /certs/rogue.pem "$aop"
+expect "ip=173.245.48.2 cf= jwt=" "enforce: a certificate signed by the loaded CA is accepted" cf-client --cert /certs/client.pem "$aop"
+expect "ip=173.245.48.2 cf= jwt=" "log: a certificate signed by another CA is accepted" cf-client --cert /certs/rogue.pem "$www"
+
+# Both clients get through on this service and send the same thing: only the address differs.
+echo "ℹ️ Testing which Cloudflare headers reach the application ..."
+headers=(--cert /certs/client.pem "${visitor[@]}" -H "Cf-Access-Jwt-Assertion: token")
+expect "ip=203.0.113.50 cf=203.0.113.50 jwt=token" "Cloudflare headers from a Cloudflare range reach the application" cf-client "${headers[@]}" "$aop"
+expect "ip=192.0.2.10 cf= jwt=" "Cloudflare headers from anywhere else don't" evil-client "${headers[@]}" "$aop"
+
+# From here on BunkerWeb and the scheduler start again from nothing, no database and no cache, while
+# the mock account keeps the certificates issued above. The plugin no longer knows them: they stand
+# for certificates that somebody else made for the same names.
+ctl() {
+	docker compose exec -T cfips-mock wget -qO /dev/null "http://cf-api-mock:8080/__ctl?$1" || fail "could not control the mock CF API"
+}
+echo "ℹ️ Starting from scratch while the IP lists and the AOP CA can't be downloaded ..."
+docker compose exec -T cfips-mock touch /tmp/down || fail "could not take the IP lists down"
+ctl "aop=ko&days=10"
+docker compose up -d --force-recreate --renew-anon-volumes -t 0 bunkerweb bw-scheduler || fail "docker compose up failed"
+wait_for "the origin certificate was never served" origin_cert_served
+docker compose logs cfips-mock 2>/dev/null | grep -F 'GET /ips-v4/ HTTP/1.1" 503' >/dev/null || fail "the IP lists were not down"
+docker compose logs cf-api-mock 2>/dev/null | grep -F "GET /aop-ca.pem 503" >/dev/null || fail "the AOP CA was not down"
+expect 403 "the untrusted client is denied" evil-client "$www"
+expect "ip=203.0.113.50 cf=203.0.113.50 jwt=" "a Cloudflare-range client gets in and the application sees the real visitor" cf-client "${visitor[@]}" "$www"
+expect 403 "enforce: HTTPS without a client certificate is denied" cf-client "$aop"
+docker compose exec -T bw-scheduler openssl s_client -connect bunkerweb:8443 -servername aop.example.com </dev/null 2>/dev/null \
+	| grep -F "origin-pull.cloudflare.net" >/dev/null || fail "BunkerWeb does not ask for a certificate signed by the CA shipped with the plugin"
+echo "✅ enforce: the CA shipped with the plugin is the one in use"
+
+# The certificate just issued has 10 days left, so each pass wants to replace it.
+expiry() {
+	served_cert | grep "expire date"
+}
+daily_pass() {
+	docker compose exec -T bw-scheduler python3 - <daily.py || fail "the daily pass failed"
+}
+old_expiry="$(expiry)" || fail "could not read the expiry date of the served certificate"
+
+echo "ℹ️ Daily pass: the lists are back with a new range, no certificate can be issued ..."
+expect 403 "an address of the new range is still denied" new-client "$www"
+docker compose exec -T cfips-mock rm /tmp/down || fail "could not bring the IP lists back"
+ctl "create=ko"
+daily_pass
+new_range_applied() {
+	[ "$(https_code new-client)" = "200" ]
+}
+wait_for "the new range was never applied" new_range_applied
+expect "ip=203.0.113.50 cf=203.0.113.50 jwt=" "the new range is trusted without rendering the configuration again" new-client "${visitor[@]}" "$www"
+expect 403 "the untrusted client is still denied" evil-client "$www"
+docker compose logs cf-api-mock 2>/dev/null | grep -F "POST /certificates 400" >/dev/null || fail "the plugin did not try to replace the certificate"
+[ "$(expiry)" = "$old_expiry" ] || fail "the old certificate must stay served when its replacement can't be issued"
+echo "✅ The old certificate stays served when its replacement can't be issued"
+
+# The second pass is there for the replaced certificate, which must outlive it.
+echo "ℹ️ Daily passes: certificates can be issued again ..."
+ctl "create=ok&days=3650"
+daily_pass
+certificate_replaced() {
+	local now
+	now="$(expiry)"
+	[ -n "$now" ] && [ "$now" != "$old_expiry" ]
+}
+wait_for "the new certificate was never served" certificate_replaced
+echo "✅ The new certificate is served"
+daily_pass
+docker compose logs cf-api-mock 2>/dev/null | grep -F "MOCK DELETE" && fail "the plugin revoked a certificate it had not issued, or had only just replaced"
+echo "✅ No certificate was revoked, neither the ones of somebody else nor the one just replaced"
 
 if [ "$1" = "verbose" ] ; then
 	docker compose logs
