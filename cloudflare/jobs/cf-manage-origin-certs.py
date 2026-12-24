@@ -241,7 +241,7 @@ try:
             if failed:
                 status = 2
         except APIConnectionError as error:
-            # The other services would wait just as long, and the scheduler publishes nothing until its jobs are done.
+            # The other services would wait just as long, and the scheduler does nothing else until its jobs are done.
             LOGGER.error(f"Can't reach the Cloudflare API, leaving the remaining origin certificates to the next run: {error_message(error, api_token)}")
             status = 2
             break

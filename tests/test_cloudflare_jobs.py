@@ -429,7 +429,7 @@ def test_exception_is_isolated_and_partial_success_is_delivered(job, bad_index):
 
 @pytest.mark.parametrize(("issued", "code"), [(0, 2), (1, 3)])
 def test_an_unreachable_api_is_not_awaited_again_for_each_service(job, issued, code):
-    """The scheduler publishes nothing, for any plugin, until its jobs are done."""
+    """The scheduler does nothing else, for any plugin, until its jobs are done."""
     issue = job.certs.create.side_effect
 
     def silent(**kw):
