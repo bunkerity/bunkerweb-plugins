@@ -111,6 +111,7 @@ class Sync:
         self.asks = rules.asks(env)
         self.connectors: Dict[Tuple[str, str], Any] = {}
         self.asked = {ask.name: ask for ask in reversed(self.asks)}
+        self.spelled = rules.spellings(env)
         self.targets: Dict[str, Tuple[List[str], Set[str]]] = {}
         # Those about which the DNS said nothing, not even that they do not exist
         self.unanswered: Set[str] = set()
@@ -149,6 +150,7 @@ class Sync:
             "state": state,
             **dict.fromkeys(("provider", "zone", "reason", "visible", "delete_at")),
             "checked_at": ((self.previous or {}).get((name, service)) or {}).get("checked_at"),
+            "addresses": [],
             "notes": [],
             "warnings": [],
             **said,
@@ -266,8 +268,24 @@ class Sync:
             # It answers, but through this very name.
             raise Problem("target_loop", target=ask.target)
         if not found:
-            raise Problem("target_unresolved", target=target)
+            ours = target in self.managed and self.said[target, self.managed[target].service]["state"] != "outside"
+            if ours or any(map(self.is_missing, through)):
+                raise Problem("target_unresolved", target=target)
+            raise Problem("target_silent" if target in self.unanswered else "target_absent", target=target)
         return kept or found
+
+    def proxied_target(self, ask: rules.Ask) -> Optional[str]:
+        """The first proxied name managed here that a name leads to: the visitors get the addresses of Cloudflare, not those of its settings."""
+        target = ask.target
+        while managed := self.managed.get(target):
+            said = self.said[managed.name, managed.service]
+            if said["state"] not in ANSWERS or said["visible"] is False:
+                # What it carries is not what the settings want: the DNS was asked.
+                return None
+            if managed.proxied:
+                return target
+            target = managed.target
+        return None
 
     def is_fresh(self, ask: rules.Ask) -> bool:
         entry, before = self.names.get(ask.name), (self.previous or {}).get((ask.name, ask.service))
@@ -291,13 +309,17 @@ class Sync:
                 except Problem as problem:
                     ask.problem = problem
         self.managed = {ask.name: ask for ask in self.asks if not ask.problem}
+        if self.applying:
+            self.mark_left_behind()
         for ask in self.asks:
             if ask.problem:
-                self.fail(ask.name, ask.service, ask.problem, provider=ask.provider)
+                self.fail(ask.name, ask.service, ask.problem, provider=ask.provider, warnings=self.left_behind(ask))
                 continue
             if self.is_fresh(ask):
                 before = self.previous[ask.name, ask.service]  # type: ignore
-                self.said[ask.name, ask.service] = before | {"warnings": self.warnings(ask, before["zone"])}
+                # The settings do not tell this one, which goes with the addresses and the notes.
+                kept = [warning for warning in before["warnings"] if warning["code"] == "behind_cloudflare"]
+                self.said[ask.name, ask.service] = before | {"warnings": [*self.warnings(ask, before["zone"]), *kept]}
                 continue
             connector, zone = self.connector(str(ask.provider), ask.credentials), None
             try:
@@ -310,7 +332,7 @@ class Sync:
                 ask.problem = problem
                 # A paused zone is still read, to show what is there.
                 if problem.code != "zone_paused":
-                    self.fail(ask.name, ask.service, problem, provider=ask.provider, zone=zone)
+                    self.fail(ask.name, ask.service, problem, provider=ask.provider, zone=zone, warnings=self.left_behind(ask))
                     continue
             zones.setdefault((id(connector), zone), (connector, []))[1].append(ask)
         # Where they lead, the DNS does not show it behind the proxy.
@@ -336,15 +358,46 @@ class Sync:
         # A name left out of the answer is not a name without records.
         self.there |= {name: read.get(name, Problem("no_answer")) for name in names}
 
+    def is_elsewhere(self, ask: rules.Ask) -> Optional[bool]:
+        """Whether the settings give a name to another provider or server than the one that has its records. None if they do not tell."""
+        entry = self.names[ask.name]
+        if not ask.provider:
+            return None
+        if ask.provider != entry["provider"]:
+            return True
+        with suppress(Problem):
+            return self.connector(ask.provider, ask.credentials).server != entry.get("server", "")
+        return None
+
+    def mark_left_behind(self) -> None:
+        """Before anything is read: the former records may be the only ones that answer, so they stay even if the new place never can be read."""
+        for name, entry in self.names.items():
+            elsewhere = self.is_elsewhere(self.asked[name]) if name in self.asked and entry["records"] else None
+            if elsewhere:
+                entry["left_behind"] = True
+            elif elsewhere is False:
+                entry.pop("left_behind", None)
+
+    def left_behind(self, ask: rules.Ask) -> List[Dict[str, Any]]:
+        """What to say of a name as long as its new place is not read."""
+        entry = self.names.get(ask.name, {})
+        if not entry.get("left_behind") or ask is not self.asked[ask.name] or self.is_elsewhere(ask) is False:
+            return []
+        return [{"code": "left_behind", "params": {"provider": entry["provider"]}}]
+
     @staticmethod
     def warnings(ask: rules.Ask, zone: str) -> List[Dict[str, Any]]:
-        return [{"code": code, "params": {}} for code in rules.warnings(ask, zone)]
+        said: List[Dict[str, Any]] = [{"code": code, "params": {}} for code in rules.warnings(ask, zone)]
+        # It may be meant for visitors of the same network. Behind the proxy, it was refused.
+        if private := next(filter(rules.is_private, ask.addresses), None):
+            said.append({"code": "private_address", "params": {"address": private}})
+        return said
 
     def sync_zone(self, connector: Connector, zone: str, asks: List[rules.Ask]) -> None:
         changes: List[Change] = []
         plans: Dict[str, Tuple[rules.Ask, Dict[str, Any], Optional[Dict[str, Any]], Change]] = {}
         for ask in asks:
-            said: Dict[str, Any] = {"provider": ask.provider, "zone": zone}
+            said: Dict[str, Any] = {"provider": ask.provider, "zone": zone, "warnings": self.left_behind(ask)}
             try:
                 records = self.there[ask.name]
                 if isinstance(records, Problem):
@@ -415,11 +468,19 @@ class Sync:
             instead = rules.instead_of_cname(ask.name, zone, ask.proxied, shared, connector.flattens)
             addresses = self.leads_to(ask, there, published=bool(instead))
             contents = addresses if instead else [ask.target]
+            # Those behind its target, for the page.
+            said["addresses"] = addresses
             if instead:
                 # The DNS of the scheduler may be an internal one, whose addresses mean nothing to the visitors.
                 if hidden := next((address for address in addresses if rules.is_private(address) or not rules.is_assignable(address)), None):
                     raise Problem("target_private", target=ask.target, address=hidden)
-                said["notes"] = [{"code": instead, "params": {"target": ask.target}}]
+            if instead or ask.name == zone:
+                said["notes"] = [{"code": instead or "cname_apex", "params": {"target": ask.target}}]
+            if through := self.proxied_target(ask):
+                said["addresses"] = []
+                said["notes"] = [*said.get("notes", []), {"code": "target_proxied", "params": {"target": through}}]
+                if ask.provider != "cloudflare":
+                    said["warnings"] = [*said["warnings"], {"code": "behind_cloudflare", "params": {"target": through}}]
         said["wanted"] = wanted = rules.records(ask, contents)
         entry = self.names.get(ask.name)
         state, delete, create = rules.decide(there, wanted, self.known(connector, zone, ask), ask.adopt, connector.compared)
@@ -432,6 +493,11 @@ class Sync:
         """Where the records of a name are. Several servers may hold the same zone."""
         return entry["provider"], entry.get("server", ""), entry["zone"]
 
+    @classmethod
+    def located(cls, entry: Dict[str, Any]) -> str:
+        provider, server, zone = cls.place(entry)
+        return f"{zone} at {provider}{server and f' ({server})'}"
+
     def known(self, connector: Connector, zone: str, ask: rules.Ask) -> Optional[List[Record]]:
         """What the plugin wrote for a name. What it wrote in another place says nothing of the records found in this one."""
         entry = self.names.get(ask.name)
@@ -441,8 +507,7 @@ class Sync:
         """The entry of a name, new if the name was managed in another place: the zone may still be served there, so nothing is deleted."""
         entry, here = self.names.get(ask.name), {"service": ask.service, "provider": ask.provider, "server": connector.server, "zone": zone}
         if entry and self.place(entry) != self.place(here):
-            now, former = (f"{zone} at {provider}{server and f' ({server})'}" for provider, server, zone in map(self.place, (here, entry)))
-            LOGGER.info(f"{ask.name}: now in {now}, its records in {former} stay: {text(entry['records'])}")
+            LOGGER.info(f"{ask.name}: now in {self.located(here)}, its records in {self.located(entry)} stay: {text(entry['records'])}")
             entry = None
         # Even without records, it says that the plugin wrote this name once: the former name servers may go on answering for it.
         return (entry or {"records": []}) | here
@@ -484,7 +549,7 @@ class Sync:
     # Names that no service asks for any more
 
     def settle_absent(self) -> List[str]:
-        """Forget those that nobody manages any more, keep those of the drafts, and return the others: they were removed."""
+        """Forget those that nobody manages any more, keep those of the drafts or written otherwise, and return the others: they were removed."""
         for name in self.names.keys() & self.asked.keys():
             self.names[name]["service"] = self.asked[name].service
             self.names[name].pop("gone_at", None)
@@ -501,9 +566,13 @@ class Sync:
                 LOGGER.info(f"{name}: no longer managed, its records stay: {text(entry['records']) or 'none was written by the plugin'}")
                 del self.names[name]
                 continue
-            if fate == "draft":
+            if fate == "draft" or name in self.spelled:
                 entry.pop("gone_at", None)
-                self.fail(name, entry["service"], Problem("draft"), **said)
+                self.fail(name, entry["service"], Problem("draft") if fate == "draft" else Problem("other_spelling", name=self.spelled[name]), **said)
+                continue
+            if entry.get("left_behind"):
+                LOGGER.warning(f"{name}: no longer managed, to delete by hand in {self.located(entry)}: {text(entry['records'])}")
+                del self.names[name]
                 continue
             gone.append(name)
         return gone
@@ -511,6 +580,8 @@ class Sync:
     def in_use(self) -> Tuple[Dict[str, str], List[str]]:
         """The names that a published one leads to, by its settings or by a record, with the one that does. Then those that could not be checked."""
         settings, unsure = rules.destinations(self.env), []
+        # A name that is only written otherwise still leads where its records do.
+        settings |= {name: set() for name in self.spelled if name in self.names and name not in settings}
 
         def is_known(name: str) -> bool:
             return isinstance(self.there.get(name), list) or "leads" in self.names.get(name, {})
@@ -587,8 +658,10 @@ class Sync:
         entry, (own, by_service) = self.names[name], self.known_accounts
         # The one that wrote it comes first: the settings may have given this name to another one since.
         found = [self.writers.get((entry["provider"], *entry.get("settings", [])[1:2]))]
+        # What a removed service had may still be in the environment.
+        service = entry["service"] if entry["service"] in by_service else ""
         with suppress(Problem):
-            now = rules.account(name, own, by_service.get(entry["service"], by_service[""]))
+            now = rules.account(name, own, by_service[service], rules.setting(self.env, service, "DNSRECORDS_ACCOUNT"))
             if now.provider == entry["provider"] and now.credentials not in found:
                 found.append(now.credentials)
         return [credentials for credentials in found if credentials]
@@ -750,12 +823,25 @@ class Sync:
             LOGGER.warning(f"{problem}: {', '.join(names)}")
 
 
+def tell_what_stays() -> None:
+    """For the log only: a discovery that is empty for a moment must not delete everything, but the last service may well be gone for good."""
+    try:
+        job = Job(LOGGER, __file__)
+        saved = job.db.get_job_cache_file(job.job_name, "registry.json")
+        for name, entry in loads(saved)["names"].items() if saved else ():
+            if entry["records"]:
+                LOGGER.warning(f"{name}: its records stay in {Sync.located(entry)}: {text(entry['records'])}")
+    except Exception as error:
+        LOGGER.warning(f"Could not tell which records stay: {where(error)}")
+
+
 try:
     settings = environ.copy()
     if rules.services(settings):
         status = Sync(settings, Job(LOGGER, __file__)).run()
     else:
         LOGGER.warning("BunkerWeb has no service: nothing is changed")
+        tell_what_stays()
         status = 0
 except Unsaved as error:
     status = 2

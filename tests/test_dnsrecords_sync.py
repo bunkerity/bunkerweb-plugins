@@ -497,10 +497,34 @@ def test_a_name_that_answers_although_the_api_shows_nothing_is_a_conflict(job):
 
 
 def test_no_service_at_all_changes_nothing(job):
-    job.run()
+    job.put(proxied(), name="external.example.com")
+    job.run({APP: {}, "app.example.net": OVH, "external.example.com": {}})
     before = deepcopy(job.world.rows)
     assert job.run({}, DNSRECORDS_DELETE_AFTER="0", later=48 * HOUR) == 0
     assert job.world.rows == before and not job.world.events
+    # A discovery that is empty for a moment must not delete everything, but the last site may well be gone for good.
+    assert sorted(line.getMessage() for line in job.caplog.records if line.levelno == logging.WARNING) == [
+        "BunkerWeb has no service: nothing is changed",
+        f"{APP}: its records stay in example.com at cloudflare: A {BW}",
+        f"app.example.net: its records stay in example.net at ovh: A {BW}",
+    ]
+
+
+@pytest.mark.parametrize("damage", [None, b"{", b"[]", b'{"names": {"app.example.com": 1}}'])
+def test_no_service_at_all_is_no_failure_when_the_registry_cannot_be_read(job, damage):
+    job.world.rows |= {"registry.json": damage} if damage else {}
+    assert job.run({}) == 0
+    assert ("Could not tell which records stay" in job.caplog.text) is bool(damage)
+    job.world.unreadable = True
+    assert job.run({}) == 0 and "Could not tell which records stay: ConnectionError" in job.caplog.text
+
+
+def test_no_service_at_all_is_no_failure_without_a_database(job, monkeypatch):
+    def unreachable(*_):
+        raise ConnectionError(f"mysql://user:{SECRET}@db")
+
+    monkeypatch.setitem(sys.modules, "jobs", SimpleNamespace(Job=unreachable))
+    assert job.run({}) == 0 and "Could not tell which records stay: ConnectionError" in job.caplog.text
 
 
 def test_a_zone_that_cannot_be_read_loses_nothing(job):
@@ -726,6 +750,7 @@ def test_a_name_leads_to_a_name_with_a_cname(job):
     job.world.dns["bw.example.org"] = [BW]
     job.run({"app.example.net": {}}, DNSRECORDS_PROVIDER="ovh", DNSRECORDS_TARGET="bw.example.org")
     assert job.there("app.example.net", "example.net", "ovh") == [("CNAME", "bw.example.org")] and job.state("app.example.net")["notes"] == []
+    assert job.state("app.example.net")["addresses"] == [BW]
 
 
 @pytest.mark.parametrize("name, note", [("example.net", "addresses_apex"), ("mail.example.net", "addresses_shared")])
@@ -743,7 +768,19 @@ def test_addresses_are_written_where_a_cname_is_impossible(job, name, note):
     # A target that stops answering changes nothing.
     job.world.dns.clear()
     assert job.run({name: {}}, later=HOUR, **settings) == 2
-    assert reason(job.state(name)) == ("target_unresolved", {"target": "bw.example.org"}) and not job.world.calls("apply")
+    assert reason(job.state(name)) == ("target_silent", {"target": "bw.example.org"}) and not job.world.calls("apply")
+    # Nor does one that has lost its addresses, which is said otherwise.
+    job.world.dns["bw.example.org"] = []
+    assert job.run({name: {}}, later=HOUR, **settings) == 2
+    assert reason(job.state(name)) == ("target_absent", {"target": "bw.example.org"}) and not job.world.calls("apply")
+
+
+@pytest.mark.parametrize("proxied", ["yes", "no"])
+def test_the_page_can_explain_a_cname_at_the_apex(job, proxied):
+    job.world.dns["bw.example.org"] = [BW]
+    job.run({"example.com": {}, "app.example.com": {}}, DNSRECORDS_TARGET="bw.example.org", DNSRECORDS_PROXIED=proxied)
+    assert job.state("example.com")["notes"] == [{"code": "cname_apex", "params": {"target": "bw.example.org"}}]
+    assert job.state("app.example.com")["notes"] == []
 
 
 def test_cloudflare_flattens_the_apex(job):
@@ -790,6 +827,81 @@ def test_the_address_that_the_proxy_hides_is_not_published_through_another_name(
     job.world.dns["bw.example.com"] = ["198.51.100.200"]
     assert job.run(services) == 0
     assert job.there("example.net", "example.net", "ovh") == [("A", "198.51.100.200")]
+
+
+def behind(target):
+    """The note and the warning of a name that is not at Cloudflare."""
+    return [{"code": code, "params": {"target": target}} for code in ("target_proxied", "behind_cloudflare")]
+
+
+@pytest.mark.parametrize("mode", ["preview", "apply"])
+def test_the_address_that_the_proxy_hides_is_not_given_as_the_one_behind_a_name(job, mode):
+    note, warning = behind("bw.example.com")
+    services = {
+        "bw.example.com": {},
+        "via.example.net": via("bw.example.com"),
+        "example.net": via("bw.example.com"),
+        # Through a name that is not proxied.
+        "far.example.net": via("via.example.net"),
+        "www.example.com": {"DNSRECORDS_TARGET": "bw.example.com"},
+    }
+    job.world.dns["bw.example.com"] = ["198.51.100.200"]
+    # The second run does not read them again.
+    for later in (0, 60):
+        assert job.run(services, DNSRECORDS_MODE=mode, later=later) == 0
+        assert {name: job.state(name)["addresses"] for name in services} == dict.fromkeys(services, [])
+        assert {name: (job.state(name)["notes"], job.state(name)["warnings"]) for name in services} == {
+            "bw.example.com": ([], []),
+            "via.example.net": ([note], [warning]),
+            "example.net": ([{"code": "addresses_apex", "params": {"target": "bw.example.com"}}, note], [warning]),
+            "far.example.net": ([note], [warning]),
+            "www.example.com": ([note], []),
+        }
+        assert contents(job.state("example.net")["wanted"]) == [("A", "198.51.100.200")]
+    assert mode == "preview" or not job.world.calls("read")
+
+
+def test_what_is_said_of_a_proxied_target_follows_its_settings(job):
+    services = {"bw.example.com": {}, "via.example.net": via("bw.example.com")}
+    job.run(services)
+    assert job.state("via.example.net")["warnings"] == behind("bw.example.com")[1:]
+    # A moment later, the name itself has not changed.
+    job.run({**services, "bw.example.com": {"DNSRECORDS_PROXIED": "no"}}, later=60)
+    entry = job.state("via.example.net")
+    assert (entry["state"], entry["addresses"], entry["notes"], entry["warnings"]) == ("in_place", [BW], [], [])
+    job.run(services, later=60)
+    entry = job.state("via.example.net")
+    assert (entry["state"], entry["addresses"], [*entry["notes"], *entry["warnings"]]) == ("in_place", [], behind("bw.example.com"))
+
+
+def test_a_target_that_is_not_as_the_settings_want_is_not_said_to_be_proxied(job):
+    job.put(record("198.51.100.9", ttl=1, proxied=False), name="bw.example.com")
+    job.world.dns["bw.example.com"], job.world.answering = ["198.51.100.9"], {"bw.example.com"}
+    job.run({"bw.example.com": {}, "via.example.net": via("bw.example.com")})
+    entry = job.state("via.example.net")
+    assert (entry["addresses"], entry["notes"], entry["warnings"]) == (["198.51.100.9"], [], [])
+
+
+@pytest.mark.parametrize("address", ["10.0.0.7", "172.16.5.4", "192.168.10.8", "100.64.5.7", "fd00::7"])
+@pytest.mark.parametrize("provider, zone", [("cloudflare", "example.com"), ("ovh", "example.net")])
+def test_an_address_that_the_internet_cannot_reach_is_published_with_a_warning(job, provider, zone, address):
+    name, warning = f"app.{zone}", {"code": "private_address", "params": {"address": address}}
+    settings = {"DNSRECORDS_PROVIDER": provider, "DNSRECORDS_PROXIED": "no", "DNSRECORDS_TARGET": f"{BW} {address}"}
+    job.run({name: {}}, **settings, DNSRECORDS_MODE="preview")
+    assert (job.state(name)["state"], job.state(name)["warnings"]) == ("to_create", [warning])
+    # Written, then not read again, then read again.
+    for later in (0, 60, HOUR):
+        assert job.run({name: {}}, **settings, later=later) == 0
+        assert (job.state(name)["state"], job.state(name)["warnings"]) == ("in_place", [warning])
+    job.run({name: {}}, **{**settings, "DNSRECORDS_TARGET": BW}, later=60)
+    assert (job.state(name)["state"], job.state(name)["warnings"]) == ("in_place", [])
+
+
+def test_only_the_name_that_has_a_private_address_is_told_about_it(job):
+    # That of the target is told with the target. Those reserved for documentation are not private.
+    services = {"bw.example.org": via("192.168.10.8"), "app.example.net": via("bw.example.org"), "doc.example.net": via(f"{BW} 192.0.2.1 2001:db8::1")}
+    job.run(services)
+    assert [name for name in services if job.state(name)["warnings"]] == ["bw.example.org"]
 
 
 # A name that works on its own, then leads to another one: how it is asked for, and where it is found.
@@ -1012,7 +1124,7 @@ def test_a_name_that_works_does_not_move_to_one_that_the_pause_keeps_from_existi
 def test_a_target_out_of_every_zone_is_asked_to_the_dns(job):
     services = {"bw.example.info": {}, "app.example.net": {**OVH, "DNSRECORDS_TARGET": "bw.example.info"}}
     assert job.run(services) == 2
-    assert reason(job.state("app.example.net")) == ("target_unresolved", {"target": "bw.example.info"}) and not job.world.calls("apply")
+    assert reason(job.state("app.example.net")) == ("target_silent", {"target": "bw.example.info"}) and not job.world.calls("apply")
     # It is not for the plugin to write: a wildcard is as good an answer as any.
     job.world.dns["bw.example.info"] = ["198.51.100.9"]
     assert job.run(services) == 0
@@ -1349,6 +1461,68 @@ def test_a_target_still_in_use_through_a_service_that_is_not_managed_is_not_dele
     job.world.dns.clear()
     job.run(left, later=60, DNSRECORDS_DELETE_AFTER="0")
     assert target(job) == ("waiting", ("unchecked", {"name": "www.example.org"}), [("A", BW)])
+
+
+ACCENTED, IDNA = "café.example.com", "xn--caf-dma.example.com"
+SPELLED = ("other_spelling", {"name": ACCENTED})
+
+
+@pytest.mark.parametrize("mode", ["preview", "apply"])
+@pytest.mark.parametrize(
+    "services",
+    [
+        {APP: {"SERVER_NAME": f"{APP} {ACCENTED}"}},
+        {APP: {}, "other.example.com": {"SERVER_NAME": "other.example.com CAFÉ.example.com"}},
+        # The name was that of its service.
+        {APP: {}, ACCENTED: {}},
+        {APP: {}, "plain.example.com": {"SERVER_NAME": f"plain.example.com {ACCENTED}", "USE_DNSRECORDS": "no"}},
+    ],
+)
+def test_a_name_that_is_only_written_otherwise_is_not_deleted(job, services, mode):
+    job.run({APP: {}, IDNA: {}})
+    for _ in range(2):
+        assert job.run(services, DNSRECORDS_DELETE_AFTER="0", DNSRECORDS_MODE=mode, later=48 * HOUR) == 0
+        assert (job.state(IDNA)["state"], reason(job.state(IDNA)), job.state(IDNA)["delete_at"]) == ("waiting", SPELLED, None)
+        assert job.there(IDNA) == [("A", BW)] and not job.there(ACCENTED) and ACCENTED not in job.registry()
+
+
+def test_the_delay_starts_again_once_a_name_is_no_longer_written_otherwise(job):
+    job.run({APP: {}, IDNA: {}})
+    job.run()
+    job.run({APP: {"SERVER_NAME": f"{APP} {ACCENTED}"}}, later=23 * HOUR)
+    assert reason(job.state(IDNA)) == SPELLED
+    job.run(later=HOUR)
+    assert (job.state(IDNA)["state"], job.state(IDNA)["delete_at"]) == ("waiting", job.world.now + 24 * HOUR)
+    job.run(later=24 * HOUR)
+    assert not job.there(IDNA)
+    # The right spelling makes it a name like any other.
+    job.run({APP: {}, IDNA: {}})
+    job.run({APP: {"SERVER_NAME": f"{APP} {ACCENTED}"}})
+    assert job.run({APP: {"SERVER_NAME": f"{APP} {IDNA}"}}, DNSRECORDS_DELETE_AFTER="0") == 0
+    assert job.state(IDNA)["state"] == "in_place"
+
+
+def test_a_name_that_is_written_otherwise_does_not_make_the_others_read_again(job):
+    job.run({APP: {}, IDNA: {}})
+    job.run({APP: {"SERVER_NAME": f"{APP} {ACCENTED}"}}, DNSRECORDS_DELETE_AFTER="0")
+    assert not job.world.calls("read")
+
+
+def test_a_target_is_kept_for_a_name_that_is_written_otherwise(job):
+    name = "xn--caf-dma.example.net"
+    job.run({"bw.example.org": via(BW), name: via("bw.example.org")})
+    job.world.dns["bw.example.org"] = [BW]
+    # It leads elsewhere by its settings, but only its record counts, which nobody moves.
+    job.run({"café.example.net": via(BW)}, DNSRECORDS_DELETE_AFTER="0", **OVH)
+    assert reason(job.state("bw.example.org")) == ("in_use", {"name": name})
+    assert job.there("bw.example.org", "example.org", "ovh") == [("A", BW)] and job.there(name, "example.net", "ovh") == [("CNAME", "bw.example.org")]
+
+
+@pytest.mark.parametrize("name", ["é..example.com", f"{'é' * 64}.example.com", "\udce9.example.com", "\u0378.example.com", "*.é.example.com"])
+def test_a_name_that_has_no_other_spelling_changes_nothing(job, name):
+    job.run({APP: {}, "old.example.com": {}})
+    assert job.run({APP: {"SERVER_NAME": f"{APP} {name}"}}, DNSRECORDS_DELETE_AFTER="0") == 0
+    assert job.there("old.example.com") == [] and reason(job.state(name)) == ("invalid_name", {})
 
 
 def test_the_delay_starts_again_after_a_target_was_used_again(job):
@@ -1854,6 +2028,86 @@ def test_the_names_of_a_zone_may_each_need_another_account(job, asked):
     assert not job.there("one.example.net", *GONE[1:]) and job.there("two.example.net", *GONE[1:]) == [("A", BW)]
 
 
+# The account that a service names
+
+NAMED = {**own(1, "one", ""), **own(2, "two", ""), "DNSRECORDS_ACCOUNT_NAME_1": "first", "DNSRECORDS_ACCOUNT_NAME_2": "second"}
+
+
+def test_each_service_is_written_by_the_account_that_it_names(job, asked):
+    services = {"a.example.net": {"DNSRECORDS_ACCOUNT": "First"}, "b.example.net": {"DNSRECORDS_ACCOUNT": "second", "DNSRECORDS_SERVICE_TARGET": "203.0.113.8"}}
+    assert job.run(services, **NAMED) == 0
+    assert sorted(asked) == ["one", "two"]
+    assert job.there("a.example.net", *GONE[1:]) == [("A", BW)] and job.there("b.example.net", *GONE[1:]) == [("A", "203.0.113.8")]
+
+
+@pytest.mark.parametrize(
+    "settings, code",
+    [
+        ({}, "account_unknown"),
+        ({"DNSRECORDS_ACCOUNT_NAME_1": "typo", "DNSRECORDS_ACCOUNT_NAME_2": "Typo"}, "account_ambiguous"),
+        ({"DNSRECORDS_ACCOUNT_NAME_1": "typo", "DNSRECORDS_DOMAINS_1": "example.org"}, "account_outside"),
+    ],
+)
+@pytest.mark.parametrize("target", [BW, "203.0.113.8"])
+def test_nothing_is_written_nor_deleted_when_the_named_account_cannot_be_told(job, asked, settings, code, target):
+    job.run({GONE[0]: {"DNSRECORDS_ACCOUNT": "first"}}, **NAMED)
+    before = job.registry()
+    asked.clear()
+    services = {GONE[0]: {"DNSRECORDS_ACCOUNT": "typo"}}
+    for _ in range(2):
+        assert job.run(services, DNSRECORDS_DELETE_AFTER="0", DNSRECORDS_TARGET=target, later=HOUR, **{**NAMED, **settings}) == 0
+        assert (job.state(GONE[0])["state"], reason(job.state(GONE[0]))) == ("refused", (code, {"account": "typo"}))
+        assert not asked and not job.world.calls("apply", "zone_of")
+    assert job.there(*GONE) == [("A", BW)] and job.registry() == before
+
+
+def test_another_account_for_a_service_deletes_nothing_in_the_former_one(job):
+    job.world.records["cloudflare"]["example.net"] = {}
+    job.run({GONE[0]: {"DNSRECORDS_ACCOUNT": "first"}}, **NAMED)
+    assert job.run({GONE[0]: {"DNSRECORDS_ACCOUNT": "cloudflare"}}, DNSRECORDS_DELETE_AFTER="0", **NAMED) == 0
+    assert job.there(*GONE) == job.there(*GONE[:2]) == [("A", BW)]
+
+
+@pytest.mark.parametrize(
+    "wanted, by, code",
+    [
+        # Its credentials were renewed: the account that the service names now may delete what it wrote.
+        ("first", ["new"], None),
+        # None of the others stands in for it, although each of them sees the zone.
+        ("typo", [], "orphan"),
+        ("cloudflare", [], "orphan"),
+    ],
+)
+def test_a_removed_name_is_deleted_by_the_account_that_its_service_names(job, asked, wanted, by, code):
+    service = "on.example.org"
+    job.run({service: {"SERVER_NAME": f"{service} {GONE[0]}", "DNSRECORDS_ACCOUNT": "first"}}, **NAMED)
+    job.world.answering.add(GONE[0])
+    asked.clear()
+    job.run({service: {"DNSRECORDS_ACCOUNT": wanted}}, DNSRECORDS_DELETE_AFTER="0", **{**NAMED, **own(1, "new", "")})
+    assert asked == by and job.there(*GONE) == ([] if by else [("A", BW)])
+    assert (reason(job.state(GONE[0])) if code else job.state(GONE[0])) == (code and (code, {}))
+
+
+def test_the_choice_that_a_removed_service_left_behind_does_not_count(job, asked):
+    """The scheduler keeps in its environment what a service had."""
+    job.run({GONE[0]: {"DNSRECORDS_ACCOUNT": "first"}}, **NAMED)
+    job.world.answering.add(GONE[0])
+    asked.clear()
+    left = {f"{GONE[0]}_DNSRECORDS_ACCOUNT": "second", "DNSRECORDS_PROVIDER": "ovh", "DNSRECORDS_CREDENTIALS": f"consumer_key={SECRET}-new"}
+    job.run({"on.example.org": {}}, DNSRECORDS_DELETE_AFTER="0", **left, **own(2, "two", ""), DNSRECORDS_ACCOUNT_NAME_2="second")
+    # The first account without domains, as for any other name.
+    assert asked == ["new"] and not job.there(*GONE)
+
+
+def test_the_target_of_a_service_is_kept_as_long_as_it_leads_there(job):
+    job.run({"bw.example.net": {"DNSRECORDS_ACCOUNT": "first"}, APP: {}}, **NAMED, DNSRECORDS_DOMAINS="example.com")
+    service = {APP: {"DNSRECORDS_SERVICE_TARGET": "bw.example.net"}}
+    job.world.dns["bw.example.net"] = [BW]
+    assert job.run(service, DNSRECORDS_DELETE_AFTER="0", **NAMED, DNSRECORDS_DOMAINS="example.com") == 0
+    assert reason(job.state("bw.example.net")) == ("in_use", {"name": APP})
+    assert job.there("bw.example.net", *GONE[1:]) == [("A", BW)] and job.there() == [("CNAME", "bw.example.net")]
+
+
 # Another provider
 
 
@@ -1882,15 +2136,116 @@ def test_what_is_already_right_elsewhere_is_not_ours(job):
     assert job.there(provider="ovh") == job.there() == [("A", BW)] and APP not in job.registry()
 
 
+def left_behind(job, name=APP):
+    return [warning["params"] for warning in job.state(name)["warnings"] if warning["code"] == "left_behind"]
+
+
 def test_what_was_written_stays_ours_until_the_new_place_can_be_read(job):
     job.world.records["ovh"]["example.com"] = {}
     job.run()
+    before = job.registry()[APP]
+    assert left_behind(job) == []
     job.world.broken[f"{SECRET}-ovh"] = Problem("no_answer")
-    assert job.run(**OVH) == 2
-    assert job.registry()[APP]["provider"] == "cloudflare"
-    # The service is removed before the move could be made.
+    for _ in range(2):
+        assert job.run(**OVH) == 2
+        assert job.registry()[APP] == before | {"left_behind": True} and left_behind(job) == [{"provider": "cloudflare"}]
+    # The service is removed before the move could be made: the former zone may still be the one that answers.
+    assert job.run({"on.example.com": {}}, DNSRECORDS_DELETE_AFTER="0") == 0
+    assert job.there() == [("A", BW)] and list(job.registry()) == ["on.example.com"] and job.state() is None
+    assert f"{APP}: no longer managed, to delete by hand in example.com at cloudflare: A {BW}" in job.caplog.text
+
+
+def test_a_name_that_comes_back_to_the_provider_that_has_it_is_ours_again(job):
+    job.run()
+    before = job.registry()
+    job.world.broken[f"{SECRET}-ovh"] = Problem("no_answer")
+    job.run(**OVH)
+    assert left_behind(job)
+    assert job.run() == 0
+    assert job.registry() == before and job.state()["state"] == "in_place" and not left_behind(job) and not job.world.calls("apply")
+    job.run({"on.example.com": {}}, DNSRECORDS_DELETE_AFTER="0")
+    assert job.there() == [] and APP not in job.registry()
+
+
+@pytest.mark.parametrize(
+    "settings, state",
+    [
+        # None of the zones of the new account holds it.
+        (OVH, "outside"),
+        ({"DNSRECORDS_PROVIDER": "ovh", "DNSRECORDS_DOMAINS": "example.com"}, "error"),
+        # Nothing at all can be asked.
+        ({"DNSRECORDS_PROVIDER": "ovh", "DNSRECORDS_CREDENTIALS": ""}, "error"),
+        ({"DNSRECORDS_PROVIDER": "ovh", "DNSRECORDS_TARGET": "not a target"}, "refused"),
+        ({"DNSRECORDS_PROVIDER": "bunny"}, "refused"),
+    ],
+)
+def test_a_name_whose_new_place_cannot_be_read_is_not_deleted_from_the_former_one(job, settings, state):
+    job.run()
+    job.run(**settings)
+    assert job.state()["state"] == state and left_behind(job) == [{"provider": "cloudflare"}]
+    job.run({"on.example.com": {}}, DNSRECORDS_DELETE_AFTER="0")
+    assert job.there() == [("A", BW)] and APP not in job.registry()
+
+
+@pytest.mark.parametrize(
+    "settings", [{"DNSRECORDS_CREDENTIALS": f"api_token={SECRET}-new"}, {"DNSRECORDS_ACCOUNT": "typo"}, {"DNSRECORDS_TARGET": "not a target"}]
+)
+def test_a_name_that_only_fails_where_it_is_can_still_be_deleted(job, settings):
+    """Neither another account of the same provider nor a mistake in the settings is another place."""
+    job.run()
+    job.world.broken[f"{SECRET}-new"] = Problem("no_answer")
+    job.run(**settings, later=HOUR)
+    assert job.state()["state"] in {"error", "refused"} and not left_behind(job)
     job.run({"on.example.com": {}}, DNSRECORDS_DELETE_AFTER="0")
     assert job.there() == []
+
+
+def test_the_move_of_a_name_can_still_be_made_after_a_failure(job):
+    job.world.records["ovh"]["example.com"] = {}
+    job.run()
+    job.world.answering |= {APP}
+    job.world.broken[f"{SECRET}-ovh"] = Problem("no_answer")
+    job.run(**OVH)
+    job.world.broken.clear()
+    assert job.run(**OVH) == 0
+    assert (job.state()["state"], left_behind(job), "left_behind" in job.registry()[APP]) == ("in_place", [], False)
+    # What it wrote there is its own.
+    job.run({"on.example.com": {}, "on.example.net": OVH}, DNSRECORDS_DELETE_AFTER="0")
+    assert job.there(provider="ovh") == [] and job.there() == [("A", BW)]
+
+
+def test_a_preview_of_another_provider_changes_nothing_to_what_is_ours(job):
+    job.run()
+    before = job.registry()
+    job.world.broken[f"{SECRET}-ovh"] = Problem("no_answer")
+    job.run(**OVH, DNSRECORDS_MODE="preview")
+    assert job.registry() == before and not left_behind(job)
+    job.run({"on.example.com": {}}, DNSRECORDS_DELETE_AFTER="0")
+    assert job.there() == []
+
+
+def test_a_preview_does_not_take_back_what_was_left_behind(job):
+    job.run()
+    job.world.broken[f"{SECRET}-ovh"] = Problem("no_answer")
+    job.run(**OVH)
+    job.run(**OVH, DNSRECORDS_MODE="preview")
+    assert left_behind(job)
+    # Its former place is read: there is nothing to say about it.
+    job.run(DNSRECORDS_MODE="preview")
+    assert job.registry()[APP]["left_behind"] and not left_behind(job)
+    job.run({"on.example.com": {}}, DNSRECORDS_DELETE_AFTER="0")
+    assert job.there() == [("A", BW)]
+
+
+def test_a_target_is_kept_for_a_name_that_was_left_behind(job):
+    """Its former records still lead there, and it is still a name of BunkerWeb."""
+    services = {"bw.example.org": via(BW), "app.example.net": via("bw.example.org")}
+    job.run(services)
+    job.world.dns["bw.example.org"] = [BW]
+    job.run({"app.example.net": {"DNSRECORDS_TARGET": BW}, "on.example.org": OVH}, DNSRECORDS_DELETE_AFTER="0")
+    assert left_behind(job, "app.example.net") == [{"provider": "ovh"}]
+    assert reason(job.state("bw.example.org")) == ("in_use", {"name": "app.example.net"})
+    assert job.there("bw.example.org", "example.org", "ovh") == [("A", BW)]
 
 
 def test_a_creation_refused_at_the_new_place_is_tried_again(job):
@@ -1946,6 +2301,16 @@ def test_a_deletion_goes_to_the_server_that_was_written(job, servers):
     assert reason(job.state("app.example.net")) == ("orphan", {}) and servers(FIRST) == servers(SECOND) == [("A", BW)]
     assert job.run({"on.example.net": at(SECOND), "first.example.net": at(FIRST)}, DNSRECORDS_DELETE_AFTER="0") == 0
     assert servers(FIRST) == [] and servers(SECOND) == [("A", BW)]
+
+
+def test_a_name_whose_new_server_is_silent_is_not_deleted_from_the_former_one(job, servers):
+    with patch.object(Provider, "check", lambda self, zone=None: (_ for _ in ()).throw(Problem("no_answer")) if self.server == SECOND else None):
+        job.run({"app.example.net": at(FIRST)})
+        assert job.run({"app.example.net": at(SECOND)}) == 2
+        assert left_behind(job, "app.example.net") == [{"provider": "rfc2136"}]
+        job.run({"on.example.net": at(FIRST)}, DNSRECORDS_DELETE_AFTER="0")
+    assert servers(FIRST) == [("A", BW)]
+    assert f"to delete by hand in example.net at rfc2136 ({FIRST}): A {BW}" in job.caplog.text
 
 
 def test_the_note_of_a_former_provider_is_not_shown_for_the_new_one(job):

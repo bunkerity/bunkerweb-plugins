@@ -7,6 +7,7 @@ The template is rendered with Jinja, as the web UI does. Where Jinja is not inst
 import importlib.util
 import sys
 from base64 import b64decode
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from json import dumps, loads
@@ -41,6 +42,7 @@ SAMPLES = {
     "keys": "ovh_application_key, ovh_consumer_key",
     "detail": "HTTP 503",
     "records": "A 198.51.100.20",
+    "account": "perso",
 }
 # What the design wants the user to act on.
 URGENT = {"conflict", "refused", "error"}
@@ -77,6 +79,7 @@ def entry(name="app.example.com", state="in_place", reason=None, **changes):
         "zone": "example.com" if known else None,
         "wanted": wanted,
         "found": found,
+        "addresses": [],
         "state": state,
         "reason": said(reason, REASONS[reason][1]) if reason else None,
         "notes": [],
@@ -97,6 +100,115 @@ def catalogue(mode="apply"):
     return names
 
 
+# The services of these tests, before their settings.
+PREFIXES = ("www.example.com_", "app.example.com_", "blog.example.com_")
+
+
+OTHERS = ("SERVER_NAME", "MULTISITE", "IS_DRAFT", "USE_TEMPLATE", "LETS_ENCRYPT_DNS_PROVIDER")
+
+
+class Column:
+    def __init__(self, name):
+        self.name = name
+
+    def in_(self, values):
+        return lambda row: row[self.name] in values
+
+
+def table(name, *columns):
+    """A table of the database: its columns, and rows made with them."""
+    return type(name, (), {column: Column(column) for column in columns} | {"__init__": lambda self, **row: vars(self).update(row)})
+
+
+ROW = ("setting_id", "suffix", "value", "method", "is_draft")
+MODEL = {
+    name: table(name, *columns)
+    for name, columns in {
+        "Settings": ("id", "default"),
+        "Global_values": ROW,
+        "Services": ("id", "is_draft"),
+        "Services_settings": ("service_id", *ROW),
+        "Template_settings": ("template_id", "setting_id", "suffix", "default"),
+        "Plugins": ("id", "config_changed", "last_config_change"),
+        "Metadata": ("first_config_saved",),
+    }.items()
+}
+
+
+class Session:
+    """The little of SQLAlchemy that the page needs, on what the database holds. Keeps what is written, once it is for good."""
+
+    def __init__(self, database):
+        self.database, self.begun = database, []
+        keys = [(key, *entry, key in database.drafts) for key, entry in (database.config | database.drafts).items()]
+        found = [(match[1], match[2], int(match[3] or 0), *entry) for key, *entry in keys if (match := fullmatch(r"(?:(\S+\.com)_)?(\D+?)(?:_(\d+))?", key))]
+        names = database.config.get("SERVER_NAME", ("",))[0].split()
+        self.tables = {
+            "Settings": [{"id": key, "default": setting["default"]} for key, setting in MANIFEST.items()] + [{"id": key, "default": ""} for key in OTHERS],
+            "Global_values": [dict(zip(ROW, row)) for service, *row in found if not service],
+            "Services_settings": [dict(zip(("service_id", *ROW), row)) for row in found if row[0]],
+            "Services": [{"id": name, "is_draft": False} for name in names],
+            "Template_settings": [],
+            "Plugins": [{"id": "dnsrecords"} | database.plugin, {"id": "cloudflare", "config_changed": False, "last_config_change": None}],
+            "Metadata": [{"first_config_saved": True}],
+        }
+        self.before = self._rows()
+
+    def _rows(self):
+        rows = self.tables["Global_values"] + self.tables["Services_settings"]
+        return {(row.get("service_id"), row["setting_id"], row["suffix"]): (row["value"], row["method"]) for row in rows}
+
+    def query(self, *columns):
+        return Query(self, columns)
+
+    def add(self, row):
+        self.begun.append(type(row).__name__)
+        self.tables[type(row).__name__].append({"is_draft": False} | vars(row))
+
+    def rollback(self):
+        self.tables = None
+
+    def commit(self):
+        self.database.commit(self)
+        after = self._rows()
+        changed = {place for place in self.before.keys() | after.keys() if self.before.get(place) != after.get(place)}
+        assert all(after[place][1] == "ui" for place in changed if place in after)
+        self.database.saved = {
+            "_".join(filter(None, (service, setting, str(number or "")))): after[service, setting, number][0] if (service, setting, number) in after else None
+            for service, setting, number in changed
+        }
+        self.database.told = [row["id"] for row in self.tables["Plugins"] if row["config_changed"]]
+
+
+class Query:
+    def __init__(self, session, columns):
+        self.session, self.columns = session, columns
+        # A table, or columns that only one table has all of.
+        names = {column.name for column in columns if isinstance(column, Column)}
+        (self.table,) = [name for name, made in MODEL.items() if made in columns or (names and columns[0] is getattr(made, columns[0].name, None))]
+        self.rows = list(session.tables[self.table])
+
+    def filter(self, condition):
+        self.rows = [row for row in self.rows if condition(row)]
+        return self
+
+    def filter_by(self, **wanted):
+        return self.filter(lambda row: wanted.items() <= row.items())
+
+    def __iter__(self):
+        self.session.begun.append(f"read {self.table}")
+        return iter([tuple(row[column.name] for column in self.columns) for row in self.rows])
+
+    def update(self, values, *, synchronize_session):
+        self.session.begun.append(self.table)
+        for row in self.rows:
+            row.update(values)
+
+    def delete(self, *, synchronize_session):
+        self.session.begun.append(self.table)
+        self.session.tables[self.table] = [row for row in self.session.tables[self.table] if row not in self.rows]
+
+
 class Database:
     """Stands in for the database, with the only sources that the page may read."""
 
@@ -106,6 +218,10 @@ class Database:
         # What is stored, by the UI unless the value comes with another method.
         self.config = {key: value if isinstance(value, tuple) else (value, "ui") for key, value in settings.items()}
         self.drafts = {}
+        # The rows that a save wrote, None for one that it deleted, and the plugins whose jobs the scheduler then runs. What is stored stays as it is.
+        self.saved, self.told = None, []
+        # The scheduler read the settings just before the last run.
+        self.plugin = {"config_changed": False, "last_config_change": NOW - timedelta(minutes=11)}
         self.state = {"mode": mode, "names": sorted(names, key=lambda name: name["name"])}
         # Success of the last runs, one per hour, the most recent first. The last one wrote the state.
         self.runs = [True, True]
@@ -122,14 +238,37 @@ class Database:
         state = self._answer(self.state)
         return state and {"last_update": self.written.timestamp(), "checksum": "", "data": state if isinstance(state, bytes) else dumps(state).encode()}
 
-    def get_config(self, global_only=False, methods=False, filtered_settings=(), with_setting_drafts=False):
-        stored = self._answer(self.config) | (self.drafts if with_setting_drafts else {})
-        config = {key: {"value": setting["default"], "method": "default", "is_draft": False} for key, setting in MANIFEST.items()}
-        config |= {key: {"value": value, "method": method, "is_draft": key in self.drafts} for key, (value, method) in stored.items()}
-        if global_only:
-            config = {key: entry for key, entry in config.items() if not key.startswith("www.example.com_")}
+    @contextmanager
+    def _db_session(self):
+        self._answer(self.config)
+        try:
+            yield Session(self)
+        except Exception as e:
+            # That of BunkerWeb 1.6.17 then connects again, and waits for ever for a lock that it already holds.
+            assert "read-only" not in str(e), "BunkerWeb would hang"
+            raise
+
+    def commit(self, session):
+        """Where a save may still fail."""
+
+    def get_config(self, methods=False, with_drafts=False, filtered_settings=()):
+        stored = self._answer(self.config)
+        config = {key: {"value": setting["default"], "method": "default", "global": True, "is_draft": False} for key, setting in MANIFEST.items()}
+        config |= {
+            key: {"value": value, "method": method, "global": not key.startswith(PREFIXES), "is_draft": False} for key, (value, method) in stored.items()
+        }
+        services = config.get("SERVER_NAME", {"value": ""})["value"].split() if stored.get("MULTISITE", ("no",))[0] == "yes" else []
+        for service in services:
+            # Each service has a value for everything that it may set, its own or the one of all the services.
+            inherited = {key: config[key] for key, setting in MANIFEST.items() if setting["context"] == "multisite"}
+            inherited |= {
+                "SERVER_NAME": {"value": service, "method": "default", "global": False},
+                "IS_DRAFT": {"value": "no", "method": "default", "global": False},
+            }
+            config = {f"{service}_{key}": value for key, value in inherited.items()} | config
         if filtered_settings:
-            config = {key: entry for key, entry in config.items() if key.removeprefix("www.example.com_") in filtered_settings}
+            asked = {*filtered_settings, "SERVER_NAME", "MULTISITE", "IS_DRAFT"}
+            config = {key: entry for key, entry in config.items() if sub_out(r"^\S+\.com_|_\d+$", "", key) in asked}
         return config if methods else {key: entry["value"] for key, entry in config.items()}
 
     def get_jobs(self):
@@ -143,6 +282,13 @@ class Database:
             "backup-data": {"plugin_id": "backup", "every": "day", "history": []},
             "dnsrecords-sync": {"plugin_id": "dnsrecords", "every": "hour", "history": history},
         }
+
+
+@pytest.fixture(autouse=True)
+def model(monkeypatch):
+    monkeypatch.setitem(sys.modules, "model", module := ModuleType("model"))
+    vars(module).update(MODEL)
+    monkeypatch.setitem(sys.modules, "flask", SimpleNamespace(current_app=SimpleNamespace(secret_key="a-key")))
 
 
 def page(database):
@@ -207,6 +353,11 @@ JARGON = (
 )
 
 
+def test_no_mark_ends_up_alone_on_a_line():
+    """A space that a browser may break at, where French wants one."""
+    assert not [key for key, text in LANGUAGES["fr"].items() if search("« | [»:;?!]", text)]
+
+
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_the_texts_do_without_the_words_of_the_dns(language):
     for key, text in LANGUAGES[language].items():
@@ -229,6 +380,18 @@ def test_the_texts_do_without_the_words_of_the_dns(language):
         # What needs a name may be no service.
         ("case.in_use.why", "email", "e-mails"),
         ("case.in_use.action", "domain provider", "fournisseur de domaine"),
+        # Only what was changed by hand is safe from the deletion.
+        ("case.modified.why", "will go with this name", "partiront avec ce nom"),
+        ("state.waiting.text", "by hand will stay", "à la main restera"),
+        # A pause does not stop the deletions.
+        ("case.zone_paused.why", "is deleted all the same", "est quand même supprimé"),
+        # An agreement outlives the service.
+        ("take.text", "created again", "recréé"),
+        ("take.text", "“Names taken over”", "Noms repris"),
+        ("case.left_behind.why", "will not delete it", "ne le supprimera pas"),
+        ("case.behind_cloudflare.why", "1014", "1014"),
+        # Someone may want it for their own network.
+        ("case.private_address.action", "there is nothing to do", "il n’y a rien à faire"),
         # A target may be too recent to answer.
         ("case.target_unresolved.action", "next run", "prochain passage"),
     ],
@@ -238,7 +401,7 @@ def test_a_text_does_not_leave_out_what_would_surprise(key, english, french):
 
 
 def test_the_page_knows_what_needs_an_action_and_what_does_not():
-    assert set(actions.SITUATIONS) == TO_FIX | {"failed", "late"}
+    assert set(actions.SITUATIONS) == TO_FIX | {"failed", "late", "unknown"}
     assert set(actions.OTHERS) == set(REASONS) - TO_FIX | {"external"}
     assert set(actions.STATES) == STATES | {"invisible"}
     for exact in (actions.SITUATIONS | actions.OTHERS).values():
@@ -309,20 +472,100 @@ def ways(texts):
 
 def test_a_change_is_shown_from_what_it_is_to_what_it_would_be():
     shown = row(entry(state="to_update"))
-    assert ways(shown["before"]) == ["198.51.100.20 (without Cloudflare)"]
+    assert ways(shown["before"]) == ["198.51.100.20"]
     assert ways(shown["after"]) == ["203.0.113.7 (through Cloudflare)"]
 
     # The orange cloud alone.
     shown = row(entry(state="to_update", found=[record(proxied=False)]))
-    assert ways(shown["before"]) == ["203.0.113.7 (without Cloudflare)"]
+    assert ways(shown["before"]) == ["203.0.113.7"]
 
     # The duration alone: the destination stays the same, and saying "from X to X" would mean nothing.
     shown = row(entry(state="to_update", found=[record(ttl=600)]))
     assert (shown["before"], shown["found"], shown["text"]) == ([], [], "state.to_update.same")
 
 
+@pytest.mark.parametrize(("proxied", "said"), [(None, "by its addresses"), (False, "by its addresses"), (True, "through Cloudflare")])
+def test_addresses_in_place_of_a_cname_go_by_the_name_that_was_asked_for(proxied, said):
+    wanted = [record("203.0.113.7", proxied=proxied)]
+    shown = row(entry(state="to_create", wanted=wanted, notes=[{"code": "addresses_apex", "params": {"target": "bw.example.net"}}]))
+    assert ways(shown["after"]) == [f"bw.example.net ({said})"]
+    # What is really written stays one click away.
+    assert "203.0.113.7" in ways(shown["wanted"])[0]
+
+
+def test_both_lists_give_the_addresses_behind_a_name():
+    named = entry("www.example.com", wanted=[record("bw.example.net")], addresses=["203.0.113.7", "2001:db8::7"])
+    assert row(named)["addresses"]["text"] == "Addresses: 203.0.113.7, 2001:db8::7" and "2001:db8::7" in row(named)["searched"]
+    assert row(entry())["addresses"] is None
+    # That of a previous version does not have them.
+    del named["addresses"]
+    assert actions._row(named)["addresses"] is None
+
+
+def test_the_name_of_a_proxied_target_does_not_come_with_the_address_behind_it():
+    note = {"code": "target_proxied", "params": {"target": "bw.example.net"}}
+    shown = row(entry("www.example.com", wanted=[record("bw.example.net", proxied=None)], notes=[note]))
+    assert (ways(shown["after"]), shown["addresses"]["text"]) == (["bw.example.net"], "Goes through Cloudflare")
+    # Already said of a name that goes through Cloudflare itself.
+    assert row(entry("www.example.com", wanted=[record("bw.example.net")], notes=[note]))["addresses"] is None
+
+
+def test_a_paused_domain_does_not_go_through_cloudflare():
+    shown = row(entry(state="refused", reason="zone_paused", wanted=[record()], found=[record("198.51.100.20")]))
+    said = ways([*shown["after"], *shown["wanted"], *shown["found"]])
+    assert said == [f"{address} (Cloudflare is paused: the address is public)" for address in ("203.0.113.7", "203.0.113.7", "198.51.100.20")]
+
+
+def test_what_is_about_to_go_is_not_said_to_be_where_the_name_leads():
+    """Nothing is read during the delay: this is what the plugin wrote, and someone may have changed it since."""
+    shown = row(entry(state="waiting"))
+    assert (ways(shown["after"]), shown["found_label"]) == (["to be deleted: 203.0.113.7"], "names.leaving")
+    # It is not to go yet, or not at all.
+    assert row(entry(state="waiting", reason="kept"))["found_label"] == "names.written"
+    # A preview has just read it.
+    assert row(entry(state="to_delete"))["found_label"] == "names.found"
+
+
+def test_the_provider_that_is_left_goes_by_the_name_that_people_know():
+    (case,) = row(entry(warnings=[{"code": "left_behind", "params": {"provider": "pdns"}}]))["cases"]
+    assert case["note"]["text"] == "at PowerDNS"
+
+
+def test_a_service_gives_the_destination_of_its_names():
+    """The one that visitors follow, and not the one that the service asks for: an exception comes before it."""
+
+    def listed(*names):
+        (found,) = [line for line in page(Database(*names, **MANY))["list_services"] if line["name"] == "app.example.com"]
+        return ways(found["leading"]["after"]) if found["leading"] else ways([found["target"]])
+
+    aside = entry(wanted=[record("203.0.113.89", proxied=None)], found=[])
+    assert listed(aside) == ["203.0.113.89"] and services(Database(**MANY))["app.example.com"]["target"]["ipv4"] == "203.0.113.9"
+    # As in the list of the names, with what it is for now.
+    changed = Database(entry(state="to_update"), mode="preview", **MANY)
+    (listed_name,), found = page(changed)["list_names"], page(changed)["list_services"]
+    (service,) = [line["leading"] for line in found if line["name"] == "app.example.com"]
+    assert [ways(service[part]) for part in ("before", "after")] == [ways(listed_name[part]) for part in ("before", "after")]
+    assert ways(service["before"]) == ["198.51.100.20"]
+    second = {"service": "app.example.com", "wanted": [record("203.0.113.9", proxied=None)]}
+    assert listed(aside, entry("api.example.com", **second)) == [LANGUAGES["en"]["services.several"]]
+    # A name that is on its way out, or that has no destination, says nothing of the others.
+    gone, address = entry("old.example.com", "waiting", service="app.example.com"), entry("192.0.2.1", "skipped", "ip_address", service="app.example.com")
+    assert listed(aside, gone, address) == ["203.0.113.89"]
+    # Before the first run, only the settings are known.
+    assert listed() == ["203.0.113.9 2001:db8::9"]
+
+
+def test_the_services_say_which_destination_is_the_default():
+    def listed(**settings):
+        said = words(show(Database(**MANY | settings)))
+        return said.partition(LANGUAGES["en"]["services.text"])[2]
+
+    assert "bw.example.net (by default)" in listed(DNSRECORDS_TARGET="bw.example.net")
+    assert LANGUAGES["en"]["services.default_none"] in listed(DNSRECORDS_TARGET="")
+
+
 def test_where_a_name_leads_for_now_is_only_said_when_it_is_known():
-    assert ways(row(entry(state="conflict", reason="foreign_records"))["found"]) == ["198.51.100.20 (without Cloudflare)"]
+    assert ways(row(entry(state="conflict", reason="foreign_records"))["found"]) == ["198.51.100.20"]
     assert row(entry(state="to_create"))["nowhere"]
     # Nothing was read: that is no proof that the name leads nowhere.
     unread = row(entry(state="error", reason="no_answer", wanted=[record()]))
@@ -399,7 +642,6 @@ def test_the_verdict(names, mode, expected):
         (b"not json", [True], "unreadable"),
         (b'{"mode": "apply"}', [True], "unreadable"),
         (dumps({"mode": "apply", "names": [entry() | {"state": "from_another_version"}]}).encode(), [True], "unreadable"),
-        (dumps({"mode": "apply", "names": [entry() | {"reason": {"code": "from_another_version", "params": {}}}]}).encode(), [True], "unreadable"),
         (dumps({"mode": "from_another_version", "names": [entry()]}).encode(), [True], "unreadable"),
     ],
 )
@@ -409,6 +651,24 @@ def test_without_a_state_the_page_says_why(state, runs, expected, caplog):
     data = page(database)
     assert (data["info_verdict"]["kind"], data["list_names"], data["list_attention"]) == (expected, [], [])
     assert "hunter2" not in caplog.text + dumps(data, default=str)
+
+
+@pytest.mark.parametrize("part", ["reason", "notes", "warnings"])
+def test_a_code_of_another_version_does_not_hide_the_names(part):
+    """The UI keeps its copy of the page until it restarts, and the job may already be the next one."""
+    new = {"code": "from_another_version", "params": {"target": "x"}}
+    database = Database(mode="preview")
+    names = [entry(), entry("b.example.com", "refused" if part == "reason" else "in_place") | {part: new if part == "reason" else [new]}]
+    database.state = dumps({"mode": "preview", "names": names}).encode()
+    said = words(show(database))
+    for text in ("app.example.com", "b.example.com", *(LANGUAGES["en"][f"case.unknown.{part}"] for part in ("title", "why", "action"))):
+        assert text in said
+    # Someone who asks for help can say which one it is.
+    assert "from_another_version" in said
+    assert to_fix(Database(entry())) == [] and {shown["name"]: shown["fix"] for shown in page(database)["list_names"]} == {
+        "app.example.com": False,
+        "b.example.com": True,
+    }
 
 
 @pytest.mark.parametrize("state", sorted(STATES - PLAIN))
@@ -547,6 +807,36 @@ def test_the_preview_first_says_that_nothing_is_written_and_what_applying_would_
     assert "To create:" not in words(show(Database(*catalogue())))
 
 
+def test_a_preview_of_other_settings_is_neither_counted_nor_offered():
+    database = Database(*catalogue("preview"), mode="preview", **SETUP)
+    database.plugin["config_changed"] = True
+    said = words(show(database))
+    assert said.startswith(LANGUAGES["en"]["verdict.outdated.title"]) and LANGUAGES["en"]["verdict.outdated.text"] in said
+    assert LANGUAGES["en"]["verdict.preview.apply"] not in said and "To create:" not in said
+    # Something to fix may be fixed already: the page says to wait for that too.
+    assert verdict(database) == "outdated"
+    # Once it is chosen, there is nothing left to decide.
+    assert verdict(Database(*catalogue("preview"), mode="preview", DNSRECORDS_MODE="apply")) == "applying"
+
+
+def test_only_a_preview_of_these_settings_can_be_applied(save):
+    preview = {"mode": "preview", **SETUP}
+    refused = {"saved": False, "errors": [{"field": "mode", "key": "error.outdated"}]}
+    old = Database(entry(state="to_create"), **preview)
+    old.plugin["config_changed"] = True
+    assert save(old, adds(mode="apply")) == (refused, None)
+    # Everything else can still be saved.
+    assert save(old, adds(ttl="600"))[1] == {"DNSRECORDS_TTL": "600"}
+    assert save(Database(entry(state="to_create"), **preview), adds(mode="apply"))[1] == {"DNSRECORDS_MODE": "apply"}
+    # There is nothing to wait for before the first run, and a plugin that already writes goes on.
+    first = Database(**SETUP)
+    first.state, first.runs = None, []
+    assert save(first, adds(mode="apply"))[1] == {"DNSRECORDS_MODE": "apply"}
+    applied = Database(entry(), **SETUP | {"DNSRECORDS_MODE": "apply"})
+    applied.plugin["config_changed"] = True
+    assert save(applied, adds(ttl="600"))[1] == {"DNSRECORDS_TTL": "600"}
+
+
 @pytest.mark.parametrize(("runs", "kind"), [([], "never"), ([False], "failed"), ([True], "unused"), (RuntimeError(), "unreadable")])
 def test_a_page_without_names_only_has_its_message(runs, kind):
     database = Database()
@@ -564,6 +854,41 @@ def test_a_page_without_data_is_an_error_and_not_good_news(pre_render):
     html = render(pre_render)
     assert Html(html).find(role="alert")
     assert "hunter2" not in html
+
+
+@pytest.mark.parametrize("mode", ["preview", "apply"])
+def test_no_text_is_left_with_a_hole(mode):
+    names = [*catalogue(mode), entry("www.example.com"), entry("blog.example.com")]
+    for database in (Database(*names, mode=mode, **MANY, LETS_ENCRYPT_DNS_PROVIDER="ovh"), Database(**MANY | {"DNSRECORDS_TARGET": "bw.example.net"})):
+        html = show(database)
+        assert "{{" not in words(html)
+        # Nor once the UI has translated it.
+        for _, attributes, _ in Html(html).elements:
+            if (key := attributes.get("data-i18n", "")).startswith("dnsrecords_page."):
+                given = {"date"} if attributes.get("data-date") else set(loads(attributes.get("data-i18n-options") or "{}"))
+                assert set(findall(r"{{(\w+)}}", LANGUAGES["fr"][key.removeprefix("dnsrecords_page.")])) <= given, key
+
+
+def test_the_browser_does_not_bring_back_what_was_given_up():
+    """A field that it fills in again when someone goes back then forward counts as saved, and goes with the next save."""
+    fields = [
+        attributes
+        for tag, attributes, _ in Html(show(Database(entry(), **MANY))).elements
+        if tag in ("input", "select", "textarea") and attributes.get("type") != "hidden" and not attributes.get("id", "").endswith(("text", "state"))
+    ]
+    assert len(fields) > 50
+    assert not [attributes["name"] for attributes in fields if attributes.get("autocomplete") not in ("off", "new-password")]
+    # A page that the browser kept as it was is loaded again.
+    scene = """
+const told = [], listeners = {}, window = { addEventListener: (type, listener) => (listeners[type] = listener) };
+const reload = () => told.push("reload");
+PARTS
+listeners.pageshow({ persisted: false });
+told.push("first");
+listeners.pageshow({ persisted: true });
+console.log(JSON.stringify(told));
+"""
+    assert script_says(['window.addEventListener("pageshow"'], scene) == ["first", "reload"]
 
 
 HOSTILE = "\"'><img/src=x.png/onerror=alert(1)><script>alert(1)</script>{{7*7}}{{target}}$t(names.all)</td></script>"
@@ -637,20 +962,19 @@ const classList = (set) => ({
   toggle: (name, on) => (on ? set.add(name) : set.delete(name)),
 });
 const form = {
+  parentElement: { querySelectorAll: () => rows },
+  querySelector: (part) => ({ "[data-shown]": count, "[data-no-match]": { classList: classList(noMatch) } })[part],
   elements: { text: { value: "" }, state: { value: "" } },
   addEventListener: (type, listener) => (listeners[type] = listener),
   classList: classList(classes),
 };
 const elements = {
   "dnsrecords-locales": { textContent: "{}" },
-  "dnsrecords-filter": form,
-  "dnsrecords-shown": count,
-  "dnsrecords-no-match": { classList: classList(noMatch) },
 };
 global.window = {};
 global.document = {
   addEventListener: (_type, listener) => listener(),
-  querySelector: () => ({ querySelectorAll: () => rows }),
+  querySelector: () => ({ querySelectorAll: () => [form] }),
   getElementById: (id) => elements[id],
 };
 const shown = [];
@@ -815,13 +1139,13 @@ def test_the_page_reads_the_credentials_as_the_job_does(value):
 
 
 class Ui:
-    """Stands in for the modules of the UI that saving needs. Keeps what is saved."""
+    """Stands in for the modules of the UI that saving needs."""
 
     def __init__(self, database, permissions=("read", "write"), error=""):
-        self.database, self.saved, self.waited, self.flashes, self.error = database, None, False, [], error
+        self.waited, self.flashes, self.error = False, [], error
         user = SimpleNamespace(list_permissions=list(permissions))
         data = {"TO_FLASH": self.flashes}
-        database.save_config = self.save_config
+        database.saved, database.told, database.commit = None, [], self.commit
         self.modules = {
             "app": {},
             "app.dependencies": {"BW_CONFIG": self, "DATA": type("Data", (dict,), {"load_from_file": lambda self: None})(data)},
@@ -842,18 +1166,17 @@ class Ui:
                 del variables[key]
         return variables
 
-    def save_config(self, config, method, *, changed, skip_service_management):
-        """That of the database. With the services, it would give each of them a copy of what it inherits. The UI waits for its turn first."""
-        assert (method, changed, skip_service_management, self.waited) == ("ui", True, True, True)
+    def commit(self, session):
+        assert self.waited
+        # On SQLite, only a write locks: what is read before may no longer be true.
+        assert session.begun[:2] == ["Metadata", "Plugins"] and "read Global_values" in session.begun
         if self.error:
-            return self.error
-        self.saved = config
-        return {"dnsrecords"}
+            raise RuntimeError(self.error)
 
 
 @pytest.fixture
 def save(monkeypatch):
-    """Sends settings as the page does, starting from what it shows, and returns the answer and what was saved."""
+    """Sends settings as the page does, starting from what it shows, and returns the answer and the rows that were written."""
 
     def send(database, change=lambda settings: None, meanwhile=lambda: None, **ui):
         ui = Ui(database, **ui)
@@ -864,9 +1187,16 @@ def save(monkeypatch):
         change(settings)
         meanwhile()
         answer = actions.dnsrecords(db=database, data={"action": "save", "settings": settings, "seen": seen})
-        return answer, ui.saved
+        assert database.told == (["dnsrecords"] if database.saved is not None else [])
+        return answer, database.saved
 
     return send
+
+
+def left(database, written):
+    """The database once these rows are written."""
+    kept = {key: entry for key, entry in database.config.items() if key not in written}
+    return Database(**kept | {key: value for key, value in written.items() if value is not None})
 
 
 def posted(database):
@@ -874,14 +1204,15 @@ def posted(database):
     shown = actions._settings(database)
     settings = {field: shown[field]["value"] for field in ("mode", "everywhere", "proxied", "ttl", "delete_after", "take_over")}
     accounts = [
-        {key: account[key] for key in ("number", "provider", "domains")} | {"credentials": dict(account["credentials"])} for account in shown["accounts"]
+        {key: account[key] for key in ("number", "name", "provider", "domains")} | {"credentials": dict(account["credentials"])}
+        for account in shown["accounts"]
     ]
     targets = [{key: target[key] for key in ("number", "kind", "ipv4", "ipv6", "host", "names")} for target in shown["targets"]]
-    return settings | {"accounts": accounts, "targets": targets}
+    return settings | {"accounts": accounts, "targets": targets, "services": {}}
 
 
-def account(number=0, provider="cloudflare", domains="", **credentials):
-    return {"number": number, "provider": provider, "credentials": credentials or {"api_token": SECRET}, "domains": domains}
+def account(number=0, provider="cloudflare", domains="", name="", **credentials):
+    return {"number": number, "name": name, "provider": provider, "credentials": credentials or {"api_token": SECRET}, "domains": domains}
 
 
 def target(number=0, names="", **where):
@@ -898,14 +1229,10 @@ def adds(**groups):
     return change
 
 
-def ours(saved):
-    return {key: value for key, value in saved.items() if key.startswith("DNSRECORDS_") and value != MANIFEST.get(key, {"default": ""})["default"]}
-
-
 def test_the_first_settings(save):
     answer, saved = save(Database(), adds(accounts=[account()], targets=[target(ipv4="203.0.113.7", ipv6="2001:DB8:0::7")], mode="apply"))
     assert answer == {"saved": True, "changed": True, "seen": actions._settings(Database(**saved))["seen"]}
-    assert ours(saved) == {
+    assert saved == {
         "DNSRECORDS_MODE": "apply",
         "DNSRECORDS_PROVIDER": "cloudflare",
         "DNSRECORDS_CREDENTIALS": f"api_token={SECRET}",
@@ -916,18 +1243,17 @@ def test_the_first_settings(save):
 SETUP = {"DNSRECORDS_PROVIDER": "cloudflare", "DNSRECORDS_CREDENTIALS": f"api_token={SECRET}", "DNSRECORDS_TARGET": "203.0.113.7"}
 
 
-def test_the_other_settings_of_the_ui_are_not_lost(save):
-    """The UI deletes the ones that are missing from what it saves."""
+def test_only_what_changes_is_written(save):
+    """BunkerWeb deletes what is missing from the configurations that it is given back: this page gives none."""
     others = {
         "USE_BLACKLIST": ("no", "ui"),
         "BLACKLIST_IP": ("192.0.2.1", "api"),
         "DNSRECORDS_CLOUDFLARE_API_URL": ("http://192.0.2.9", "ui"),
-        "HTTP_PORT": ("80", "scheduler"),
+        "LETS_ENCRYPT_DNS_CREDENTIAL_ITEM_1": ("token a", "scheduler"),
     }
-    _, saved = save(Database(**SETUP, **others), adds(ttl="600"))
-    assert saved["DNSRECORDS_TTL"] == "600"
-    assert {key: saved.get(key) for key in others} == {key: value if method != "scheduler" else None for key, (value, method) in others.items()}
-    assert SETUP.items() <= saved.items()
+    assert save(Database(**SETUP, **others), adds(ttl="600"))[1] == {"DNSRECORDS_TTL": "600"}
+    # The value by default needs no row.
+    assert save(Database(**SETUP, **others, DNSRECORDS_TTL="600"), adds(ttl="auto"))[1] == {"DNSRECORDS_TTL": None}
 
 
 def test_nothing_is_saved_when_nothing_changes(save):
@@ -999,7 +1325,7 @@ def test_an_empty_field_keeps_the_secret_and_another_provider_forgets_it(save):
 def test_what_is_not_touched_stays_as_it_is(save):
     stored = f"server=192.0.2.53 name=' a key ' secret=' {SECRET} ' algorithm=hmac-sha256"
     database = Database(DNSRECORDS_PROVIDER="rfc2136", DNSRECORDS_CREDENTIALS=stored)
-    assert save(database, adds(ttl="600"))[1]["DNSRECORDS_CREDENTIALS"] == stored
+    assert save(database, adds(ttl="600"))[1] == {"DNSRECORDS_TTL": "600"}
     _, saved = save(database, lambda settings: settings["accounts"][0]["credentials"].update(server=" 192.0.2.54 "))
     kept = {"name": " a key ", "secret": f" {SECRET} ", "algorithm": "hmac-sha256"}
     assert actions.parse_credentials(saved["DNSRECORDS_CREDENTIALS"]) == {"server": "192.0.2.54"} | kept
@@ -1024,13 +1350,13 @@ def test_what_is_removed_from_the_page_is_removed_from_the_settings(save):
         "DNSRECORDS_TARGET_NAMES_3": "app.example.com",
     }
     database = Database(**SETUP, **more)
-    _, saved = save(database, lambda settings: (settings["accounts"].pop(), settings["targets"].pop()))
-    assert not more.keys() & saved.keys()
-    assert SETUP.items() <= saved.items()
+    assert save(database, lambda settings: (settings["accounts"].pop(), settings["targets"].pop()))[1] == dict.fromkeys(more)
     # The first one too, whose settings have no number.
-    _, saved = save(database, lambda settings: settings["accounts"].pop(0))
-    assert not saved.keys() & {"DNSRECORDS_PROVIDER", "DNSRECORDS_CREDENTIALS"}
-    assert saved["DNSRECORDS_CREDENTIALS_2"] == f"token={SECRET}"
+    assert save(database, lambda settings: settings["accounts"].pop(0))[1] == dict.fromkeys(("DNSRECORDS_PROVIDER", "DNSRECORDS_CREDENTIALS"))
+    # Wherever its settings were written, and the empty ones as well.
+    database.config |= {"DNSRECORDS_PROVIDER_2": ("gandi", "api"), "DNSRECORDS_ACCOUNT_NAME_2": ("", "api")}
+    accounts = [key for key in database.config if key.endswith("_2")]
+    assert len(accounts) == 4 and save(database, lambda settings: settings["accounts"].pop())[1] == dict.fromkeys(accounts)
 
 
 @pytest.mark.parametrize(
@@ -1124,9 +1450,8 @@ def test_what_the_scheduler_sets_is_shown_and_cannot_be_changed(save):
     settings = actions._settings(database)
     assert (settings["accounts"][0]["held"], settings["targets"][0]["held"], settings["ttl"]) == (True, False, {"value": "600", "held": True})
     assert "hunter2" not in show(database)
-    # The rest can be, and what is held is not sent: the UI would refuse it.
-    answer, saved = save(database, adds(mode="apply"))
-    assert answer["saved"] and not HELD.keys() & saved.keys()
+    # The rest can be.
+    assert save(database, adds(mode="apply"))[1] == {"DNSRECORDS_MODE": "apply"}
     assert save(database, adds(ttl="300"))[0]["errors"] == [{"field": "ttl", "key": "error.held"}]
     assert not save(database, lambda settings: settings["accounts"].pop())[0]["saved"]
 
@@ -1163,6 +1488,18 @@ def test_a_card_cannot_take_what_the_scheduler_holds(save, held, change, field, 
     assert (answer["errors"], saved) == ([{"field": field, "key": f"error.{key}"}], None)
 
 
+def test_a_database_that_becomes_read_only_does_not_block_the_ui(save, caplog, monkeypatch):
+    error = "cannot execute UPDATE in a read-only transaction"
+    database = Database(**SETUP)
+    assert save(database, lambda settings: settings.update(ttl="600"), error=error)[0]["saved"]
+    # Or BunkerWeb finds out while the page waits for its turn.
+    monkeypatch.setattr(Ui, "wait_applying", lambda self: (setattr(self, "waited", True), setattr(database, "readonly", True)))
+    assert save(database, lambda settings: settings.update(ttl="600"))[1] is None
+    assert [one.message for one in caplog.records] == [
+        f"DNS records page: failed to save the settings in the database: {name}" for name in ("RuntimeError", "PermissionError")
+    ]
+
+
 def test_a_reader_changes_nothing(save):
     taken = entry("a.example.com", "conflict", "foreign_records")
     database = Database(taken, **SETUP)
@@ -1192,15 +1529,34 @@ def test_what_another_tab_saved_is_not_lost(save):
     seen = actions._settings(database)["seen"]
     database.config["USE_BLACKLIST"] = ("no", "ui")
     assert actions._settings(database)["seen"] == seen
-    answer, saved = save(database, adds(mode="apply"))
-    assert answer["saved"] and saved["DNSRECORDS_PROVIDER_1"] == "gandi"
+    assert save(database, adds(mode="apply"))[1] == {"DNSRECORDS_MODE": "apply"}
     assert actions.dnsrecords(db=database, data={"action": "save", "settings": posted(database)}) == stale
 
     # What a save leaves is known in advance, so that the page can go on from there, and only from there.
     first, saved = save(Database(**SETUP), adds(ttl="600"))
-    database = Database(**saved, **second)
-    assert actions._settings(Database(**saved))["seen"] == first["seen"] != actions._settings(database)["seen"]
-    assert actions.dnsrecords(db=database, data={"action": "save", "settings": posted(Database(**saved)), "seen": first["seen"]}) == stale
+    alone, database = left(Database(**SETUP), saved), left(Database(**SETUP, **second), saved)
+    assert actions._settings(alone)["seen"] == first["seen"] != actions._settings(database)["seen"]
+    assert actions.dnsrecords(db=database, data={"action": "save", "settings": posted(alone), "seen": first["seen"]}) == stale
+
+
+def test_a_secret_that_another_tab_replaced_is_not_put_back(save, monkeypatch):
+    """The page never has the secrets, so nothing that it shows tells that one changed."""
+    stale = {"saved": False, "errors": [{"field": "", "key": "error.stale"}]}
+
+    def typed(settings):
+        settings["accounts"][0]["credentials"]["api_token"] = "old"
+
+    database = Database(**SETUP)
+    renewed = {"DNSRECORDS_CREDENTIALS": ("api_token=renewed", "ui")}
+    assert save(database, typed, meanwhile=lambda: database.config.update(renewed)) == (stale, None)
+    # The page goes on after its own change of a secret, and after one that leaves it as it is.
+    for change in (typed, adds(ttl="600")):
+        answer, saved = save(Database(**SETUP), change)
+        assert answer["seen"] == actions._settings(left(Database(**SETUP), saved))["seen"]
+    # Someone who has the page cannot try secrets until one gives the same fingerprint.
+    seen = actions._settings(Database(**SETUP))["seen"]
+    monkeypatch.setattr(sys.modules["flask"].current_app, "secret_key", "another-key")
+    assert actions._settings(Database(**SETUP))["seen"] != seen
 
 
 @pytest.mark.parametrize(
@@ -1212,6 +1568,8 @@ def test_what_another_tab_saved_is_not_lost(save):
         lambda database: database.config.update(DNSRECORDS_TARGET=("203.0.113.7", "scheduler")),
         # This one alone would be left out, and the exception would then hold for every service.
         lambda database: database.drafts.update(DNSRECORDS_TARGET_NAMES_1=("a.example.com", "ui")),
+        # A new service.
+        lambda database: database.config.update(SERVER_NAME=("new.example.com", "ui")),
     ],
 )
 def test_nothing_is_saved_when_a_setting_changes_while_waiting(save, monkeypatch, change):
@@ -1238,7 +1596,7 @@ def test_a_value_that_the_ui_refuses_is_not_saved(save, monkeypatch):
     assert save(Database(**SETUP), adds(ttl="600", mode="apply")) == ({"saved": False, "errors": [{"field": "ttl", "key": "error.invalid"}]}, None)
 
 
-def test_the_page_can_wait_for_the_job(save):
+def test_the_page_can_wait_for_the_job(save, caplog):
     database = Database(entry(), **SETUP)
     save(database, adds(ttl="600"))
     status = {"db": database, "data": {"action": "status"}}
@@ -1248,10 +1606,10 @@ def test_the_page_can_wait_for_the_job(save):
         "seen": actions._settings(database)["seen"],
     }
     # What is saved in the background may fail after the answer, and then no run will come.
-    save(database, adds(ttl="600"), error=f"Can't save [parameters: {SECRET}]")
+    assert save(database, adds(ttl="600"), error=f"Can't save [parameters: {SECRET}]")[1] is None
     assert actions.dnsrecords(**status)["failed"]
-    # That of the database may hold what was to be saved.
-    assert "hunter2" not in dumps(sys.modules["app.dependencies"].DATA)
+    # The message of the database may hold what was to be saved.
+    assert "hunter2" not in dumps(sys.modules["app.dependencies"].DATA) + caplog.text and "RuntimeError" in caplog.text
     database.runs = []
     assert not actions.dnsrecords(**status)["ended"]
 
@@ -1276,6 +1634,7 @@ def test_a_problem_leads_to_the_tab_where_it_is_solved():
     data = page(Database(*catalogue()))
     tabs = {situation["code"]: situation["tab"] for situation in data["list_attention"]}
     assert {code for code, tab in tabs.items() if tab == "account"} >= {"credentials_missing", "access_denied", "provider_missing", "delegated", "zone_lookup"}
+    assert {code for code, tab in tabs.items() if tab == "services"} == {"account_unknown", "account_outside"} and tabs["account_ambiguous"] == "account"
     assert {code for code, tab in tabs.items() if tab == "target"} >= {"target_missing", "target_invalid", "target_loop", "private_proxied"}
     assert next(case["tab"] for shown in data["list_names"] for case in shown["cases"] if case["code"] == "kept") == "options"
     # Each tab that a text names has its button.
@@ -1291,7 +1650,7 @@ def test_every_field_and_every_guide_has_its_text():
         assert all(f"field.{key}_{field.key}" in english or f"field.{field.key}" in english for field in provider.fields), key
     # Those of the script, which nothing else would miss.
     script = "".join(Html(show(Database())).find("script", nonce="a-nonce")[1][2])
-    for key in findall(r'"((?:account|save|options|error|take)\.\w+)"', script):
+    for key in findall(r'"((?:account|save|options|error|take|services)\.\w+)"', script):
         assert key in english
     refused = findall(r"error\.(\w+)", (UI_PATH / "actions.py").read_text(encoding="utf-8"))
     assert all(f"error.{key}" in english for key in refused)
@@ -1320,6 +1679,56 @@ def script_says(parts, scene):
 
 
 @pytest.mark.parametrize(
+    ("answers", "permissions", "address"),
+    [
+        (("8.8.4.4\n", "8.8.4.4"), ["write"], "8.8.4.4"),
+        (("8.8.4.4", "8.8.8.8"), ["write"], None),
+        (("10.0.0.1", "10.0.0.1"), ["write"], None),
+        # Global for Python, and that of nobody.
+        (("224.0.0.1", "224.0.0.1"), ["write"], None),
+        (("239.255.0.10", "239.255.0.10"), ["write"], None),
+        (("<html>", "8.8.4.4"), ["write"], None),
+        (("8.8.4.4", None), ["write"], None),
+        (("8.8.4.4", "8.8.4.4"), ["read"], None),
+    ],
+)
+def test_the_public_address_is_only_given_when_both_services_agree(monkeypatch, answers, permissions, address):
+    import requests
+
+    waiting, asked = iter(answers), []
+
+    def get(url, **options):
+        asked.append(url)
+        if (text := next(waiting)) is None:
+            raise requests.ConnectionError
+        raw = SimpleNamespace(read=lambda size, decode_content: text.encode()[:size])
+        return nullcontext(SimpleNamespace(raw=raw, raise_for_status=lambda: None))
+
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setitem(sys.modules, "flask_login", SimpleNamespace(current_user=SimpleNamespace(list_permissions=permissions)))
+    assert actions.dnsrecords(db=None, data={"action": "address"}) == {"address": address}
+    # A reader makes the server ask nothing.
+    assert bool(asked) is ("write" in permissions)
+
+
+@pytest.mark.parametrize(
+    ("typed", "found", "left", "told"),
+    [("", "8.8.4.4", "8.8.4.4", "target.found"), ("8.8.8.8", "8.8.4.4", "8.8.8.8", "target.found"), ("", None, "", "target.not_found")],
+)
+def test_the_address_that_is_found_never_replaces_what_was_typed(typed, found, left, told):
+    scene = """
+const told = [], input = { value: TYPED }, accounts = {}, services = new Map(), forms = new Map();
+const save = 0, reload = 0, page = {}, stored = {}, taken = new Set(), dialog = {}, status = {};
+const field = () => input, update = () => {}, tell = (_, key) => told.push(key), post = async () => ({ address: FOUND });
+PARTS
+const button = { closest: () => ({}), nextElementSibling: {} };
+actions["find-address"](button).then(() => console.log(JSON.stringify([input.value, told, button.disabled])));
+"""
+    scene = scene.replace("TYPED", dumps(typed)).replace("FOUND", dumps(found))
+    assert script_says(["const actions = "], scene) == [left, ["target.finding", told], False]
+
+
+@pytest.mark.parametrize(
     ("status", "outcome"),
     [
         # Something was typed while waiting, and another tab saved something after this one: only the state that this page made is known to it.
@@ -1333,7 +1742,7 @@ def test_the_page_goes_on_after_a_save(status, outcome):
     scene = """
 const told = [], stored = { seen: "first" }, status = {}, page = { querySelector: () => ({}) };
 let saved = "before", busy = false, reads = 0;
-const forget = () => {}, reload = () => told.push("reload"), refuse = () => told.push("refuse");
+const forget = () => {}, reload = () => told.push("reload"), refuse = () => told.push("refuse"), settle = JSON.stringify;
 const read = () => (reads++ ? "typed" : "sent"), update = () => told.push("update"), tell = (_, key) => told.push(key);
 const setTimeout = (done) => done();
 let asked = 0;
@@ -1351,7 +1760,7 @@ def test_the_page_is_not_left_before_the_ui_has_the_settings():
 const held = [], stored = { seen: "first" }, status = {}, listeners = {}, page = { querySelector: () => ({}) };
 const window = { addEventListener: (type, listener) => (listeners[type] = listener) };
 let saved = "before", busy = false, asked = 0;
-const forget = () => {}, reload = () => {}, refuse = () => {}, update = () => {}, tell = () => {};
+const forget = () => {}, reload = () => {}, refuse = () => {}, update = () => {}, tell = () => {}, settle = JSON.stringify;
 const read = () => "typed", unsaved = () => JSON.stringify(read()) !== saved;
 const leave = () => {
   let warned = false;
@@ -1374,10 +1783,10 @@ save().then(() => console.log(JSON.stringify(held)));
 def test_a_name_is_not_taken_over_before_its_destination_is_saved():
     """What the page announces was worked out from the settings that are stored."""
     scene = """
-const told = [], status = {}, taken = new Set(), stored = {}, listeners = {}, texts = {};
-const $ = (id) => (texts[id] ??= {});
+const told = [], status = {}, taken = new Set(), stored = { current: true }, listeners = {}, texts = {};
+const services = new Map(), $ = (id) => (texts[id] ??= {});
 const dialog = { showModal: () => told.push("open"), close: () => {} };
-const page = { addEventListener: (type, listener) => (listeners[type] = listener) };
+const page = { classList: { add() {} }, addEventListener: (type, listener) => (listeners[type] = listener) };
 let now = { ttl: "auto", accounts: [1], targets: [1] };
 const read = () => now, update = () => told.push("update"), tell = (_, key) => told.push(key);
 const save = 0, reload = 0;
@@ -1391,21 +1800,612 @@ now = { ...now, targets: [2] };
 take();
 now = { ...now, targets: [1], accounts: [] };
 take();
+now = { ...now, accounts: [1], services: { "a.example.com": { account: "2" } } };
+take();
+// Saved without a new page: it still shows what the job made of the settings of before, even if everything looks the same again.
+settle({ services: {} });
+now = { ...now, services: {} };
+take();
 console.log(JSON.stringify(told));
 """
     refused = ["update", "take.unsaved"]
-    assert script_says(["const leads = ", "const actions = ", 'page.addEventListener("click"'], scene) == ["open", "update"] * 2 + refused * 2
+    parts = ["const settle = ", "const leads = ", "const actions = ", 'page.addEventListener("click"']
+    assert script_says(parts, scene) == ["open", "update"] * 2 + refused * 4
+    # Nor when the page itself was opened before the job knew the settings.
+    assert script_says(parts, scene.replace("current: true", "current: false")) == refused * 6
+
+
+@pytest.mark.parametrize(
+    ("plugin", "current"),
+    [
+        ({}, True),
+        # As long as the scheduler has not read them, then until its next run has ended.
+        ({"config_changed": True}, False),
+        ({"last_config_change": NOW - timedelta(minutes=9)}, False),
+        # Never changed since the plugin is there.
+        ({"last_config_change": None}, True),
+    ],
+)
+def test_the_page_knows_whether_the_job_has_seen_the_settings(plugin, current):
+    database = Database(entry(), **SETUP)
+    database.plugin |= plugin
+    assert page(database)["info_current"] is current
+    assert f'"current": {dumps(current)}' in show(database)
+    # The last run left nothing: what is shown comes from an older one.
+    database.written = NOW - timedelta(hours=1)
+    assert page(database)["info_current"] is False
+
+
+def test_the_proxy_of_a_service_is_not_that_of_all():
+    """The fields of a service that is open come first in the page."""
+    scene = """
+const all = {}, stored = { accounts: [] }, taken = new Set(), accounts = { children: [] };
+const page = { querySelector: () => ({ value: "" }) }, $ = (id) => (id === "cloudflare" ? all : {});
+const field = (one, name) => ({ checked: name === "proxied" && one === all }), cards = () => [], kind = () => {}, changes = () => ({});
+PARTS
+console.log(JSON.stringify(read().proxied));
+"""
+    assert script_says(["const read = "], scene) == "yes"
+    # The other fields that are looked for in the whole page are not in what a service or an account adds to it.
+    html = Html(show(Database(**MANY)))
+    script = "".join(html.find("script", nonce="a-nonce")[1][2])
+    looked_for = {*findall(r'field\(page, "(\w+)"\)', script), *findall(r'chosen\("(\w+)"\)', script)}
+    assert looked_for == {"mode", "everywhere", "ttl", "never", "delete_after"}
+    names = [attributes["name"] for tag, attributes, _ in html.elements if tag in ("input", "select", "textarea") and "name" in attributes]
+    assert [names.count(name) for name in ("ttl", "never", "delete_after")] == [1, 1, 1] and names.count("mode") == names.count("everywhere") == 2
 
 
 def test_a_stored_account_without_a_provider_is_sent():
     """It would be deleted otherwise. An empty card that was just added is not."""
     scene = """
 const stored = { accounts: [{ number: 3 }] }, taken = new Set();
-const card = (number, provider = "", domains = "") => ({ dataset: { number }, provider, domains, querySelectorAll: () => [] });
+const card = (number, provider = "", domains = "") => ({ dataset: { number }, provider, domains, label: "", querySelectorAll: () => [] });
 const accounts = { children: [card(3), card(4), card(5, "gandi"), card(6, "", "example.org")] };
-const page = { querySelector: () => ({ value: "" }) };
-const field = (one, name) => (one === page ? {} : { value: one[name] }), cards = () => [], kind = () => {};
+const page = { querySelector: () => ({ value: "" }) }, $ = () => page;
+const field = (one, name) => (one === page ? {} : { value: one[name] }), cards = () => [], kind = () => {}, changes = () => ({});
 PARTS
 console.log(JSON.stringify(read().accounts.map(({ number }) => number)));
 """
     assert script_says(["const read = "], scene) == [3, 5, 6]
+
+
+# --- The services
+
+MANY = {
+    "MULTISITE": "yes",
+    "SERVER_NAME": ("www.example.com app.example.com blog.example.com", "scheduler"),
+    "USE_DNSRECORDS": "yes",
+    **SETUP,
+    "DNSRECORDS_ACCOUNT_NAME": "Main",
+    "DNSRECORDS_PROVIDER_1": "gandi",
+    "DNSRECORDS_CREDENTIALS_1": f"token={SECRET}",
+    "DNSRECORDS_DOMAINS_1": "example.org",
+    "www.example.com_SERVER_NAME": "www.example.com www.example.org",
+    "www.example.com_USE_BLACKLIST": "no",
+    "app.example.com_DNSRECORDS_ACCOUNT": "gandi",
+    "app.example.com_DNSRECORDS_SERVICE_TARGET": "2001:db8::9 203.0.113.9",
+    "app.example.com_DNSRECORDS_PROXIED": "no",
+}
+
+
+def services(database):
+    return {service["name"]: service for service in actions._settings(database)["services"]}
+
+
+def tunes(**changes):
+    """A change of the settings of one service, www.example.com unless told otherwise."""
+    name = changes.pop("service", "www.example.com")
+    return lambda settings: settings["services"].update({name: changes})
+
+
+def test_a_service_shows_what_it_sets_and_what_it_shares():
+    found = services(Database(**MANY))
+    assert list(found) == ["www.example.com", "app.example.com", "blog.example.com"]
+    www, app = found["www.example.com"], found["app.example.com"]
+    assert (www["names"], www["managed"], www["account"], www["target"]["kind"], www["proxied"]) == (
+        ["www.example.com", "www.example.org"],
+        "yes",
+        "",
+        "default",
+        "yes",
+    )
+    # What "automatic" gives, for all its names.
+    assert (www["automatic"], app["automatic"]) == (["Main", "Gandi"], ["Main"])
+    assert (app["account"], app["target"], app["proxied"]) == (1, {"kind": "addresses", "ipv4": "203.0.113.9", "ipv6": "2001:db8::9", "host": ""}, "no")
+    # In any case, but neither one that does not exist nor one of two.
+    names = {"app.example.com_DNSRECORDS_ACCOUNT": "MAIN", "blog.example.com_DNSRECORDS_ACCOUNT": "typo"}
+    found = services(Database(**MANY | names))
+    assert (found["app.example.com"]["account"], found["blog.example.com"]["account"], found["blog.example.com"]["wanted"]) == (0, "?", "typo")
+    assert services(Database(**MANY | names | {"DNSRECORDS_ACCOUNT_NAME_1": "main"}))["app.example.com"]["account"] == "?"
+
+
+def test_a_service_is_saved_and_nothing_else_moves(save):
+    answer, saved = save(Database(**MANY), tunes(account="1", target={"kind": "host", "ipv4": "", "ipv6": "", "host": "Tunnel.example.net."}, proxied="no"))
+    assert answer["saved"]
+    assert saved == {
+        "www.example.com_DNSRECORDS_ACCOUNT": "gandi",
+        "www.example.com_DNSRECORDS_SERVICE_TARGET": "tunnel.example.net",
+        "www.example.com_DNSRECORDS_PROXIED": "no",
+    }
+    # What it leaves is known in advance.
+    assert actions._settings(left(Database(**MANY), saved))["seen"] == answer["seen"]
+
+
+def test_what_all_the_services_share_is_foreseen(save):
+    """A service that follows them changes as well."""
+    answer, saved = save(Database(**MANY), adds(everywhere="no", proxied="no"))
+    assert saved == {"USE_DNSRECORDS": None, "DNSRECORDS_PROXIED": "no"}
+    after = left(Database(**MANY), saved)
+    assert services(after)["blog.example.com"]["managed"] == "no" and actions._settings(after)["seen"] == answer["seen"]
+
+
+def test_a_service_says_what_it_takes_from_the_settings_of_all():
+    found = services(Database(**MANY | {"blog.example.com_USE_DNSRECORDS": "yes"}))
+    assert [found[name]["follows"] for name in found] == [["managed", "proxied"], ["managed"], ["proxied"]]
+    # The value of a template is that of the service: it does not move with the one of all.
+    database = Database(**MANY)
+    given = database.get_config(methods=True)
+    given["www.example.com_DNSRECORDS_PROXIED"] = {"value": "yes", "method": "default", "global": False, "template": "office"}
+    assert actions._services(given, [])[0]["follows"] == ["managed"]
+
+
+@pytest.mark.parametrize(("setting", "shared", "field"), [("DNSRECORDS_PROXIED", "proxied", "proxied"), ("USE_DNSRECORDS", "everywhere", "managed")])
+@pytest.mark.parametrize(("before", "after"), [("yes", "no"), ("no", "yes")])
+def test_a_choice_of_a_service_holds_against_a_change_for_all(save, setting, shared, field, before, after):
+    """Even when it is what the service had until then without choosing it."""
+    database = Database(**MANY | {setting: before})
+    answer, saved = save(database, lambda settings: (settings.update({shared: after}), tunes(**{field: before})(settings)))
+    assert saved[f"www.example.com_{setting}"] == before
+    now = left(database, saved)
+    assert (services(now)["www.example.com"][field], services(now)["blog.example.com"][field]) == (before, after)
+    # The page goes on from there: what is not written still follows the others.
+    assert actions._settings(now)["seen"] == answer["seen"]
+    answer, saved = save(database, lambda settings: (settings.update(ttl="600"), tunes(**{field: before})(settings)))
+    assert saved == {"DNSRECORDS_TTL": "600"} and actions._settings(left(database, saved))["seen"] == answer["seen"]
+
+
+def test_a_service_goes_back_to_what_is_shared(save):
+    back = tunes(service="app.example.com", account="", target={"kind": "default", "ipv4": "203.0.113.9", "ipv6": "", "host": ""}, proxied="yes")
+    own = [key for key in MANY if key.startswith("app.example.com_DNSRECORDS")]
+    assert save(Database(**MANY), back)[1] == dict.fromkeys(own)
+    # Nothing at all is a choice too when the others share something.
+    shared = {"DNSRECORDS_ACCOUNT": ("main", "scheduler"), "DNSRECORDS_SERVICE_TARGET": "203.0.113.100", "DNSRECORDS_PROXIED": "no"}
+    assert save(Database(**MANY | shared), back)[1] == dict(zip(own, ("", "", "yes")))
+    # What was shared until now has to be said by the service that keeps it.
+    kept = save(Database(**MANY), lambda settings: (settings.update(everywhere="no"), tunes(managed="yes")(settings)))[1]
+    assert kept == {"USE_DNSRECORDS": None, "www.example.com_USE_DNSRECORDS": "yes"}
+
+
+@pytest.mark.parametrize(
+    ("template", "wanted", "gone", "written"),
+    [
+        # An account or a choice that a template gives only goes if something says so.
+        ({("office", "DNSRECORDS_ACCOUNT"): "gandi"}, {"www.example.com_DNSRECORDS_ACCOUNT": ""}, (), {"www.example.com_DNSRECORDS_ACCOUNT": ""}),
+        ({("office", "DNSRECORDS_ACCOUNT"): "gandi"}, {"www.example.com_DNSRECORDS_ACCOUNT": "gandi"}, (), {}),
+        ({("office", "DNSRECORDS_ACCOUNT"): "gandi"}, {"app.example.com_DNSRECORDS_ACCOUNT": "gandi"}, (), {"app.example.com_DNSRECORDS_ACCOUNT": "gandi"}),
+        ({("all", "DNSRECORDS_PROVIDER_1"): "gandi"}, {}, {"DNSRECORDS_PROVIDER_1"}, {"DNSRECORDS_PROVIDER_1": ""}),
+        ({("all", "DNSRECORDS_TTL"): "600"}, {"DNSRECORDS_TTL": "auto"}, (), {"DNSRECORDS_TTL": "auto"}),
+        # That of a service comes before what they all share.
+        (
+            {("office", "DNSRECORDS_PROXIED"): "no"},
+            {"DNSRECORDS_PROXIED": "yes", "www.example.com_DNSRECORDS_PROXIED": "yes"},
+            (),
+            {"www.example.com_DNSRECORDS_PROXIED": "yes"},
+        ),
+    ],
+)
+def test_what_a_template_gives_is_taken_into_account(template, wanted, gone, written):
+    rows = {"USE_TEMPLATE": ("all", "ui", False), "www.example.com_USE_TEMPLATE": ("office", "ui", False)}
+    defaults = {key: setting["default"] for key, setting in MANIFEST.items()}
+    assert actions._writes({"rows": rows, "templates": template, "defaults": defaults}, wanted, gone) == written
+
+
+def test_the_services_follow_the_name_of_their_account(save):
+    def rename(number, **changes):
+        return lambda settings: settings["accounts"][number].update(changes)
+
+    _, saved = save(Database(**MANY), rename(1, name="Perso"))
+    assert (saved["DNSRECORDS_ACCOUNT_NAME_1"], saved["app.example.com_DNSRECORDS_ACCOUNT"]) == ("Perso", "Perso")
+    # Without a name, it goes by its provider.
+    _, saved = save(Database(**MANY), rename(1, provider="nsone", credentials={"api_key": "x"}))
+    assert saved["app.example.com_DNSRECORDS_ACCOUNT"] == "nsone"
+    # The name that all the services share changes where it is, and is not copied in each of them.
+    shared = Database(**MANY | {"DNSRECORDS_ACCOUNT": "main"})
+    renamed = {"DNSRECORDS_ACCOUNT_NAME": "work", "DNSRECORDS_ACCOUNT": "work"}
+    assert save(shared, rename(0, name="work"))[1] == renamed
+    # Also when no service has it any more: the next one would get a name that no account has.
+    everyone = {service.rstrip("_"): {"account": "1"} for service in PREFIXES}
+    _, saved = save(shared, lambda settings: (rename(0, name="work")(settings), settings.update(services=everyone)))
+    assert renamed.items() <= saved.items() and saved["www.example.com_DNSRECORDS_ACCOUNT"] == "gandi"
+    _, saved = save(shared, lambda settings: (settings["accounts"].pop(0), settings.update(services=everyone)))
+    assert saved["DNSRECORDS_ACCOUNT"] is None
+    # A service may take in the same save the name that an account has just got, or an account that has just been added.
+    _, saved = save(Database(**MANY), lambda settings: (rename(1, name="Perso")(settings), tunes(account="1")(settings)))
+    assert saved["www.example.com_DNSRECORDS_ACCOUNT"] == saved["app.example.com_DNSRECORDS_ACCOUNT"] == "Perso"
+    added = account(2, "gandi", "example.net", name="new", token="x")
+    _, saved = save(Database(**MANY), lambda settings: (settings["accounts"].append(added), tunes(account="2")(settings)))
+    assert saved["www.example.com_DNSRECORDS_ACCOUNT"] == "new"
+
+
+def test_an_account_that_a_service_names_cannot_go(save):
+    database = Database(**MANY)
+    used = [{"field": "", "key": "error.account_used", "options": {"services": "app.example.com"}}]
+    assert save(database, lambda settings: settings["accounts"].pop(1)) == ({"saved": False, "errors": used}, None)
+    # Unless it takes another one in the same save.
+    answer, saved = save(database, lambda settings: (settings["accounts"].pop(1), tunes(service="app.example.com", account="")(settings)))
+    assert answer["saved"] and saved["DNSRECORDS_PROVIDER_1"] is saved["app.example.com_DNSRECORDS_ACCOUNT"] is None
+    # Nor change its name where the page cannot write it.
+    held = Database(**MANY | {"app.example.com_DNSRECORDS_ACCOUNT": ("gandi", "autoconf")})
+    stuck = [{"field": "accounts.1.name", "key": "error.account_held", "options": {"services": "app.example.com"}}]
+    assert save(held, lambda settings: settings["accounts"][1].update(name="perso")) == ({"saved": False, "errors": stuck}, None)
+
+
+@pytest.mark.parametrize(
+    ("change", "errors"),
+    [
+        (lambda settings: settings["accounts"][1].update(name="mon compte"), {"accounts.1.name": "account_name"}),
+        (lambda settings: settings["accounts"][1].update(name="a" * 65), {"accounts.1.name": "account_name"}),
+        (lambda settings: settings["accounts"][1].update(name="mAIN"), {"accounts.0.name": "account_name_twice", "accounts.1.name": "account_name_twice"}),
+        # The provider is the name of an account that has none.
+        (lambda settings: settings["accounts"][0].update(name="gandi"), {"accounts.0.name": "account_name_twice", "accounts.1.name": "account_ambiguous"}),
+        (adds(accounts=[account(2, "gandi", "example.net", token="x")]), {"accounts.1.name": "account_ambiguous"}),
+        (tunes(account="7"), {"": "account_used"}),
+        (tunes(target={"kind": "addresses", "ipv4": "", "ipv6": "", "host": ""}), {"services.www.example.com.ipv4": "target_empty"}),
+        (tunes(target={"kind": "addresses", "ipv4": "2001:db8::1", "ipv6": "", "host": ""}), {"services.www.example.com.ipv4": "ipv4"}),
+        (tunes(target={"kind": "host", "ipv4": "", "ipv6": "", "host": "192.0.2.1"}), {"services.www.example.com.host": "host"}),
+        # Nothing that the page itself would send.
+        (tunes(proxied="maybe"), {"": "invalid"}),
+        (tunes(account="?"), {"": "invalid"}),
+        (tunes(mode="apply"), {"": "invalid"}),
+        (tunes(service="nobody.example.com", managed="no"), {"": "invalid"}),
+        (adds(services=["www.example.com"]), {"": "invalid"}),
+    ],
+)
+def test_a_mistake_about_a_service_is_told_and_nothing_is_saved(save, change, errors):
+    answer, saved = save(Database(**MANY), change)
+    assert ({error["field"]: error["key"].removeprefix("error.") for error in answer["errors"]}, saved) == (errors, None)
+
+
+def test_accounts_that_already_share_a_name_can_still_be_saved(save):
+    """Those of before had none, and no service names them."""
+    twins = SETUP | {"DNSRECORDS_PROVIDER_1": "cloudflare", "DNSRECORDS_CREDENTIALS_1": "api_token=b", "DNSRECORDS_DOMAINS_1": "example.org"}
+    assert save(Database(**twins), adds(ttl="600"))[0]["saved"]
+    # Neither does a service that is already wrong hold the rest back.
+    assert save(Database(**MANY | {"blog.example.com_DNSRECORDS_ACCOUNT": "typo"}), adds(ttl="600"))[0]["saved"]
+
+
+def test_what_comes_from_the_labels_of_a_service_is_locked(save):
+    labels = {"app.example.com_USE_DNSRECORDS": ("no", "autoconf"), "app.example.com_DNSRECORDS_ACCOUNT": ("gandi", "scheduler")}
+    # A service can leave a value that they all share, wherever it comes from.
+    database = Database(**MANY | labels | {"DNSRECORDS_PROXIED": ("no", "scheduler")})
+    found = services(database)
+    assert (found["app.example.com"]["held"], found["www.example.com"]["held"]) == (["managed", "account"], [])
+    for field, value in (("managed", "yes"), ("account", "")):
+        held = [{"field": f"services.app.example.com.{field}", "key": "error.held"}]
+        assert save(database, tunes(service="app.example.com", **{field: value})) == ({"saved": False, "errors": held}, None)
+    answer, saved = save(database, tunes(proxied="yes"))
+    assert answer["saved"] and saved["www.example.com_DNSRECORDS_PROXIED"] == "yes"
+    database.config["www.example.com_DNSRECORDS_PROXIED"] = ("yes", "ui")
+    assert actions._settings(database)["seen"] == answer["seen"]
+
+
+def test_a_draft_or_a_change_in_a_service_is_not_lost(save, monkeypatch):
+    database = Database(**MANY)
+    database.drafts = {"www.example.com_DNSRECORDS_ACCOUNT": ("main", "ui")}
+    assert save(database, tunes(account="1")) == ({"saved": False, "errors": [{"field": "", "key": "error.draft"}]}, None)
+    stale = {"saved": False, "errors": [{"field": "", "key": "error.stale"}]}
+    database = Database(**MANY)
+    change = {"www.example.com_DNSRECORDS_PROXIED": ("no", "ui")}
+    assert save(database, tunes(account="1"), meanwhile=lambda: database.config.update(change)) == (stale, None)
+
+    database = Database(**MANY)
+    monkeypatch.setattr(Ui, "wait_applying", lambda ui: (setattr(ui, "waited", True), database.config.update(change)))
+    assert save(database, tunes(account="1"))[1] is None
+
+
+def test_the_only_site_is_a_service_like_the_others(save):
+    single = SETUP | {"SERVER_NAME": "www.example.com alias.example.org", "USE_DNSRECORDS": "yes", "DNSRECORDS_ACCOUNT_NAME": "main"}
+    database = Database(**single)
+    (one,) = actions._settings(database)["services"]
+    assert (one["name"], one["names"], one["managed"]) == ("www.example.com", ["www.example.com", "alias.example.org"], "yes")
+    _, saved = save(database, tunes(account="0", target={"kind": "addresses", "ipv4": "203.0.113.8", "ipv6": "", "host": ""}))
+    assert (saved["DNSRECORDS_ACCOUNT"], saved["DNSRECORDS_SERVICE_TARGET"]) == ("main", "203.0.113.8")
+    # Its other names are only there: without them, their records would end up deleted.
+    assert "SERVER_NAME" not in saved
+    # The two others are elsewhere in the page.
+    assert save(database, tunes(managed="no"))[0]["errors"] == [{"field": "", "key": "error.invalid"}]
+    assert not Html(show(database)).find("input", name="managed")
+
+
+@pytest.mark.parametrize("name", ["app.example.com", "example.com", "a.sub.example.com", "badexample.com", "app.example.net"])
+@pytest.mark.parametrize("inherited", ["", "ovh"])
+@pytest.mark.parametrize("domains", [("Example.com. sub.example.com", "sub.example.com", ""), ("example.org", "example.com", "sub.example.com"), ()])
+def test_the_page_chooses_the_account_of_a_name_as_the_job_does(name, inherited, domains):
+    providers = ("gandi", "ionos", "linode")
+    env = {
+        f"DNSRECORDS_{setting}_{number}": value for number, one in enumerate(zip(providers, domains)) for setting, value in zip(("PROVIDER", "DOMAINS"), one)
+    }
+    env |= {"SERVER_NAME": name, "USE_DNSRECORDS": "yes", "DNSRECORDS_TARGET": "203.0.113.7", "LETS_ENCRYPT_DNS_PROVIDER": inherited}
+    (asked,) = _jobs("dnsrecords_rules").asks(env)
+    accounts = [{"number": number, "provider": provider, "domains": domain} for number, (provider, domain) in enumerate(zip(providers, domains))]
+    chosen = actions._automatic(name, accounts, inherited)
+    assert (chosen and chosen["provider"]) == (None if asked.problem else asked.provider)
+
+
+def test_all_the_services_are_there_with_the_state_of_their_names():
+    names = [
+        entry("www.example.com"),
+        entry("www.example.org", "error", "access_denied", service="www.example.com"),
+        entry("gone.example.com", "waiting"),
+    ]
+    html = show(Database(*names, **MANY | {"blog.example.com_USE_DNSRECORDS": "no", "app.example.com_IS_DRAFT": "yes"}))
+    lines = Html(html).find("details", data_service="www.example.com") + Html(html).find("details", data_service="blog.example.com")
+    assert [line[1]["data-state"].split() for line in lines] == [["managed", "fix"], ["unmanaged"]]
+    assert "www.example.org" in lines[0][1]["data-text"] and "gandi" in lines[0][1]["data-text"]
+    (tab,) = Html(html).find("div", id="dnsrecords-services")
+    assert len(Html(html).find("details", data_service="app.example.com")) == 1 and not Html(html).find("details", data_service="gone.example.com")
+    text = words(html)
+    for key in ("services.off", "services.draft", "tab.services"):
+        assert LANGUAGES["en"][key] in text
+    # A name leads to its service, if there is still one.
+    assert {attributes["data-service"] for _, attributes, _ in Html(html).find("button", data_do="go") if attributes["data-tab"] == "services"} == {
+        "www.example.com"
+    }
+
+
+def test_a_service_says_why_its_only_name_failed():
+    said = words(show(Database(entry("app.example.com", "error", "target_unresolved"), **MANY)))
+    services = said.partition(LANGUAGES["en"]["services.text"])[2]
+    for text in ("title", "action"):
+        assert LANGUAGES["en"][f"case.target_unresolved.{text}"] in services
+
+
+def test_five_hundred_services_do_not_weigh_the_page_down():
+    listed = [f"app{index:03}.example.com" for index in range(500)]
+    database = Database(*map(entry, listed), **MANY | {"SERVER_NAME": " ".join(listed)})
+    html = show(database)
+    assert len(Html(html).find("details", class_="dnsrecords-line")) == 1000
+    assert len(html) < 3_000_000
+
+
+def test_the_proxy_for_all_only_speaks_of_cloudflare():
+    assert LANGUAGES["fr"]["target.proxied"] == "Passer par Cloudflare, pour les noms qu’il gère"
+    for part in ("Cloudflare cache alors", "Chez vos autres fournisseurs", "Chaque service peut choisir autrement dans ses réglages."):
+        assert part in LANGUAGES["fr"]["target.proxied_help"]
+    assert "No effect at the other providers" in MANIFEST["DNSRECORDS_PROXIED"]["help"]
+
+
+def test_only_what_changes_in_a_service_is_sent():
+    scene = """
+const stored = {
+  name: "a", account: 1, managed: "yes", proxied: "no", held: [], follows: [],
+  target: { host: "", ipv4: "203.0.113.9", ipv6: "", kind: "addresses" },
+};
+const services = new Map([["a", stored]]), shared = () => ({});
+const form = {
+  account: { value: "1" }, managed: { checked: true, dataset: {} }, proxied: { checked: false, dataset: {} },
+  kind: { value: "addresses" }, ipv4: { value: "203.0.113.9" }, ipv6: { value: "" }, host: { value: "" },
+};
+const forms = new Map([["a", form]]), field = (one, name) => one[name];
+PARTS
+const told = [changes()];
+form.account.value = "";
+form.proxied.checked = true;
+form.kind.value = "default";
+told.push(changes());
+settle({ services: changes() });
+told.push(changes());
+form.account.value = "1";
+told.push(changes());
+console.log(JSON.stringify(told));
+"""
+    target = {"kind": "default", "ipv4": "203.0.113.9", "ipv6": "", "host": ""}
+    # Once saved, going back to what was there before is a change.
+    assert script_says(["const follows = ", "const changes = ", "const settle = "], scene) == [
+        {},
+        {"a": {"account": "", "proxied": "yes", "target": target}},
+        {},
+        {"a": {"account": "1"}},
+    ]
+
+
+def test_a_service_follows_the_others_until_something_is_chosen_for_it():
+    scene = """
+const line = (name) => ({ dataset: { service: name }, soon: {}, querySelector() { return this.soon; } });
+const lines = [line("open"), line("closed"), line("own"), line("draft")];
+const box = (checked) => ({ checked, dataset: {} });
+const all = { managed: "no", proxied: "yes" }, stored = { shared: { ...all } }, told = [];
+const page = { querySelector: () => ({ value: all.managed }), querySelectorAll: () => lines };
+const $ = () => ({ proxied: { get checked() { return all.proxied === "yes"; } } });
+const one = (name, follows, managed = "no", more = {}) => [name, { name, follows, managed, proxied: "yes", account: "", target: {}, ...more }];
+const both = ["managed", "proxied"];
+const services = new Map([one("open", both), one("closed", both), one("own", ["proxied"]), one("draft", both, "no", { draft: true })]);
+const form = { account: { value: "" }, kind: {}, ipv4: {}, ipv6: {}, host: {}, managed: box(false), proxied: box(true) };
+const forms = new Map([["open", form]]), field = (node, name) => node[name];
+const tell = (soon, key) => (soon.key = key);
+PARTS
+const see = () => {
+  follow();
+  const soon = lines.map(({ soon }) => (soon.hidden ? "" : soon.key.replace("services.soon_", "")));
+  told.push([form.managed.checked, form.proxied.checked, soon.join(), changes()]);
+};
+const click = (part) => {
+  form[part].checked = !form[part].checked;
+  form[part].dataset.chosen = "yes";
+};
+see();
+all.managed = "yes";
+all.proxied = "no";
+see();
+click("managed");
+click("proxied");
+see();
+// Everything is as when the page was opened, and says so.
+all.managed = "no";
+all.proxied = "yes";
+see();
+all.proxied = "no";
+settle({ everywhere: "no", proxied: "no", services: changes() });
+see();
+// What was chosen still holds, without a new page.
+all.proxied = "yes";
+all.managed = "yes";
+see();
+console.log(JSON.stringify(told));
+"""
+    parts = ["const shared = ", "const follows = ", "const changes = ", "const settle = ", "const follow = "]
+    chosen = {"open": {"managed": "no", "proxied": "yes"}}
+    assert script_says(parts, scene) == [
+        [False, True, ",,,", {}],
+        # Those that choose nothing go along, and there is nothing to send for them.
+        [True, False, "on,on,,", {}],
+        # Back to what the service already had: this is what must be said, or it would go along all the same.
+        [False, True, ",on,,", chosen],
+        [False, True, ",,,", {}],
+        [False, True, ",,,", {}],
+        [False, True, ",on,,", chosen],
+    ]
+
+
+# A service that is open, with the list of accounts that the browser would make. Its steps are followed by what is chosen.
+OFFER = """
+const told = [], field = (node, name) => node[name], service = SERVICE;
+const Option = function (text, value) { Object.assign(this, { value: String(value), text }); };
+const tell = (option, key, params) => Object.assign(option, { key, text: params.accounts });
+const account = {
+  dataset: {}, options: [],
+  replaceChildren(...options) { this.options = options; this.selected = options[0]; },
+  set value(value) { this.selected = this.options.find((one) => one.value === value); },
+  get value() { return this.selected?.value ?? ""; },
+};
+const proxied = {}, direct = { dataset: { direct: "addresses" } }, relayed = { dataset: { direct: "host" } }, apart = {};
+const parts = { "[data-cloudflare]": proxied, "[data-apart]": apart }, own = { value: "default" };
+const form = { account, kind: own, querySelector: (key) => parts[key] ?? {}, querySelectorAll: (key) => (key === "[data-direct]" ? [direct, relayed] : []) };
+const target = (kind, names = "") => ({ kind, names: { value: names } }), targets = [target("addresses")];
+const cards = () => targets, kind = (one) => one.kind, some = (names) => names.join();
+const brands = { gandi: "Gandi", cloudflare: "Cloudflare", "": "Choose" };
+const card = (number, provider = "", domains = "", label = "") => ({
+  dataset: { number: String(number) }, label: { value: label }, domains: { value: domains },
+  provider: { value: provider, get selectedOptions() { return [{ text: brands[this.value] }]; } },
+});
+const accounts = { children: [] };
+PARTS
+const see = (...children) => {
+  if (children.length) accounts.children = children;
+  offer(form, service);
+  const [first] = account.options;
+  told.push([account.value, first.key === "services.automatic" ? first.text : null, !proxied.hidden, !direct.hidden]);
+};
+STEPS
+console.log(JSON.stringify(told));
+"""
+
+
+def offers(steps, **service):
+    one = {"account": "", "wanted": "", "names": ["www.example.com"], "certificates": {"provider": "", "name": ""}} | service
+    return script_says(["const offer = "], OFFER.replace("SERVICE", dumps(one)).replace("STEPS", steps))
+
+
+def test_a_service_says_when_its_destination_is_not_the_one_that_counts():
+    steps = """
+const say = () => told.push([!direct.hidden, !relayed.hidden, apart.hidden ? null : apart.text]);
+Object.defineProperty(apart, "text", { writable: true });
+see(card(0, "gandi"));
+told.length = 0;
+say();
+// A host name may go through Cloudflare: the page cannot say that visitors come straight to the server.
+targets[0].kind = "host";
+see();
+told.pop();
+say();
+own.value = "addresses";
+targets.push(target("host", "*.example.com other.example.org"), target("addresses", "x.example.net  WWW.example.com"));
+see();
+told.pop();
+say();
+"""
+    scene = OFFER.replace("text: params.accounts", "text: params.accounts ?? params.names").replace("STEPS", steps)
+    one = {"account": "", "wanted": "", "names": ["www.example.com", "example.com"], "certificates": {"provider": "", "name": ""}}
+    said = script_says(["const offer = "], scene.replace("SERVICE", dumps(one)))
+    # One with "*." comes after the destination of the service.
+    assert said == [[True, False, None], [False, True, None], [True, False, "www.example.com"]]
+
+
+def test_the_account_of_a_service_stays_chosen_while_its_provider_is_changed():
+    steps = """
+see(card(0, "cloudflare"), card(1, "gandi", "example.com"));
+accounts.children[0].provider.value = "";
+see();
+accounts.children[0].provider.value = "cloudflare";
+see();
+"""
+    assert offers(steps, account=0) == [["0", "Gandi", True, False], ["0", "Gandi", False, True], ["0", "Gandi", True, False]]
+
+
+def test_what_automatic_gives_follows_the_accounts_of_the_page():
+    """Before they are saved, and as the job will choose."""
+    steps = """
+see(card(1, "cloudflare"));
+see(card(1, "cloudflare"), card(2, "gandi", "EXAMPLE.com.", "office"));
+see(card(1, "cloudflare", "www.example.com"), card(2, "gandi", "example.com"));
+see(card(1, "cloudflare", "badexample.com"), card(2, "gandi", "example.org"));
+see(card(1, "gandi"), card(0, "cloudflare"));
+see(card(1, ""));
+"""
+    direct = {"certificates": {"provider": "ovh", "name": "OVH"}}
+    assert offers(steps, **direct) == [
+        ["", "Cloudflare", True, False],
+        ["", "office", False, True],
+        ["", "Cloudflare", True, False],
+        # That of Let's Encrypt.
+        ["", "OVH", False, True],
+        # The first number, wherever its card is.
+        ["", "Cloudflare", True, False],
+        # An empty card is not an account.
+        ["", "OVH", False, True],
+    ]
+    # Each name of the service has its own.
+    assert offers('see(card(0, "cloudflare"), card(1, "gandi", "example.org"));', names=["www.example.com", "Shop.Example.org."]) == [
+        ["", "Cloudflare, Gandi", True, False]
+    ]
+    assert offers('see(card(0, "gandi", "example.org"));') == [["", None, False, False]]
+
+
+@pytest.mark.parametrize("name", ["app.example.com", "a.sub.example.com", "badexample.com", "example.net"])
+@pytest.mark.parametrize("domains", [("Example.com. sub.example.com", "sub.example.com"), ("example.org", ""), ("example.com", "example.com")])
+def test_the_script_chooses_as_the_server_does(name, domains):
+    accounts = [{"number": number, "provider": provider, "domains": domain} for number, (provider, domain) in enumerate(zip(("gandi", "cloudflare"), domains))]
+    chosen = actions._automatic(name, accounts, "ovh")
+    cards = ", ".join(f"card({one['number']}, {dumps(one['provider'])}, {dumps(one['domains'])})" for one in accounts)
+    ((_, label, *_),) = offers(f"see({cards});", names=[name], certificates={"provider": "ovh", "name": "OVH"})
+    assert label == actions._provider(chosen["provider"])
+
+
+def test_an_account_in_use_is_not_removed_from_the_page():
+    scene = """
+const told = [], taken = new Set(), accounts = {}, save = 0, reload = 0, status = {}, dialog = {}, listeners = {};
+const classList = { add: (name) => told.push(name) };
+const page = { classList, addEventListener: (type, listener) => (listeners[type] = listener) }, stored = {};
+const services = new Map([..."abcdef"].map((name) => [name, { name, account: 1 }])), forms = new Map();
+const update = () => told.push("update"), tell = (_, key, options) => told.push([key, options]);
+PARTS
+const button = { dataset: { do: "remove" }, closest: () => ({ dataset: { number: "1" }, parentElement: accounts }) };
+listeners.click({ target: { closest: () => button } });
+console.log(JSON.stringify(told));
+"""
+    assert script_says(["const some = ", "const actions = ", 'page.addEventListener("click"'], scene) == [
+        "update",
+        # Keeps the message in view on a phone.
+        "dnsrecords-unsaved",
+        ["error.account_used", {"services": "a, b, c, d, e…"}],
+    ]
+
+
+def test_no_credential_is_taken_for_a_field_of_its_account():
+    """The script finds a field by its name in the whole card, and BIND has a credential called "name"."""
+    (card,) = Html(show(Database())).find("template", id="dnsrecords-new-account")
+    elements = Html(show(Database())).elements
+    start = next(index for index, element in enumerate(elements) if element[1] == card[1])
+    names = [attributes["name"] for _, attributes, _ in elements[start:] if "name" in attributes]
+    names = names[: names.index("domains") + 1]
+    assert [names.count(own) for own in ("provider", "label", "domains")] == [1, 1, 1]

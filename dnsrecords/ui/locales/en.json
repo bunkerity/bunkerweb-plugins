@@ -14,7 +14,7 @@
     },
     "unused": {
       "title": "No name to manage for now",
-      "text": "Turn the plugin on in the settings of a service, or for all of them in the “Options” tab."
+      "text": "Turn the plugin on for a service in the “Services” tab, or for all of them in the “Options” tab."
     },
     "idle": {
       "title": "The plugin does not manage any of your names yet",
@@ -24,6 +24,10 @@
       "title": "Preview: nothing is written for now",
       "text": "The plugin changes nothing at your domain provider (Cloudflare, OVH…). This page shows what it would do.",
       "apply": "Once you are happy with the result, choose “Apply”, then save."
+    },
+    "outdated": {
+      "title": "This preview is older than your last changes",
+      "text": "Nothing is written for now. The plugin will make its preview again with your new settings, within the hour. Wait for that run and reload this page before you choose “Apply”."
     },
     "applying": {
       "title": "“Apply” is saved",
@@ -52,6 +56,7 @@
   },
   "tab": {
     "names": "Your names",
+    "services": "Services",
     "account": "DNS account",
     "target": "Destination",
     "options": "Options",
@@ -95,8 +100,12 @@
     "shown": "Names shown:",
     "no_match": "Nothing matches your search.",
     "settings": "Open the settings of this service",
+    "addresses": "Addresses: {{addresses}}",
+    "relayed": "Goes through Cloudflare",
     "wanted": "Must lead to",
     "found": "Leads for now to",
+    "leaving": "To be deleted",
+    "written": "Written by the plugin",
     "nowhere": "Nowhere",
     "visible": "Visible on the Internet",
     "visible_yes": "Yes",
@@ -112,7 +121,9 @@
   },
   "leads": {
     "proxied": "{{to}} (through Cloudflare)",
-    "direct": "{{to}} (without Cloudflare)"
+    "paused": "{{to}} (Cloudflare is paused: the address is public)",
+    "addresses": "{{to}} (by its addresses)",
+    "leaving": "to be deleted: {{to}}"
   },
   "state": {
     "to_delete": {
@@ -145,7 +156,7 @@
     },
     "waiting": {
       "title": "No longer served by BunkerWeb",
-      "text": "The plugin will delete this name once the delay is over, unless something else still goes through it, or someone changed it in the meantime: it checks just before. To keep it, put it back in a service."
+      "text": "Once the delay is over, the plugin will delete what it wrote for this name, unless something else still goes through it. What someone added or changed by hand will stay. To keep this name, put it back in a service."
     },
     "outside": {
       "title": "Outside your domains"
@@ -190,6 +201,18 @@
       "why": "The free certificate of Cloudflare covers “www.example.com”, but not a longer name such as “a.b.example.com”.",
       "action": "Choose a shorter name, order a certificate that covers this one at Cloudflare, or stop sending this service through Cloudflare."
     },
+    "private_address": {
+      "title": "This name leads to a private or shared address",
+      "why": "This address is unknown on the Internet: only the devices of your network, or those connected to your VPN, can reach it.",
+      "action": "If that is what you want, there is nothing to do. Otherwise, enter the public IP address of BunkerWeb as the destination.",
+      "note": "{{address}}"
+    },
+    "behind_cloudflare": {
+      "title": "Cloudflare may refuse this name",
+      "why": "This name is not managed at Cloudflare, but its destination goes through Cloudflare. If Cloudflare does not know it, your visitors will see an error, often number 1014.",
+      "action": "Open this name in a browser. If it shows an error, give it another destination, or add it at Cloudflare in “Custom Hostnames”.",
+      "note": "leads to {{target}}"
+    },
     "credentials_missing": {
       "title": "Credentials of your provider are missing or unusable",
       "why": "Without them, the plugin cannot check or change anything. What is already in place keeps working.",
@@ -218,7 +241,7 @@
     },
     "modified": {
       "title": "Someone changed this name at your provider",
-      "why": "Your visitors follow this change. The plugin respects it and no longer touches this name.",
+      "why": "Your visitors follow this change. The plugin never touches what was added or changed by hand. But if some addresses that it wrote itself are left, they will go with this name the day you remove it from BunkerWeb.",
       "action": "If it is a mistake, take this name over: the plugin will put back what your settings ask for. If it is intended, change the destination to match: the plugin will leave this name as it is, and will not delete it with the service. To put the plugin in charge of it again, you must take it over too."
     },
     "provider_missing": {
@@ -231,6 +254,24 @@
       "why": "It cannot create this name. Your visitors will not find this service, unless you set it up yourself.",
       "action": "If your domain is managed elsewhere, choose the right provider. Otherwise, set up this name by hand and turn the plugin off for this service.",
       "note": "{{provider}}"
+    },
+    "account_unknown": {
+      "title": "The account chosen for this service does not exist",
+      "why": "The plugin changed nothing for this name, and did not try another account.",
+      "action": "In the “Services” tab, choose one of the accounts of the list.",
+      "note": "{{account}}"
+    },
+    "account_ambiguous": {
+      "title": "Several accounts have the name chosen for this service",
+      "why": "The plugin changed nothing for this name, and did not try another account.",
+      "action": "In the “DNS account” tab, give each of these accounts a different name.",
+      "note": "{{account}}"
+    },
+    "account_outside": {
+      "title": "The account chosen for this service does not manage this domain",
+      "why": "The plugin changed nothing for this name, and did not try another account.",
+      "action": "In the “Services” tab, choose another account. If it is the right one, add this domain to its own in the “DNS account” tab.",
+      "note": "{{account}}"
     },
     "target_missing": {
       "title": "The destination is missing",
@@ -267,7 +308,7 @@
     },
     "zone_paused": {
       "title": "This domain is paused at Cloudflare",
-      "why": "During the pause, Cloudflare no longer protects your sites and gives the address of your server to everyone. So the plugin writes nothing here.",
+      "why": "During the pause, Cloudflare no longer protects your sites and gives the address of your server to everyone. So the plugin no longer creates or changes the names that must go through Cloudflare. But a name that you remove from BunkerWeb is deleted all the same.",
       "action": "Open this domain at Cloudflare and end the pause. Otherwise, stop sending this service through Cloudflare: the address of your server will then be public.",
       "note": "{{zone}}"
     },
@@ -293,10 +334,22 @@
       "action": "Remove this name from one of the two services.",
       "note": "already taken by {{service}}"
     },
+    "target_silent": {
+      "title": "The DNS did not answer about the destination",
+      "why": "So the plugin could not tell where it leads. It leaves what already exists in place.",
+      "action": "The next run, within the hour, will try again. If this lasts, check that the domain of the destination works, and that the BunkerWeb scheduler can reach a DNS server.",
+      "note": "{{target}}"
+    },
+    "target_absent": {
+      "title": "The destination has no address in the DNS",
+      "why": "The DNS answered: this name does not exist, or leads to no address. The plugin leaves what already exists in place.",
+      "action": "Check its spelling. If it was just created, wait for the next run, within the hour. You can also enter the public IP address of BunkerWeb.",
+      "note": "{{target}}"
+    },
     "target_unresolved": {
-      "title": "The destination leads nowhere for now",
-      "why": "It does not answer yet, or no longer does. The plugin leaves what already exists in place.",
-      "action": "If it was just created, wait for the next run, within the hour. Otherwise, check its spelling, or better, enter the public IP address of BunkerWeb.",
+      "title": "The destination is not ready yet",
+      "why": "It depends on a name that the plugin also manages, and that is not in place, or that the DNS does not show yet. The plugin leaves what already exists in place.",
+      "action": "Look at the state of this name in “Your names”. If it was just created, wait for the next run, within the hour.",
       "note": "{{target}}"
     },
     "target_private": {
@@ -325,10 +378,21 @@
       "why": "The plugin does not know where this name stands. If it was changing or deleting it, it does not know whether that was done.",
       "action": "It will check at the next run, within the hour. If this lasts, see whether your server can reach this provider."
     },
+    "left_behind": {
+      "title": "The former setup of this name is still in place",
+      "why": "You gave this name to another provider, or to another server, that the plugin could not read. What it had written in the former place stays there: it will not delete it.",
+      "action": "First fix what this page reports for this name. Once it works in the new place, delete by hand what is left in the former one.",
+      "note": "at {{provider}}"
+    },
     "orphan": {
       "title": "To be deleted by hand",
       "why": "BunkerWeb no longer serves this name, but it still leads your visitors to the same place. The plugin no longer has the credentials to delete it.",
       "action": "In your account at the domain provider, delete the line of this name that leads to this address, and only that one: the name may also be used to receive email. The technical details describe it."
+    },
+    "unknown": {
+      "title": "This page is older than the plugin",
+      "why": "The plugin reports something that it cannot explain. This happens after an update, as long as the web UI has not restarted.",
+      "action": "Restart the web UI of BunkerWeb, then reload this page."
     },
     "ip_address": {
       "title": "This is an address, not a name",
@@ -382,11 +446,19 @@
       "why": "BunkerWeb no longer serves this name and the delay is over. But the name in brackets may still go through it, and the plugin could not check. When in doubt, it deletes nothing.",
       "action": "If this page reports a problem for the name in brackets, fix that first. Otherwise, there is nothing to do: the plugin tries again every hour. It will delete this name once it is sure that nothing depends on it any more.",
       "note": "{{name}} could not be read"
+    },
+    "other_spelling": {
+      "title": "Kept, because BunkerWeb still serves it with its accents",
+      "why": "The name in brackets is the same one, written with its accents. The plugin cannot manage that form, but your visitors may still go through this name. So it deletes nothing.",
+      "action": "In the settings of the service, replace the form with accents by the name of this line, which contains “xn--”. If you no longer want this name, remove the form with accents too: the plugin will delete it after the delay.",
+      "note": "written {{name}} in BunkerWeb"
     }
   },
   "note": {
     "addresses_apex": "You asked for {{target}}. A domain with nothing in front of it, such as “example.com”, can only lead to addresses. So the plugin uses those of {{target}}, and checks them every hour.",
     "addresses_shared": "You asked for {{target}}. This name is also used for something else, such as receiving email. Not to break anything, the plugin uses the addresses of {{target}}, and checks them every hour.",
+    "cname_apex": "A domain with nothing in front, like “example.com”, normally cannot lead to a name. Cloudflare allows it, whether visitors go through it or not: it follows {{target}} and answers visitors with addresses, which it keeps up to date.",
+    "target_proxied": "{{target}} goes through Cloudflare. So your visitors reach Cloudflare, and not your server directly.",
     "adopted": "This name had been set up without the plugin, which took it over. Before that, it led to: {{records}}"
   },
   "technical": {
@@ -406,12 +478,13 @@
     "title": "Take this name over?",
     "now": "For now it leads to",
     "then": "It will lead to",
-    "text": "What exists will be replaced. The plugin will then take care of this name: it will follow your settings, and delete it if you remove the service.",
+    "text": "What exists will be replaced. The plugin will then take care of this name: it will follow your settings, and delete it if you remove the service. Your agreement then stays valid, even if this name is removed and created again one day. To withdraw it, remove this name from the “Names taken over” list in the “Options” tab.",
     "cancel": "Cancel",
     "pending": "Will be taken over at the next run, once saved.",
-    "unsaved": "Save your changes of account or destination first: they may change where this name will lead."
+    "unsaved": "This page shows where this name would lead with settings that have changed since. Save your changes if there are any left, wait for the run to end, then reload the page."
   },
   "go": {
+    "services": "Set up this service",
     "account": "Open “DNS account”",
     "target": "Open “Destination”",
     "options": "Open “Options”"
@@ -423,13 +496,51 @@
     "other": "Use another account",
     "provider": "Provider",
     "choose": "Choose…",
+    "name": "Name",
+    "name_help": "To choose this account in your services. Empty: the provider is its name. If you change it, your services follow.",
+    "used_by": "Chosen by: {{services}}",
     "stored": "Saved. Leave empty to keep it.",
     "same": "To use the same credentials as Let’s Encrypt, leave these fields empty.",
     "optional": "Other fields",
     "domains": "Domains of this account",
-    "domains_help": "Separated by spaces. Only one account may go without a domain: it is then used for all the others.",
+    "domains_help": "Separated by spaces. A single account can go without a domain: it is then used for all the others. A service can also choose its account itself.",
     "add": "Add an account",
     "remove": "Remove this account"
+  },
+  "services": {
+    "heading": "Your services",
+    "text": "All the services of BunkerWeb, and where their names stand. Open one to set it up.",
+    "empty": "BunkerWeb has no service yet.",
+    "search_hint": "Service, name, account or destination",
+    "shown": "Services shown:",
+    "managed": "Managed",
+    "unmanaged": "Not managed",
+    "soon_on": "Managed once saved",
+    "soon_off": "No longer managed once saved",
+    "off": "Not managed",
+    "draft": "Draft",
+    "unchecked": "Not checked yet",
+    "names": "Its names",
+    "manage": "Manage the names of this service",
+    "manage_help": "If you stop, the names already created stay in place, but the plugin no longer takes care of them.",
+    "single": "There is only one service: the “Options” tab tells whether it is managed, and the “Destination” tab whether it goes through Cloudflare.",
+    "account": "DNS account",
+    "automatic": "Automatic ({{accounts}})",
+    "automatic_none": "Automatic (no account fits)",
+    "missing": "{{account}} (not found, or the name of several accounts)",
+    "moved": "Changing the account deletes nothing: the names already created stay in the former one. Delete them there if they are no longer of use.",
+    "target": "Destination",
+    "default": "{{to}} (by default)",
+    "default_none": "Default destination",
+    "several": "Several destinations, depending on the name",
+    "addresses": "An IP address of its own",
+    "host": "A host name of its own (CNAME)",
+    "apart": "This destination is not for {{names}}: an exception of the “Destination” tab comes first.",
+    "proxied": "Send this service through Cloudflare",
+    "proxied_help": "Cloudflare then hides the address of your server. Otherwise, it becomes public.",
+    "direct": "At this provider, the names lead straight to your server, and its address is public.",
+    "direct_host": "This provider does not hide the address of your server: it is public, unless this destination itself goes through Cloudflare or a tunnel.",
+    "held": "What is greyed out is set by the Docker labels of this service or in the configuration of the server. That is where to change it."
   },
   "field": {
     "yes": "Yes",
@@ -504,7 +615,7 @@
   },
   "target": {
     "heading": "Where should your visitors arrive?",
-    "text": "Usually at the public IP address of your BunkerWeb server. All your names will lead there, except for the exceptions.",
+    "text": "This is usually the public IP address of your BunkerWeb server. This destination is for all your services, except those that have their own. It does not change the DNS account of each name.",
     "addresses": {
       "title": "An IP address",
       "text": "The most common case."
@@ -516,11 +627,15 @@
     "ipv4": "IPv4 (A)",
     "ipv6": "IPv6 (AAAA)",
     "several": "Fill in at least one of them. If there are several addresses, separate them with spaces.",
+    "find": "Find my public IPv4 address",
+    "finding": "Searching…",
+    "found": "Address found: {{address}}. This is the one by which this interface goes out to the Internet. Check that it is also that of BunkerWeb.",
+    "not_found": "The address could not be found. Enter it yourself.",
     "host_name": "Host name",
-    "proxied": "Send your services through Cloudflare",
-    "proxied_help": "Cloudflare then hides the address of your server. Each service can choose otherwise in its settings.",
-    "exceptions": "Exceptions",
-    "exceptions_text": "For the names that must lead somewhere else.",
+    "proxied": "Go through Cloudflare, for the names that it manages",
+    "proxied_help": "Cloudflare then hides the address of your server. At your other providers, the names lead straight to your server and its address is public. Each service can choose otherwise in its settings.",
+    "exceptions": "Advanced: names set apart",
+    "exceptions_text": "For a whole service, rather choose its destination in the “Services” tab. An exception is for only one of the names of a service, or for all those of a domain. For an exact name, it comes before the destination of the service; with “*.”, it comes after.",
     "names": "Names concerned",
     "names_help": "Separated by spaces. “*.example.com” stands for all the names that end with “.example.com”.",
     "add": "Add an exception",
@@ -530,7 +645,7 @@
     "services": "Which services should the plugin handle?",
     "some": {
       "title": "The ones you choose",
-      "text": "Turn the plugin on in the settings of each of them."
+      "text": "Turn it on for each of them in the “Services” tab."
     },
     "all": {
       "title": "All of them",
@@ -557,6 +672,11 @@
     "ttl": "Enter a number from 60 to 86400, or leave empty.",
     "delete_after": "Enter a number of hours, from 0 to 9999.",
     "provider": "Choose a provider.",
+    "account_name": "Only use letters, digits, dots, hyphens and underscores, 64 at most.",
+    "account_name_twice": "Another account already has this name.",
+    "account_ambiguous": "Several accounts would have the name chosen by a service. Give them different names in the “DNS account” tab.",
+    "account_used": "This account is chosen by services ({{services}}). First give them another account in the “Services” tab.",
+    "account_held": "This name cannot change: it is written in the Docker labels or the configuration of these services ({{services}}).",
     "required": "This field is required.",
     "json": "This is not the JSON file of a service account.",
     "domain": "Enter domains, such as “example.com example.org”.",
@@ -569,6 +689,7 @@
     "name": "Enter names, such as “app.example.com” or “*.example.com”.",
     "name_twice": "One of these names is already in another exception.",
     "names_needed": "Enter the names of this exception.",
-    "stale": "Nothing was saved: these settings have changed since this page was opened. Reload it, then make your changes again."
+    "stale": "Nothing was saved: these settings have changed since this page was opened. Reload it, then make your changes again.",
+    "outdated": "This preview is older than your last changes. Wait for the next run of the plugin, within the hour, reload this page, then choose “Apply”."
   }
 }

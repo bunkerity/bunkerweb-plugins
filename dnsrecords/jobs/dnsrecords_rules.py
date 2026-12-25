@@ -23,7 +23,7 @@ PRIVATE = tuple(map(ip_network, ("10.0.0.0/8", "100.64.0.0/10", "172.16.0.0/12",
 LABEL = re_compile(r"(?!-)[a-z0-9_-]{1,63}(?<!-)")
 BASE64 = re_compile(r"[A-Za-z0-9+/=]+")
 # The settings that go together under the same number, none for the first ones.
-NUMBERED = re_compile(r"DNSRECORDS_(PROVIDER|CREDENTIALS|DOMAINS|TARGET|TARGET_NAMES)(?:_(\d+))?")
+NUMBERED = re_compile(r"DNSRECORDS_(ACCOUNT_NAME|PROVIDER|CREDENTIALS|DOMAINS|TARGET|TARGET_NAMES)(?:_(\d+))?")
 LETS_ENCRYPT_ITEM = "LETS_ENCRYPT_DNS_CREDENTIAL_ITEM"
 
 
@@ -54,6 +54,8 @@ class Account(NamedTuple):
     # None if there are none, and nothing in it if they cannot be read.
     credentials: Optional[Dict[str, str]]
     domains: List[str]
+    # What the services call it, in lower case.
+    name: str = ""
 
 
 def is_multisite(env: Mapping[str, str]) -> bool:
@@ -73,6 +75,18 @@ def services(env: Mapping[str, str]) -> List[str]:
 def server_names(env: Mapping[str, str], service: str) -> List[str]:
     names = env.get(f"{service}_SERVER_NAME", service) if is_multisite(env) else env.get("SERVER_NAME", "")
     return list(dict.fromkeys(names.lower().split()))
+
+
+def spellings(env: Mapping[str, str]) -> Dict[str, str]:
+    """The names of the published services that are not in ASCII, by the form that the DNS holds, which is the only one that the plugin writes."""
+    found: Dict[str, str] = {}
+    for service in services(env):
+        for name in server_names(env, service):
+            if not name.isascii():
+                # Too long, or with characters that no domain may have.
+                with suppress(UnicodeError):
+                    found.setdefault(name.encode("idna").decode(), name)
+    return found
 
 
 def hosts(value: str) -> List[str]:
@@ -109,7 +123,10 @@ def targets(env: Mapping[str, str]) -> Dict[str, str]:
     return found
 
 
-def target_of(name: str, found: Mapping[str, str]) -> str:
+def target_of(name: str, found: Mapping[str, str], own: str) -> str:
+    """The target that names it, else that of its service, else the closest one above it, else the default one."""
+    if name not in found and own.strip():
+        return own
     return next((found[key] for key in (*patterns(name), "") if key in found), "")
 
 
@@ -178,8 +195,8 @@ def parse_credentials(value: str) -> Dict[str, str]:
 def accounts(env: Mapping[str, str]) -> List[Account]:
     """The DNS accounts of the plugin."""
     return [
-        Account(provider, parse_credentials(credentials) if credentials else None, hosts(domains))
-        for provider, credentials, domains in numbered(env, "PROVIDER", "CREDENTIALS", "DOMAINS")
+        Account(provider, parse_credentials(credentials) if credentials else None, hosts(domains), (name.strip() or provider).lower())
+        for provider, credentials, domains, name in numbered(env, "PROVIDER", "CREDENTIALS", "DOMAINS", "ACCOUNT_NAME")
     ]
 
 
@@ -228,10 +245,19 @@ def lets_encrypt(env: Mapping[str, str], items: Mapping[str, List[str]], service
     return Account(provider, found, [])
 
 
-def account(name: str, own: Sequence[Account], inherited: Account) -> Account:
-    """The one of the closest domain, else the first one without domains, else that of Let's Encrypt, which also gives the credentials that it lacks."""
-    domain = zone_for(name, (domain for one in own for domain in one.domains))
-    chosen = next((one for one in own if (domain in one.domains if domain else not one.domains)), inherited)
+def account(name: str, own: Sequence[Account], inherited: Account, wanted: str) -> Account:
+    """The one that the service names, and no other. If it names none, that of the closest domain, else the first one without domains, else that of
+    Let's Encrypt, which also gives the credentials that it lacks."""
+    if wanted := wanted.strip():
+        named = [one for one in own if one.name == wanted.lower()]
+        if len(named) != 1:
+            raise Problem("account_ambiguous" if named else "account_unknown", account=wanted)
+        chosen = named[0]
+        if chosen.domains and not zone_for(name, chosen.domains):
+            raise Problem("account_outside", account=wanted)
+    else:
+        domain = zone_for(name, (domain for one in own for domain in one.domains))
+        chosen = next((one for one in own if (domain in one.domains if domain else not one.domains)), inherited)
     if not chosen.provider:
         raise Problem("no_zone" if own and chosen is inherited else "provider_missing")
     if chosen.credentials is None:
@@ -275,7 +301,8 @@ def asks(env: Mapping[str, str]) -> List[Ask]:
     for service in services(env):
         if not uses_plugin(env, service):
             continue
-        inherited = lets_encrypt(env, items, service)
+        inherited, account_name = lets_encrypt(env, items, service), setting(env, service, "DNSRECORDS_ACCOUNT")
+        service_target = setting(env, service, "DNSRECORDS_SERVICE_TARGET")
         proxied = setting(env, service, "DNSRECORDS_PROXIED", "yes") == "yes"
         hidden = setting(env, service, "USE_REAL_IP", "no") != "yes" and not (
             setting(env, service, "USE_CLOUDFLARE", "no") == "yes" and setting(env, service, "CLOUDFLARE_AUTO_REAL_IP", "yes") == "yes"
@@ -284,9 +311,9 @@ def asks(env: Mapping[str, str]) -> List[Ask]:
         for name in server_names(env, service):
             one = Ask(name, service, adopt=not taken.isdisjoint(patterns(name)), certificate=certificate)
             try:
-                one.provider, one.credentials, one.zones = account(name, own, inherited)
+                one.provider, one.credentials, one.zones, _ = account(name, own, inherited, account_name)
                 one.proxied = proxied and one.provider == "cloudflare"
-                one.addresses, one.target = parse_target(target_of(name, wanted))
+                one.addresses, one.target = parse_target(target_of(name, wanted, service_target))
                 _check_proxy(env, service, one.proxied, one.addresses)
             except Problem as refused:
                 one.problem = refused
@@ -312,8 +339,13 @@ def asks(env: Mapping[str, str]) -> List[Ask]:
 def destinations(env: Mapping[str, str]) -> Dict[str, Set[str]]:
     """The names that the settings lead each published name to: also when they are refused, or the plugin turned off, as the records it wrote may still be there."""
     wanted = targets(env)
-    published = {name for service in services(env) for name in server_names(env, service)}
-    return {name: {part for part in hosts(target_of(name, wanted)) if not name_problem(part)} for name in published}
+    found: Dict[str, Set[str]] = {}
+    for service in services(env):
+        own = setting(env, service, "DNSRECORDS_SERVICE_TARGET")
+        for name in server_names(env, service):
+            # Two services may ask for the same name.
+            found.setdefault(name, set()).update(part for part in hosts(target_of(name, wanted, own)) if not name_problem(part))
+    return found
 
 
 def aliases(records: Iterable[Record]) -> Set[str]:

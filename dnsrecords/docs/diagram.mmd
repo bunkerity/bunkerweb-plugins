@@ -2,7 +2,7 @@ flowchart TD
     accTitle: BunkerWeb DNS records plugin, one run of the job
     accDescr: The dnsrecords-sync job of the BunkerWeb scheduler takes the names of the services that use the plugin, picks the DNS account and the target of each one, reads its records and compares them. Records that the plugin did not write are left alone. In preview mode nothing is written. In apply mode the records are created, updated or deleted, then the jobs of Let's Encrypt run again for new names. Every run writes the state shown by the plugin page.
 
-    settings(["In the services: USE_DNSRECORDS<br/>On the plugin page: accounts, targets, mode"])
+    settings(["In each service: managed or not, its account, its target<br/>On the plugin page: the same for all of them, accounts, mode"])
 
     subgraph sched["BunkerWeb scheduler: dnsrecords-sync, every hour and on each change"]
         direction TB

@@ -1,13 +1,13 @@
 """The DNS records page of the web UI: what the plugin did, would do or refuses to do for each name, and all of its settings.
 
 What it knows of the names is what the dnsrecords-sync job left in BunkerWeb's database: it asks nothing to the instances, nor to the DNS
-provider. All the code has to stay in this file: the UI runs it again for each page, but keeps the modules imported from it until it restarts.
+provider. Only the button that finds the public address asks something outside, to the services of ECHOES. All the code has to stay in this file: the UI runs it again for each page, but keeps the modules imported from it until it restarts.
 The texts are in locales, one file per language.
 """
 
 from base64 import b64encode
 from datetime import datetime, timedelta, timezone
-from hashlib import sha256
+from hmac import digest
 from ipaddress import IPv4Address, IPv6Address
 from json import dumps, loads
 from logging import getLogger
@@ -19,8 +19,10 @@ from traceback import format_tb
 from typing import NamedTuple, Tuple
 
 JOB = "dnsrecords-sync"
-# The methods of the settings that the UI may change. It deletes those that are missing from what it saves.
+# The methods of the settings that the UI may change.
 EDITABLE = {"ui", "api", "wizard"}
+# They answer with the IPv4 address that asks. Two of them, as a wrong answer would send the visitors elsewhere.
+ECHOES = ("https://checkip.amazonaws.com", "https://api.ipify.org")
 LOCALES = {path.stem: loads(path.read_text(encoding="utf-8")) for path in Path(__file__).with_name("locales").glob("*.json")}
 # The job runs every hour, so it missed two runs.
 LATE = timedelta(hours=3)
@@ -39,6 +41,8 @@ SITUATIONS = {
     "invisible": PROVIDER,
     "visitors_hidden": {"setting": ["USE_CLOUDFLARE = yes", "CLOUDFLARE_AUTO_REAL_IP = yes"]},
     "deep_name": {"where": ["SSL/TLS > Edge Certificates"]} | DIRECT,
+    "private_address": TARGET,
+    "behind_cloudflare": {"where": ["SSL/TLS > Custom Hostnames"]} | TARGET,
     "credentials_missing": CREDENTIALS,
     "access_denied": CREDENTIALS,
     "modified": {"setting": [*TARGET["setting"], *TAKE_OVER["setting"]]},
@@ -47,10 +51,15 @@ SITUATIONS = {
     "answers_elsewhere": ACCOUNT,
     "provider_missing": PROVIDER,
     "provider_unsupported": PROVIDER,
+    "account_unknown": {"setting": ["DNSRECORDS_ACCOUNT"]},
+    "account_ambiguous": {"setting": ["DNSRECORDS_ACCOUNT_NAME", "DNSRECORDS_ACCOUNT"]},
+    "account_outside": {"setting": ["DNSRECORDS_ACCOUNT", *DOMAINS["setting"]]},
     "target_missing": TARGET,
     "target_invalid": TARGET,
     "target_itself": TARGET,
     "target_loop": TARGET,
+    "target_silent": TARGET,
+    "target_absent": TARGET,
     "target_unresolved": TARGET,
     "target_private": TARGET,
     "private_proxied": {"setting": [*TARGET["setting"], *DIRECT["setting"]]},
@@ -64,7 +73,10 @@ SITUATIONS = {
     "provider_error": {"job": [JOB]},
     "zone_lookup": DOMAINS,
     "no_answer": {},
+    "left_behind": {},
     "orphan": {},
+    # Stands for all that the page does not know, when the job is more recent.
+    "unknown": {},
 }
 # What is only explained, and the same exact names.
 OTHERS = {
@@ -79,6 +91,7 @@ OTHERS = {
     "kept": {"setting": ["DNSRECORDS_DELETE_AFTER"]},
     "in_use": TARGET,
     "unchecked": {},
+    "other_spelling": {"setting": ["SERVER_NAME"]},
 }
 # The parameters that only someone who knows the DNS can read, and where they are listed among the exact names.
 EXACT_PARAMS = {"setting": "setting", "type": "type", "detail": "answer"}
@@ -88,6 +101,8 @@ LEADING = {"modified", "foreign_records", "pseudo_record", "orphan"}
 STATES = tuple(LOCALES["en"]["state"])
 # The tab of the page where each of these settings is changed.
 TABS = {
+    "DNSRECORDS_ACCOUNT": "services",
+    "DNSRECORDS_ACCOUNT_NAME": "account",
     "DNSRECORDS_PROVIDER": "account",
     "DNSRECORDS_CREDENTIALS": "account",
     "DNSRECORDS_DOMAINS": "account",
@@ -220,8 +235,17 @@ SINGLE = {
     "DNSRECORDS_DELETE_AFTER": "delete_after",
     "DNSRECORDS_TAKE_OVER_NAMES": "take_over",
 }
-ACCOUNTS = {"DNSRECORDS_PROVIDER": "provider", "DNSRECORDS_CREDENTIALS": "credentials", "DNSRECORDS_DOMAINS": "domains"}
+ACCOUNTS = {"DNSRECORDS_PROVIDER": "provider", "DNSRECORDS_CREDENTIALS": "credentials", "DNSRECORDS_DOMAINS": "domains", "DNSRECORDS_ACCOUNT_NAME": "name"}
 TARGETS = {"DNSRECORDS_TARGET": "target", "DNSRECORDS_TARGET_NAMES": "names"}
+# What a service sets for itself, and the field of each.
+SERVICE = {
+    "USE_DNSRECORDS": "managed",
+    "DNSRECORDS_ACCOUNT": "account",
+    "DNSRECORDS_SERVICE_TARGET": "target",
+    "DNSRECORDS_PROXIED": "proxied",
+}
+# What the page depends on: its settings, and those that say which services there are and what each of them inherits.
+WATCHED = ("SERVER_NAME", "MULTISITE", "IS_DRAFT", "USE_TEMPLATE", "LETS_ENCRYPT_DNS_PROVIDER", *SINGLE, *ACCOUNTS, *TARGETS, *SERVICE)
 LABEL = r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?"
 NAME = rf"{LABEL}(?:\.{LABEL})*"
 
@@ -255,12 +279,13 @@ def _date(timestamp):
     return _say("fact.date", date=datetime.fromtimestamp(timestamp, timezone.utc)) if timestamp else None
 
 
-def _ways(records):
-    """Where records lead: one text for those that go through Cloudflare, one for the others."""
+def _ways(records, target="", paused=False):
+    """Where records lead, or the target that they stand for: one text for those that go through Cloudflare, one for the others."""
     ways = []
-    for proxied, key in ((True, "leads.proxied"), (False, "leads.direct"), (None, "")):
-        if to := ", ".join(record["content"] for record in records if record["proxied"] is proxied):
-            ways.append(_say(key, to=to) if key else to)
+    for proxied in (True, False):
+        if to := ", ".join(record["content"] for record in records if bool(record["proxied"]) is proxied):
+            through = "leads.paused" if paused else "leads.proxied"
+            ways.append(_say(through, to=target or to) if proxied else _say("leads.addresses", to=target) if target else to)
     return ways
 
 
@@ -291,7 +316,9 @@ def _tab(exact):
 
 
 def _case(code, params):
-    """Something to explain about a name. Raises for a code that the page does not know."""
+    """Something to explain about a name."""
+    if params.get("provider") in PROVIDERS:
+        params = params | {"provider": _provider(params["provider"])}
     exact = _merge((SITUATIONS | OTHERS)[code], {kind: [params[param]] for param, kind in EXACT_PARAMS.items() if param in params})
     note = f"case.{code}.note"
     return {"code": code, "note": _say(note, **params) if note in TEXTS else None, "tab": _tab(exact), "exact": exact}
@@ -301,27 +328,44 @@ def _row(name):
     """What the page shows of a name. Raises if the job wrote something else than expected, which an update of the plugin may cause."""
     # Nobody can use it: "in place" would be a lie, whoever wrote it.
     state = "invisible" if name["state"] in ("in_place", "external") and name["visible"] is False else name["state"]
-    cases = [_case(said["code"], said["params"]) for said in (name["reason"], *name["warnings"]) if said]
+    said = [one for one in (name["reason"], *name["warnings"]) if one]
+    cases = [_case(one["code"], one["params"]) for one in said if one["code"] in SITUATIONS | OTHERS]
+    notes = [note for note in name["notes"] if f"note.{note['code']}" in TEXTS]
+    # The UI keeps its copy of this page until it restarts, and the job may already be the next one.
+    if unknown := [one["code"] for one in said if one["code"] not in SITUATIONS | OTHERS] + [note["code"] for note in name["notes"] if note not in notes]:
+        cases.append(_case("unknown", {}) | {"exact": {"code": unknown}})
     if state in SITUATIONS:
         cases.insert(0, _case(state, {}))
     orphan = next((case for case in cases if case["code"] == "orphan"), None)
     if orphan:
         orphan["exact"] = {"delete": [f"{name['name']} {_exact_record(record)}" for record in name["found"]]}
 
-    wanted, found = _ways(name["wanted"]), _ways(name["found"])
-    before, after = [], wanted or found
+    # Without its proxy, Cloudflare gives the addresses that are behind it.
+    paused = any(case["code"] == "zone_paused" for case in cases)
+    wanted, found = _ways(name["wanted"], paused=paused), _ways(name["found"], paused=paused)
+    # Addresses in place of a CNAME: the list names the destination that was asked for, as for the other names.
+    asked = next((note["params"]["target"] for note in name["notes"] if note["code"].startswith("addresses_")), "")
+    before, after = [], _ways(name["wanted"], asked, paused) or found
     text = f"state.{state}.text"
     if state == "to_update":
         # Otherwise only the duration changes.
         before, text = (found, text) if found != wanted else ([], "state.to_update.same")
     elif state in ("conflict", "modified"):
         after = found or wanted
+    elif state == "waiting" and not name["reason"]:
+        # What the plugin wrote, as nothing is read during the delay: someone may have changed it since.
+        after = [_say("leads.leaving", to=", ".join(record["content"] for record in name["found"]))]
     if name["reason"] or state in SITUATIONS:
         text = None
     elif text not in TEXTS:
         raise ValueError("this state needs a reason")
     provider = _provider(name["provider"] or "")
-    contents = [record["content"] for record in name["wanted"] + name["found"]]
+    # Those that go through Cloudflare themselves already say so.
+    through = any(note["code"] == "target_proxied" for note in notes) and not any(record["proxied"] for record in name["wanted"])
+    relayed = _say("names.relayed") if through else None
+    # Not in a state that a previous version left.
+    addresses = name.get("addresses", [])
+    contents = [*(record["content"] for record in name["wanted"] + name["found"]), *addresses]
     searched = (name["name"], name["service"], name["zone"], name["provider"], provider, *contents)
     return {
         "name": name["name"],
@@ -344,8 +388,10 @@ def _row(name):
         "leads": state not in ("skipped", "outside", "waiting", "to_delete") and not orphan,
         "before": before,
         "after": after,
+        "addresses": relayed or (_say("names.addresses", addresses=", ".join(addresses)) if addresses else None),
         "wanted": wanted,
         "found": found if found != wanted else [],
+        "found_label": "names.found" if state != "waiting" else "names.written" if name["reason"] else "names.leaving",
         # An empty list may also mean that nothing could be read.
         "nowhere": state == "to_create",
         "visible": {True: "yes", False: "no"}.get(name["visible"], "unknown" if state == "in_place" else None),
@@ -354,15 +400,15 @@ def _row(name):
         "delete": None if name["reason"] else _date(name["delete_at"]),
         "text": text,
         "cases": cases,
-        "notes": [_say(f"note.{note['code']}", **note["params"]) for note in name["notes"]],
+        "notes": [_say(f"note.{note['code']}", **note["params"]) for note in notes],
         "tab": next((case["tab"] for case in cases if case["tab"]), None),
         "exact": _merge(
             {"wanted": map(_exact_record, name["wanted"]), "found": map(_exact_record, name["found"])},
             OTHERS.get(state, {}),
             *(case["exact"] for case in cases),
-            {"code": [name["state"], *(case["code"] for case in cases)]},
+            {"code": [name["state"], *(case["code"] for case in cases if case["code"] != "unknown")]},
         ),
-        "searched": " ".join(filter(None, searched)).lower(),
+        "searched": " ".join(dict.fromkeys(filter(None, searched))).lower(),
     }
 
 
@@ -424,7 +470,7 @@ def _attention(rows, runs, written):
     ]
 
 
-def _verdict(state, runs, attention, mode):
+def _verdict(state, runs, attention, mode, current):
     """The first thing to say, in one word."""
     if state is None or (not state and runs is None):
         return "unreadable"
@@ -437,7 +483,7 @@ def _verdict(state, runs, attention, mode):
         return "unused"
     if state["preview"]:
         # The last run only looked, but the next one will write.
-        return "applying" if mode == "apply" else "preview"
+        return "applying" if mode == "apply" else "preview" if current else "outdated"
     return "idle" if all(row["state"] in ("outside", "skipped") for row in rows) else "ok"
 
 
@@ -530,11 +576,12 @@ def _held(config, *keys):
 def _account(config, number):
     """An account as the page shows it: never a secret, only which ones are stored."""
     keys = [_key(setting, number) for setting in ACCOUNTS]
-    provider, credentials, domains = (_value(config, key) for key in keys)
+    provider, credentials, domains, name = (_value(config, key) for key in keys)
     known = _known(provider, parse_credentials(credentials)) if provider in PROVIDERS else {}
     fields = PROVIDERS[provider].fields if known else ()
     return {
         "number": number,
+        "name": name,
         "provider": provider,
         "credentials": {field.key: known.get(field.key, field.default) for field in fields if not _hidden(field, known.get(field.key, ""))},
         "stored": [field.key for field in fields if field.key in known and _hidden(field, known[field.key])],
@@ -543,45 +590,207 @@ def _account(config, number):
     }
 
 
-def _target(config, number):
-    keys = [_key(setting, number) for setting in TARGETS]
-    target, names = (_value(config, key) for key in keys)
+def _where(target):
+    """A destination, in the fields of the page."""
     ipv4, ipv6, host = [], [], []
     for part in target.split():
         (ipv6 if ":" in part else ipv4 if part.replace(".", "").isdigit() else host).append(part)
     # With addresses, a name is a mistake: all of it is shown in the field that refuses it.
     return {
-        "number": number,
         "kind": "host" if host else "addresses",
         "ipv4": "" if host else " ".join(ipv4),
         "ipv6": "" if host else " ".join(ipv6),
         "host": target if host else "",
-        "names": names,
-        "held": _held(config, *keys),
     }
 
 
+def _target(config, number):
+    keys = [_key(setting, number) for setting in TARGETS]
+    target, names = (_value(config, key) for key in keys)
+    return _where(target) | {"number": number, "names": names, "held": _held(config, *keys)}
+
+
+def _automatic(name, accounts, inherited):
+    """The account of a name whose service names none, as the job chooses it: that of the closest domain, else the first one without domains, else
+    that of Let's Encrypt. None if there is none."""
+    domains = [(domain.strip("."), one) for one in accounts for domain in one["domains"].lower().split()]
+    closest = max((pair for pair in domains if f".{name}".endswith(f".{pair[0]}")), key=lambda pair: len(pair[0]), default=None)
+    chosen = closest[1] if closest else next((one for one in accounts if not one["domains"].strip()), {"provider": inherited})
+    return chosen if chosen["provider"] else None
+
+
+def _goes_by(account):
+    """What the services call an account."""
+    return account.get("name") or account["provider"]
+
+
+def _numbered(name, accounts):
+    """The number of the only account that goes by this name, "" without a name, or "?"."""
+    found = [account["number"] for account in accounts if _goes_by(account).lower() == name.lower()]
+    return "" if not name else found[0] if len(found) == 1 else "?"
+
+
+def _prefix(config, service):
+    """What comes before the settings of a service. Without multisite, there is only one, whose settings are the global ones."""
+    return f"{service}_" if _value(config, "MULTISITE") == "yes" else ""
+
+
+def _services(config, accounts):
+    """All the services, with what each of them sets or shares."""
+    multisite = _value(config, "MULTISITE") == "yes"
+    names = _value(config, "SERVER_NAME").split()
+    services = []
+    for name in names if multisite else names[:1]:
+        prefix = _prefix(config, name)
+        entries = {field: config.get(prefix + setting) or config[setting] for setting, field in SERVICE.items()}
+        served = _value(config, f"{prefix}SERVER_NAME", name).split()
+        inherited = _value(config, f"{prefix}LETS_ENCRYPT_DNS_PROVIDER", _value(config, "LETS_ENCRYPT_DNS_PROVIDER")).lower()
+        found = [account for account in (_automatic(one.lower().rstrip("."), accounts, inherited) for one in served) if account]
+        target, wanted = (entries[field]["value"].strip() for field in ("target", "account"))
+        services.append(
+            {
+                "name": name,
+                "names": served,
+                "draft": _value(config, f"{prefix}IS_DRAFT") == "yes",
+                "managed": entries["managed"]["value"],
+                "account": _numbered(wanted, accounts),
+                "wanted": wanted,
+                "automatic": list(dict.fromkeys(account.get("name") or _provider(account["provider"]) for account in found)),
+                # What the page needs to work it out again when the accounts change in it.
+                "certificates": {"provider": inherited, "name": _provider(inherited)},
+                "target": _where(target) | ({} if target else {"kind": "default"}),
+                "proxied": entries["proxied"]["value"],
+                # Those that change with the setting of all the services. The value of a template does not.
+                "follows": [field for field in ("managed", "proxied") if entries[field]["global"]],
+                # It can leave a value that all the services share, wherever that one comes from.
+                "held": [field for field, entry in entries.items() if entry["method"] not in {"default", *EDITABLE} and not (multisite and entry["global"])],
+            }
+        )
+    return services
+
+
 def _shown(config):
-    """The settings of the plugin as the page shows them, and a fingerprint of them, to know later whether they changed."""
+    """The settings of the plugin as the page shows them."""
     defaults = {"DNSRECORDS_MODE": "preview", "USE_DNSRECORDS": "no", "DNSRECORDS_PROXIED": "yes", "DNSRECORDS_TTL": "auto", "DNSRECORDS_DELETE_AFTER": "24"}
     settings = {field: {"value": _value(config, key, defaults.get(key, "")), "held": _held(config, key)} for key, field in SINGLE.items()}
     settings["take_over"]["value"] = settings["take_over"]["value"].split()
     settings["accounts"] = [_account(config, number) for number in _numbers(config, ACCOUNTS)]
     settings["targets"] = [_target(config, number) for number in _numbers(config, TARGETS)]
-    return settings | {"seen": sha256(dumps(settings, sort_keys=True).encode()).hexdigest()}
+    settings["services"] = _services(config, settings["accounts"])
+    return settings
 
 
-def _stored(db):
-    """What is stored for the settings of the page, with the drafts of the raw editor. It has the secrets, so it never leaves the server."""
-    config = db.get_config(global_only=True, methods=True, with_setting_drafts=True)
-    ours = rf"(?:{'|'.join((*SINGLE, *ACCOUNTS, *TARGETS))})(?:_\d+)?"
-    return {key: (entry["value"], entry["method"], bool(entry.get("is_draft"))) for key, entry in config.items() if fullmatch(ours, key)}
+def _config(db):
+    """The settings of the page, those of the services included. The rest would take seconds to read with hundreds of services."""
+    return db.get_config(methods=True, with_drafts=True, filtered_settings=WATCHED)
+
+
+def _stored(session):
+    """What is stored for the settings of the page, with the drafts of the raw editor. It has the secrets, so it never leaves the server.
+
+    Not with get_config(), which would end the transaction of _write()."""
+    from model import Global_values, Services, Services_settings, Settings, Template_settings  # type: ignore
+
+    def read(table, setting, *others):
+        return session.query(getattr(table, setting), *(getattr(table, other) for other in others)).filter(getattr(table, setting).in_(WATCHED))
+
+    row = ("suffix", "value", "method", "is_draft")
+    rows = {_key(setting, number): (value or "", method, bool(draft)) for setting, number, value, method, draft in read(Global_values, "setting_id", *row)}
+    for setting, number, value, method, draft, service in read(Services_settings, "setting_id", *row, "service_id"):
+        rows[f"{service}_{_key(setting, number)}"] = (value or "", method, bool(draft))
+    templates = read(Template_settings, "setting_id", "suffix", "default", "template_id")
+    return {
+        "rows": rows,
+        "services": {name: bool(draft) for name, draft in session.query(Services.id, Services.is_draft)},
+        "templates": {(template, _key(setting, number)): value or "" for setting, number, value, template in templates},
+        "defaults": {setting: value or "" for setting, value in read(Settings, "id", "default")},
+    }
+
+
+def _fingerprint(stored):
+    """What tells the page later whether anything changed, the secrets included. Nobody can try secrets against it without the key of the UI."""
+    from flask import current_app  # type: ignore
+
+    return digest(str(current_app.secret_key).encode(), dumps([sorted(part.items()) for part in stored.values()]).encode(), "sha256").hex()
+
+
+def _split(key):
+    """The service of a setting, None for those that they all share, then the name of the setting and its number."""
+    service, setting, number = fullmatch(rf"(?:(.+)_)?({'|'.join((*SINGLE, *ACCOUNTS, *TARGETS, *SERVICE))})(?:_(\d+))?", key).groups()
+    return service, setting, int(number or 0)
+
+
+def _writes(stored, wanted, gone):
+    """The only rows to write for the settings to have the values that are wanted, and those that are gone to have none. None for a row to delete.
+
+    As BunkerWeb does, a value that would be the same without a row has none."""
+    rows, writes = stored["rows"], {}
+    left = {key: value for key, (value, _, draft) in rows.items() if not draft}
+    # Those that all the services share come first: the services inherit them as they will be.
+    for key, value in sorted((wanted | dict.fromkeys(gone, "")).items(), key=lambda one: _split(one[0])[0] is not None):
+        service, setting, number = _split(key)
+        shared = _key(setting, number)
+        template = left.get(f"{service}_USE_TEMPLATE" if service else "USE_TEMPLATE", left.get("USE_TEMPLATE"))
+        # What the setting is worth without a row. The template of a service comes before what they all share.
+        default = stored["templates"].get((template, shared), left.get(shared, stored["defaults"][setting]) if service else stored["defaults"][setting])
+        if left.get(key, default) == value and not (key in gone and key in rows):
+            continue
+        left.pop(key, None)
+        if value != default:
+            left[key] = value
+        writes[key] = left.get(key)
+    return writes
+
+
+def _write(db, before, writes):
+    """Writes these rows and nothing else, in a single transaction, and tells the scheduler. False if something changed since they were worked out."""
+    from model import Global_values, Metadata, Plugins, Services_settings  # type: ignore
+
+    if db.readonly:
+        raise PermissionError("the database is read-only")
+    failure = None
+    with db._db_session() as session:
+        try:
+            # Before anything is read, as this also locks: all of SQLite, and elsewhere the row of the plugin, which every save of its settings changes.
+            # In the order of save_config(), and with what it changes for the scheduler to run the job.
+            session.query(Metadata).update({"first_config_saved": True}, synchronize_session=False)
+            session.query(Plugins).filter_by(id="dnsrecords").update(
+                {"config_changed": True, "last_config_change": datetime.now().astimezone()}, synchronize_session=False
+            )
+            # So neither a draft nor a row of another method can have come in between.
+            if _stored(session) != before:
+                session.rollback()
+                return False
+            for key, value in writes.items():
+                service, setting, number = _split(key)
+                table = Services_settings if service else Global_values
+                place = {"setting_id": setting, "suffix": number} | ({"service_id": service} if service else {})
+                if key not in before["rows"]:
+                    session.add(table(**place, value=value, method="ui"))
+                elif value is None:
+                    session.query(table).filter_by(**place).delete(synchronize_session=False)
+                else:
+                    session.query(table).filter_by(**place).update({"value": value, "method": "ui"}, synchronize_session=False)
+            session.commit()
+        except Exception as e:
+            # Raised only once out of _db_session(): when a database has become read-only, that of BunkerWeb 1.6.17 waits for ever for a lock that it already holds.
+            session.rollback()
+            failure = e
+    if failure:
+        raise failure
+    return True
 
 
 def _settings(db):
     """All that the page needs to know to show the settings."""
+    # First: if anything changes before the rest is read, the page counts as out of date.
+    with db._db_session() as session:
+        seen = _fingerprint(_stored(session))
     inherited = _inherited(db)
-    return _shown(db.get_config(global_only=True, methods=True)) | {
+    config = _config(db)
+    return _shown(config) | {
+        "seen": seen,
+        "multisite": _value(config, "MULTISITE") == "yes",
         "inherited": _say("account.inherited", providers=", ".join(map(_provider, inherited))) if inherited else None,
         "inherited_from": inherited,
     }
@@ -618,7 +827,9 @@ READ = {
 
 
 def _wanted(posted, config, inherited):
-    """The value of each setting as the page asks for it, the field that each comes from, and what is wrong with the fields."""
+    """The value of each setting as the page asks for it, the field that each comes from, and what is wrong with the fields.
+
+    Of the services, only what changes: the rest is theirs, or shared."""
     wanted, fields, errors = {}, {}, []
 
     def put(key, field, value):
@@ -626,8 +837,8 @@ def _wanted(posted, config, inherited):
             raise ValueError("the same number twice")
         wanted[key], fields[key] = value, field
 
-    def refuse(field, key):
-        errors.append({"field": field, "key": f"error.{key}"})
+    def refuse(field, key, **options):
+        errors.append({"field": field, "key": f"error.{key}"} | ({"options": options} if options else {}))
 
     def names(field, text, pattern, seen, wrong, twice):
         """The names in a field, that no other field of the same kind may have."""
@@ -648,6 +859,18 @@ def _wanted(posted, config, inherited):
 
     def reserve(text, seen):
         seen.update(name.strip(".") for name in text.lower().split())
+
+    def where(field, target):
+        """What the fields of a destination hold."""
+        parts, wrong = [], False
+        kinds = {"host": ("host",), "addresses": ("ipv4", "ipv6")}[target["kind"]]
+        for kind in kinds:
+            try:
+                parts += READ[kind](target[kind])
+            except ValueError:
+                refuse(f"{field}.{kind}", kind)
+                wrong = True
+        return " ".join(parts), f"{field}.{kinds[0]}", wrong
 
     joker = rf"(?:\*\.)?{NAME}"
     for key, field, allowed in (
@@ -675,6 +898,7 @@ def _wanted(posted, config, inherited):
             nameless += not _value(config, keys[2])
             continue
         put(keys[0], f"{field}.provider", provider)
+        put(keys[3], f"{field}.name", account["name"].strip())
         domains = names(f"{field}.domains", account["domains"], NAME, seen, "domain", "domain_twice")
         put(keys[2], f"{field}.domains", domains)
         nameless += not domains
@@ -721,19 +945,82 @@ def _wanted(posted, config, inherited):
         nameless += not found
         if not found and nameless > 1:
             refuse(f"{field}.names", "names_needed")
-        parts, wrong = [], False
-        kinds = ("host",) if target["kind"] == "host" else ("ipv4", "ipv6")
-        for kind in kinds:
-            try:
-                parts += READ[kind](target[kind])
-            except ValueError:
-                refuse(f"{field}.{kind}", kind)
-                wrong = True
+        parts, first, wrong = where(field, target)
         if found and not parts and not wrong:
-            refuse(f"{field}.{kinds[0]}", "target_empty")
-        put(keys[0], f"{field}.{kinds[0]}", " ".join(parts))
+            refuse(first, "target_empty")
+        put(keys[0], first, parts)
         put(keys[1], f"{field}.names", found)
+
+    # The names of the accounts as they will be, and the services that follow them.
+    accounts = [{"number": int(one["number"]), "name": one["name"].strip(), "provider": one["provider"]} for one in posted["accounts"]]
+    for one in accounts:
+        if one["name"] and not _held(config, *(_key(setting, one["number"]) for setting in ACCOUNTS)):
+            if not fullmatch(r"[A-Za-z0-9._-]{1,64}", one["name"]):
+                refuse(f"accounts.{one['number']}.name", "account_name")
+            elif _numbered(one["name"], accounts) == "?":
+                refuse(f"accounts.{one['number']}.name", "account_name_twice")
+    before = [_account(config, number) for number in _numbers(config, ACCOUNTS)]
+    services = {service["name"]: service for service in _services(config, before)}
+    if not posted["services"].keys() <= services.keys():
+        raise ValueError("not a service")
+    users = {}
+    for name, service in services.items():
+        prefix, field, asked = _prefix(config, name), f"services.{name}", posted["services"].get(name, {})
+        # Those of the only site are the ones of all the services, which the page has elsewhere.
+        if not asked.keys() <= (set(SERVICE.values()) if prefix else {"account", "target"}):
+            raise ValueError("not a setting of a service")
+        for part in asked:
+            if part in service["held"]:
+                refuse(f"{field}.{part}", "held")
+        for key, part in (("USE_DNSRECORDS", "managed"), ("DNSRECORDS_PROXIED", "proxied")):
+            if part in asked:
+                if asked[part] not in ("yes", "no"):
+                    raise ValueError("neither yes nor no")
+                put(prefix + key, f"{field}.{part}", asked[part])
+        if "target" in asked:
+            parts, first, wrong = ("", f"{field}.kind", True) if asked["target"]["kind"] == "default" else where(field, asked["target"])
+            if not parts and not wrong:
+                refuse(first, "target_empty")
+            put(f"{prefix}DNSRECORDS_SERVICE_TARGET", first, parts)
+        if "account" in asked:
+            number = int(asked["account"]) if asked["account"] else ""
+        elif (number := service["account"]) == "?":
+            # Already wrong: the state of its names says so.
+            continue
+        if number == "":
+            if "account" in asked:
+                put(f"{prefix}DNSRECORDS_ACCOUNT", f"{field}.account", "")
+            continue
+        users.setdefault(number, []).append(name)
+        key = f"{prefix}DNSRECORDS_ACCOUNT"
+        if prefix and "account" not in asked and config[key]["global"]:
+            # The name that they all share is changed where it is.
+            continue
+        account = next((one for one in accounts if one["number"] == number), None)
+        if account and ("account" in asked or _goes_by(account).lower() != service["wanted"].lower()):
+            put(key, f"{field}.account" if "account" in asked else f"accounts.{number}.name", _goes_by(account))
+    # Even if each service has its own for now: the next one gets this name.
+    shared = _value(config, "DNSRECORDS_ACCOUNT").strip()
+    number = _numbered(shared, before)
+    if "DNSRECORDS_ACCOUNT" not in wanted and number not in ("", "?"):
+        name = next((_goes_by(one) for one in accounts if one["number"] == number), "")
+        # An account that is gone has no service left, which is checked below.
+        if name.lower() != shared.lower() and (name or not _held(config, "DNSRECORDS_ACCOUNT")):
+            put("DNSRECORDS_ACCOUNT", f"accounts.{number}.name", name)
+    for number, using in users.items():
+        account = next((one for one in accounts if one["number"] == number), None)
+        held = [name for name in using if "account" in services[name]["held"] and account and _goes_by(account).lower() != services[name]["wanted"].lower()]
+        if account is None:
+            refuse("", "account_used", services=_some(using))
+        elif held:
+            refuse(f"accounts.{number}.name", "account_held", services=_some(held))
+        elif account["provider"] and not account["name"] and _numbered(_goes_by(account), accounts) == "?":
+            refuse(f"accounts.{number}.name", "account_ambiguous")
     return wanted, fields, errors
+
+
+def _some(names):
+    return ", ".join(names[:5]) + "…" * (len(names) > 5)
 
 
 def _save(db, posted, seen):
@@ -748,51 +1035,107 @@ def _save(db, posted, seen):
 
     if db.readonly or "write" not in current_user.list_permissions:
         return refused({"field": "", "key": "error.read_only"})
-    before = _stored(db)
-    config = db.get_config(global_only=True, methods=True)
+    with db._db_session() as session:
+        before = _stored(session)
     # The page sends every account and every target: one that it has never seen would be deleted.
-    if _shown(config)["seen"] != seen:
+    if _fingerprint(before) != seen:
         return refused({"field": "", "key": "error.stale"})
+    config = _config(db)
     try:
         wanted, fields, errors = _wanted(posted, config, _inherited(db))
     except (KeyError, TypeError, ValueError, AttributeError):
         return refused({"field": "", "key": "error.invalid"})
     if errors:
         return refused(*errors)
+    if wanted["DNSRECORDS_MODE"] == "apply" != _value(config, "DNSRECORDS_MODE") and _outdated(db):
+        return refused({"field": "mode", "key": "error.outdated"})
 
     ours = {_key(setting, number) for group in (ACCOUNTS, TARGETS) for number in _numbers(config, group) for setting in group} | set(SINGLE)
-    changed = {key: value for key, value in wanted.items() if value != _value(config, key, None if key in SINGLE else "")}
-    gone = [key for key in ours - wanted.keys() if _value(config, key)]
-    if held := [key for key in (*changed, *gone) if _held(config, key)]:
-        return refused(*({"field": fields.get(key, ""), "key": "error.held"} for key in held))
-    if any(key in before and before[key][2] for key in (*wanted, *ours)):
+    rows = before["rows"]
+    if any(rows[key][2] for key in (*wanted, *ours) if key in rows):
         return refused({"field": "", "key": "error.draft"})
+    # All the rows of an account or of a target go with it, whoever wrote them.
+    writes = _writes(before, wanted, {key for key in ours - wanted.keys() if key in rows or _value(config, key)})
+    if held := [key for key in writes if key in rows and rows[key][1] not in EDITABLE]:
+        return refused(*({"field": fields.get(key, ""), "key": "error.held"} for key in held))
+    # What the services set themselves was checked above: no more than yes or no, addresses, and names.
+    prefixes = tuple(filter(None, (_prefix(config, name) for name in _value(config, "SERVER_NAME").split())))
+    own = {key for key in wanted if key.startswith(prefixes)}
     DATA.load_from_file()
-    checked = BW_CONFIG.check_variables(changed.copy(), config, changed.copy(), global_config=True, threaded=True)
-    if checked != changed:
-        return refused(*({"field": fields[key], "key": "error.invalid"} for key in changed.keys() - checked.keys()))
-    if not changed and not gone:
+    shared = {key: wanted[key] for key in writes if key in wanted and key not in own}
+    checked = BW_CONFIG.check_variables(shared.copy(), config, shared.copy(), global_config=True, threaded=True)
+    if checked != shared:
+        return refused(*({"field": fields[key], "key": "error.invalid"} for key in shared.keys() - checked.keys()))
+    if not writes:
         return {"saved": True, "changed": False}
 
     def save():
         wait_applying()
-        if _stored(db) != before:
-            DATA["TO_FLASH"].append({"content": "The settings of the DNS records changed meanwhile, so yours were not saved.", "type": "error"})
-            return
-        # Read again, as something else may have been saved meanwhile. What is missing from a save is deleted.
-        now = db.get_config(global_only=True, methods=True)
-        others = {key: entry["value"] for key, entry in now.items() if entry["method"] in EDITABLE and key not in ours}
-        settings = others | {key: value for key, value in wanted.items() if not _held(now, key)}
-        # Not as the forms of the UI do: they give each service a copy of what it inherits, which then hides the global settings.
-        if isinstance(db.save_config(settings, "ui", changed=True, skip_service_management=True), str):
-            # Never the message itself: it may contain what was to be saved.
+        # Not with save_config(), which wants the whole configuration back: it deletes what is missing from it, and so what was added meanwhile.
+        written = _try("save the settings in the database", lambda: _write(db, before, writes))
+        if written is None:
             DATA["TO_FLASH"].append({"content": "The settings of the DNS records could not be saved in the database.", "type": "error"})
+        elif not written:
+            DATA["TO_FLASH"].append({"content": "The settings of the DNS records changed meanwhile, so yours were not saved.", "type": "error"})
 
     submit_config_task(save)
-    after = {key: {"value": value, "method": config.get(key, {}).get("method", "ui")} for key, value in wanted.items()}
     # The page goes on from what this save makes, and not from what another one may have added since.
-    seen = _shown({key: entry for key, entry in config.items() if key not in ours} | after)["seen"]
-    return {"saved": True, "changed": True, "seen": seen}
+    after = rows | {key: (value, "ui", False) for key, value in writes.items()}
+    after = {key: row for key, row in after.items() if row[0] is not None}
+    return {"saved": True, "changed": True, "seen": _fingerprint(before | {"rows": after})}
+
+
+def _lines(services, targets, rows):
+    """The services as the page lists them, with where their names stand."""
+    lines = []
+    shared = next((target for target in targets if not target["names"]), {})
+    default = " ".join(filter(None, (shared.get(kind) for kind in READ)))
+    for service in services:
+        names = [] if service["draft"] or service["managed"] != "yes" else [row for row in rows if row["settings"] == service["name"]]
+        states = [row["state"] for row in names]
+        account = service["wanted"] or _automatically(service["automatic"])
+        to = " ".join(filter(None, (service["target"][kind] for kind in READ)))
+        # As in the list of the names: an exception for one of them, or the last run, may say otherwise than the settings of the service.
+        leading = [row for row in names if row["leads"] and row["after"]]
+        alike = all((row["before"], row["after"], row["addresses"]) == (leading[0]["before"], leading[0]["after"], leading[0]["addresses"]) for row in leading)
+        searched = (service["name"], *service["names"], service["wanted"], *service["automatic"], to or default)
+        lines.append(
+            {
+                "name": service["name"],
+                "names": names,
+                "states": [(state, states.count(state)) for state in dict.fromkeys(states)],
+                "fix": any(row["fix"] for row in names),
+                "other": "draft" if service["draft"] else "off" if service["managed"] != "yes" else "" if names else "unchecked",
+                "managed": service["managed"] == "yes",
+                "account": account,
+                "leading": leading[0] if leading and alike else None,
+                "target": _say("services.several") if leading else to or (_say("services.default", to=default) if default else _say("services.default_none")),
+                "searched": " ".join(searched).lower(),
+            }
+        )
+    return lines
+
+
+def _automatically(accounts):
+    return _say("services.automatic", accounts=", ".join(accounts)) if accounts else _say("services.automatic_none")
+
+
+def _current(db, runs, written):
+    """Whether the last run, which left this state, started after the last change of the settings. The scheduler dates it when it reads them."""
+    from model import Plugins  # type: ignore
+
+    with db._db_session() as session:
+        ((waiting, changed),) = session.query(Plugins.config_changed, Plugins.last_config_change).filter_by(id="dnsrecords")
+    return not waiting and written >= runs[0][0].timestamp() >= (changed.timestamp() if changed else 0)
+
+
+def _outdated(db):
+    """Whether what the last run left was worked out from other settings than those of now. False as long as no run left anything."""
+    stored = db.get_job_cache_file(JOB, "state.json", plugin_id="dnsrecords", with_info=True)
+    if not stored:
+        return False
+    runs = _runs(db.get_jobs())
+    return not (runs and _current(db, runs, float(stored["last_update"])))
 
 
 def pre_render(**kwargs):
@@ -803,21 +1146,29 @@ def pre_render(**kwargs):
     rows = state["rows"] if state else []
     attention = _attention(rows, runs, state["written"]) if state else []
 
+    services = settings["services"] if settings else []
+    known = {service["name"] for service in services}
+    for row in rows:
+        row["listed"] = row["settings"] in known
     states = [row["state"] for row in rows]
+    # Otherwise, where the names lead was worked out from other settings.
+    current = bool(rows and runs and _try("read when the settings changed", lambda: _current(db, runs, state["written"])))
     success = "fact.unknown" if runs is None else next((_say("fact.date", date=end) for _, end, succeeded in runs if succeeded), "fact.none")
     return {
         "info_locales": LOCALES,
         "info_texts": TEXTS,
-        "info_verdict": {"kind": _verdict(state, runs, attention, settings and settings["mode"]["value"])},
+        "info_verdict": {"kind": _verdict(state, runs, attention, settings and settings["mode"]["value"], current)},
         "info_settings": settings,
+        "info_current": current,
         "info_providers": PROVIDERS,
         # What "apply" would do, as long as nothing is written.
-        "info_changes": {kind: states.count(kind) for kind in ("to_create", "to_update", "to_delete")} if state and state["preview"] else None,
+        "info_changes": {kind: states.count(kind) for kind in ("to_create", "to_update", "to_delete")} if current and state["preview"] else None,
         "list_facts": [{"label": f"state.{state}.title", "value": states.count(state)} for state in dict.fromkeys(states)]
         + [{"label": "fact.success", "value": success}] * bool(state),
         "list_attention": attention,
         "list_states": list(dict.fromkeys(states)),
         "list_names": rows,
+        "list_services": _lines(services, settings["targets"] if settings else [], rows),
     }
 
 
@@ -827,6 +1178,23 @@ def _failed():
 
     DATA.load_from_file()
     return any(message["type"] == "error" for message in DATA.get("TO_FLASH", ()))
+
+
+def _address():
+    """The public IPv4 address by which the UI goes out, if both services agree. The user checks it: nothing is saved here."""
+    from flask_login import current_user  # type: ignore
+    from requests import get
+
+    if "write" not in current_user.list_permissions:
+        return None
+    found = set()
+    for url in ECHOES:
+        with get(url, timeout=5, allow_redirects=False, stream=True) as response:
+            response.raise_for_status()
+            # Never more than an address.
+            found.add(IPv4Address(response.raw.read(64, decode_content=True).decode("ascii").strip()))
+    address = found.pop()
+    return str(address) if not found and address.is_global and not address.is_multicast else None
 
 
 def dnsrecords(**kwargs):
@@ -839,5 +1207,7 @@ def dnsrecords(**kwargs):
             "failed": bool(_try("read the messages of the UI", _failed)),
             "seen": (_try("read the settings", lambda: _settings(db)) or {}).get("seen"),
         }
+    if data.get("action") == "address":
+        return {"address": _try("find the public address", _address)}
     answer = _try("save the settings", lambda: _save(db, data.get("settings"), data.get("seen"))) if data.get("action") == "save" else None
     return answer or {"saved": False, "errors": [{"field": "", "key": "error.failed"}]}

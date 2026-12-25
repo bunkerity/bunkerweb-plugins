@@ -11,7 +11,7 @@ from dnsrecords_connector import NOTES, REASONS, WARNINGS, normalise  # noqa: E4
 PLAIN = {"in_place", "to_create", "to_update", "to_delete", "external", "modified", "waiting"}
 STATES = PLAIN | {state for state, _ in REASONS.values()}
 RECORD = {"type", "content", "ttl", "proxied"}
-NAME = {"name", "service", "provider", "zone", "wanted", "found", "state", "reason", "notes", "warnings", "visible", "checked_at", "delete_at"}
+NAME = {"name", "service", "provider", "zone", "wanted", "found", "addresses", "state", "reason", "notes", "warnings", "visible", "checked_at", "delete_at"}
 
 
 def check_said(said, known):
@@ -39,6 +39,9 @@ def check_state(state):
         for record in entry["wanted"] + entry["found"]:
             assert set(record) == RECORD, entry
             assert record["content"] == normalise(record["type"], record["content"]), entry
+        assert all(isinstance(address, str) for address in entry["addresses"]), entry
+        # They would be those that the proxy hides.
+        assert not entry["addresses"] or "target_proxied" not in {note["code"] for note in entry["notes"]}, entry
         assert entry["visible"] in {True, False, None}
         for moment in (entry["checked_at"], entry["delete_at"]):
             assert moment is None or isinstance(moment, int), entry

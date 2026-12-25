@@ -258,6 +258,25 @@ expect_state "foreign.example.org in_place visible" "example.org in_place visibl
 	"www.example.org external visible" "example.com external" "alias.example.net external visible"
 echo "✅ Only the names that were given are taken over: the others of the same service, or of the same domain, are left alone"
 
+echo "ℹ️ Two services that choose their own account, and one whose choice is not clear ..."
+# By their domains, the first two would go to the new account, at Cloudflare, which does not have their zones. Two accounts are called "cloudflare".
+configure "SERVER_NAME=example.com example.net www.example.org app.example.org front.example.net own.example.net own.example.org unclear.example.com" \
+	"DNSRECORDS_ACCOUNT_NAME_2=office" "DNSRECORDS_PROVIDER_4=cloudflare" "DNSRECORDS_CREDENTIALS_4=api_token='e2e cloudflare token'" \
+	"DNSRECORDS_DOMAINS_4=own.example.net own.example.org" "own.example.net_DNSRECORDS_ACCOUNT=pdns" "own.example.org_DNSRECORDS_ACCOUNT=Office" \
+	"own.example.org_DNSRECORDS_SERVICE_TARGET=192.0.2.12" "unclear.example.com_DNSRECORDS_ACCOUNT=cloudflare"
+expect_changes "+ own.example.net A 192.0.2.10" "+ own.example.org A 192.0.2.12"
+expect_state "own.example.net in_place visible" "own.example.org in_place visible" "unclear.example.com refused account_ambiguous"
+echo "✅ Each service goes to the account that it names, and its own target comes before that of *.example.org"
+echo "✅ Nothing is written for a service whose account is not clear"
+# The account at Cloudflare, which does not have the zone: the record at PowerDNS still answers, and must do so once the service is gone.
+SERVICES="example.com example.net www.example.org app.example.org front.example.net own.example.org"
+configure "SERVER_NAME=$SERVICES own.example.net" "DNSRECORDS_ACCOUNT_NAME_4=fourth" "own.example.net_DNSRECORDS_ACCOUNT=fourth"
+expect_state "own.example.net outside no_zone"
+configure "SERVER_NAME=$SERVICES"
+expect_changes
+scheduler_logs | grep -q "own.example.net: no longer managed, to delete by hand in example.net at pdns" || fail "the log does not say what stays at PowerDNS"
+echo "✅ A name whose new account cannot be read is never deleted from the former one"
+
 for secret in "e2e cloudflare token" dnsrecords-powerdns-key ZG5zZG5zZG5zZG5zZG5zZG5zZG5zZG5zZG5zZG5zZG5z ; do
 	if scheduler_logs | grep -qF -- "$secret" ; then
 		fail "a secret is in the log of the scheduler"

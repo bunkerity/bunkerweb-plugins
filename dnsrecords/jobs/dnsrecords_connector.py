@@ -24,6 +24,10 @@ REASONS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     # The settings ask for something that would not work.
     "provider_missing": ("refused", ()),
     "provider_unsupported": ("refused", ("provider",)),
+    # The account that the service names: none has this name, several do, or its domains do not hold the name to write.
+    "account_unknown": ("refused", ("account",)),
+    "account_ambiguous": ("refused", ("account",)),
+    "account_outside": ("refused", ("account",)),
     "target_missing": ("refused", ()),
     "target_invalid": ("refused", ("target",)),
     "target_itself": ("refused", ()),
@@ -45,6 +49,9 @@ REASONS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "no_answer": ("error", ()),
     "provider_error": ("error", ("detail",)),
     "zone_lookup": ("error", ()),
+    # The DNS did not answer about it, then it answered that there is no address, then it is a name managed here that is not there yet.
+    "target_silent": ("error", ("target",)),
+    "target_absent": ("error", ("target",)),
     "target_unresolved": ("error", ("target",)),
     "target_private": ("error", ("target", "address")),
     "not_applied": ("error", ()),
@@ -55,10 +62,28 @@ REASONS: Dict[str, Tuple[str, Tuple[str, ...]]] = {
     "in_use": ("waiting", ("name",)),
     # Whether another name needs it could not be checked, because of that one.
     "unchecked": ("waiting", ("name",)),
+    # It is still there in its accented form, that of a name that the plugin does not write.
+    "other_spelling": ("waiting", ("name",)),
 }
 # Said about a name whatever its state, and their parameters.
-NOTES: Dict[str, Tuple[str, ...]] = {"addresses_apex": ("target",), "addresses_shared": ("target",), "adopted": ("records",)}
-WARNINGS: Dict[str, Tuple[str, ...]] = {"visitors_hidden": (), "deep_name": ()}
+NOTES: Dict[str, Tuple[str, ...]] = {
+    "addresses_apex": ("target",),
+    "addresses_shared": ("target",),
+    "cname_apex": ("target",),
+    "adopted": ("records",),
+    # It leads to a proxied name managed here: its addresses are those of the proxy, never that of BunkerWeb.
+    "target_proxied": ("target",),
+}
+WARNINGS: Dict[str, Tuple[str, ...]] = {
+    "visitors_hidden": (),
+    "deep_name": (),
+    # The name leads straight to an address that the Internet cannot reach.
+    "private_address": ("address",),
+    # Outside of Cloudflare, it leads to a proxied name managed here: Cloudflare may refuse it (error 1014).
+    "behind_cloudflare": ("target",),
+    # It now belongs in another place, which could not be read: its former records stay at this provider, and the plugin will not delete them.
+    "left_behind": ("provider",),
+}
 
 
 class Problem(Exception):

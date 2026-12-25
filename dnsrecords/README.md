@@ -7,7 +7,7 @@ flowchart TD
     accTitle: BunkerWeb DNS records plugin, one run of the job
     accDescr: The dnsrecords-sync job of the BunkerWeb scheduler takes the names of the services that use the plugin, picks the DNS account and the target of each one, reads its records and compares them. Records that the plugin did not write are left alone. In preview mode nothing is written. In apply mode the records are created, updated or deleted, then the jobs of Let's Encrypt run again for new names. Every run writes the state shown by the plugin page.
 
-    settings(["In the services: USE_DNSRECORDS<br/>On the plugin page: accounts, targets, mode"])
+    settings(["In each service: managed or not, its account, its target<br/>On the plugin page: the same for all of them, accounts, mode"])
 
     subgraph sched["BunkerWeb scheduler: dnsrecords-sync, every hour and on each change"]
         direction TB
@@ -72,20 +72,24 @@ disappear along with their service.
 - [Deletion](#deletion)
 - [Let's Encrypt](#lets-encrypt)
 - [Limits](#limits)
+- [Before uninstalling](#before-uninstalling)
 - [Troubleshooting](#troubleshooting)
 
 # Quick start
 
 See the [plugins section](https://docs.bunkerweb.io/latest/plugins) of the BunkerWeb documentation for the installation procedure depending on your integration (the short version: drop the `dnsrecords/` directory into the scheduler's `/data/plugins/` and restart).
 
-1. In the web UI, open a service, choose the **DNS records** plugin and turn on **Manage DNS records**. Do the same for each service whose names the plugin must manage. Later on, the **Options** of the plugin page can turn it on for all of them at once.
-2. Go to the page of the plugin: the **Plugin Page** button, next to these settings, leads there. Everything else is set on this page, once for all the services.
-3. In **DNS account**, choose the provider that hosts your domain, and enter its [credentials](#credentials): the page asks for those that this provider needs.
-4. In **Destination**, say where your names must lead: the public addresses of BunkerWeb, or a host name. Add an exception for those that must lead somewhere else.
-5. Save. **Your names** then lists each name, where it leads, and what the plugin would do. Nothing is written yet: this is the preview. A name that already has records is left alone, unless you decide otherwise: see [Records that already exist](#records-that-already-exist).
-6. Once you are happy with it, choose **Apply** and save. The plugin makes the changes at once, then checks your names every hour and each time a setting changes.
+**After an update of the plugin, restart the web UI too, once the scheduler is back**: it works with its own copy of the page until then. Check that **Services** lists yours before you save anything.
 
-By default, the names go through the Cloudflare proxy if they are hosted at Cloudflare, which hides the address of BunkerWeb. If you turn off **Behind the Cloudflare proxy** in a service, visitors come straight to BunkerWeb and its address becomes public. Archives of the DNS keep it, so it stays known even if you change your mind. Behind the proxy, also turn on the [Cloudflare plugin](../cloudflare/README.md) of this repository: it gives BunkerWeb the real address of the visitors.
+1. In the web UI, open a service, choose the **DNS records** plugin and turn on **Manage DNS records**. The plugin page can then do it for the others, one by one or all at once.
+2. Go to the page of the plugin: the **Plugin Page** button, next to these settings, leads there.
+3. In **DNS account**, choose the provider that hosts your domain, and enter its [credentials](#credentials): the page asks for those that this provider needs.
+4. In **Destination**, say where your names must lead: the public addresses of BunkerWeb, or a host name. This is the default one. **Find my public IPv4 address** asks `checkip.amazonaws.com` and `api.ipify.org`, only when you click it, and fills in the address if both agree. It is the one by which the web UI goes out to the Internet: check that visitors reach BunkerWeb by the same one, which is not so behind a load balancer or if the web UI runs elsewhere.
+5. If a service needs something else, open it in **Services**, which lists all the services of BunkerWeb and where their names stand. There you can choose its account, its destination, and whether it goes through Cloudflare. The same choices are in the settings of the service.
+6. Save. **Your names** then lists each name, where it leads, and what the plugin would do. Nothing is written yet: this is the preview. A name that already has records is left alone, unless you decide otherwise: see [Records that already exist](#records-that-already-exist).
+7. Once you are happy with it, choose **Apply** and save. If you changed other settings since that preview, the page first asks you to wait for the next one. The plugin makes the changes at once, then checks your names every hour and each time a setting changes.
+
+By default, the names go through the Cloudflare proxy if they are hosted at Cloudflare, which hides the address of BunkerWeb. At your other providers, they lead straight to BunkerWeb. If you turn off **Behind the Cloudflare proxy** in a service, visitors come straight to BunkerWeb and its address becomes public. Archives of the DNS keep it, so it stays known even if you change your mind. Behind the proxy, also turn on the [Cloudflare plugin](../cloudflare/README.md) of this repository: it gives BunkerWeb the real address of the visitors.
 
 **The page is missing?** The web UI only shows it if at least one service uses the plugin, and if the metrics (`USE_METRICS`) are not turned off. The same settings are also in **Global settings**.
 
@@ -102,7 +106,7 @@ services:
     ...
     environment:
       MULTISITE: "yes"
-      SERVER_NAME: "www.example.com app.example.com"
+      SERVER_NAME: "www.example.com app.example.com app.example.org"
 
       USE_DNSRECORDS: "yes"
       DNSRECORDS_PROVIDER: "cloudflare"
@@ -124,29 +128,43 @@ DNSRECORDS_TARGET_1: "tunnel.example.net"
 DNSRECORDS_TARGET_NAMES_1: "app.example.com *.internal.example.com"
 ```
 
+**A service that chooses for itself.** Give a name to the account, then put it in the service:
+
+```yaml
+DNSRECORDS_ACCOUNT_NAME_1: "office"
+
+app.example.org_DNSRECORDS_ACCOUNT: "office"
+app.example.org_DNSRECORDS_SERVICE_TARGET: "203.0.113.8"
+```
+
+An account without a name takes that of its provider, such as `ovh`. Upper and lower case are the same.
+
 How the plugin chooses, for each name:
 
-- **Its account** is the one that has its domain, the longest one if several do. Otherwise it is the first account without `DNSRECORDS_DOMAINS`, then the one that Let's Encrypt uses for this service.
-- **Its target** is the one that names it exactly. Otherwise it is the one with the longest `*.` above it, then the first target without `DNSRECORDS_TARGET_NAMES`. `*.example.com` stands for all the names below `example.com`, at any depth, but not for `example.com` itself.
+- **Its account** is the one that its service names in `DNSRECORDS_ACCOUNT`. If no account has this name, if two of them share it, or if the account has domains and none contains the name, the plugin refuses the name: it never falls back on another account, and writes and deletes nothing for it. If the service names no account, it is the one that has the domain, the longest one if several do. Otherwise it is the first account without `DNSRECORDS_DOMAINS`, then the one that Let's Encrypt uses for this service.
+- **Its target** is the one that names it exactly in `DNSRECORDS_TARGET_NAMES`. Otherwise it is the `DNSRECORDS_SERVICE_TARGET` of its service, then the target with the longest `*.` above the name, then the first target without `DNSRECORDS_TARGET_NAMES`. `*.example.com` stands for all the names below `example.com`, at any depth, but not for `example.com` itself.
 
-**With Docker labels or Kubernetes annotations**, a service only carries `USE_DNSRECORDS` and `DNSRECORDS_PROXIED`, as `bunkerweb.USE_DNSRECORDS=yes` or `bunkerweb.io/USE_DNSRECORDS: "yes"`. The other settings are not read there: set them on the scheduler or on the page of the plugin.
+**With Docker labels or Kubernetes annotations**, a service carries `USE_DNSRECORDS`, `DNSRECORDS_ACCOUNT`, `DNSRECORDS_SERVICE_TARGET` and `DNSRECORDS_PROXIED`, as `bunkerweb.USE_DNSRECORDS=yes` or `bunkerweb.io/USE_DNSRECORDS: "yes"`. The other settings are not read there: set them on the scheduler or on the page of the plugin. The page shows what the labels set, but it cannot change it.
 
 # Settings
 
-| Setting                         | Default                                | Context   | Multiple | Description                                                                                                                                                                                                                                 |
-| ------------------------------- | -------------------------------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `USE_DNSRECORDS`                | `no`                                   | multisite | no       | Manage the DNS records of the names of this service. The DNS account, the target and the other options are set once for all on the plugin page.                                                                                             |
-| `DNSRECORDS_PROXIED`            | `yes`                                  | multisite | no       | Cloudflare only. yes: visitors go through Cloudflare, which hides the address of BunkerWeb. no: they come straight to BunkerWeb, whose address becomes public. Archives keep it, so it stays known even if you change your mind.            |
-| `DNSRECORDS_MODE`               | `preview`                              | global    | no       | preview: the plugin page shows what would change, and nothing is written at the DNS provider. apply: the changes are made.                                                                                                                  |
-| `DNSRECORDS_PROVIDER`           |                                        | global    | yes      | Where the DNS zones of this account are hosted.                                                                                                                                                                                             |
-| `DNSRECORDS_CREDENTIALS`        |                                        | global    | yes      | The credentials of this account: key=value pairs separated by spaces (e.g. 'api_token=123456'). A value with spaces goes between quotes. If empty, those of LETS_ENCRYPT_DNS_CREDENTIAL_ITEM when the provider is the same.                 |
-| `DNSRECORDS_DOMAINS`            |                                        | global    | yes      | The DNS zones of this account, separated by spaces (e.g. 'example.com example.org'). Only needed with several accounts, or for a zone that cannot be found automatically.                                                                   |
-| `DNSRECORDS_TARGET`             |                                        | global    | yes      | Where the names must lead: the public IPv4 (A) and IPv6 (AAAA) addresses of BunkerWeb separated by spaces, or a single host name (CNAME).                                                                                                   |
-| `DNSRECORDS_TARGET_NAMES`       |                                        | global    | yes      | The names that this target is for, separated by spaces: app.example.com, or *.example.com for all those below it. If empty, every name that has no target of its own.                                                                       |
-| `DNSRECORDS_TAKE_OVER_NAMES`    |                                        | global    | no       | The names whose existing A, AAAA and CNAME records the plugin may replace, and one day delete, as if it had created them: app.example.com, or *.example.com for all those below it. The others are left alone and shown on the plugin page. |
-| `DNSRECORDS_TTL`                | `auto`                                 | global    | no       | How long resolvers may keep the records, in seconds (60 to 86400), or auto. Always auto behind the Cloudflare proxy.                                                                                                                        |
-| `DNSRECORDS_DELETE_AFTER`       | `24`                                   | global    | no       | Hours before the records of a name that was removed from BunkerWeb are deleted (0: at the next run), or never.                                                                                                                              |
-| `DNSRECORDS_CLOUDFLARE_API_URL` | `https://api.cloudflare.com/client/v4` | global    | no       | Address of the Cloudflare API, to reach it through a relay.                                                                                                                                                                                 |
+| Setting                         | Default                                | Context   | Multiple | Description                                                                                                                                                                                                                                                                                                    |
+| ------------------------------- | -------------------------------------- | --------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `USE_DNSRECORDS`                | `no`                                   | multisite | no       | Manage the DNS records of the names of this service. The DNS accounts, the default target and the other options are set on the plugin page, which also shows all the services.                                                                                                                                 |
+| `DNSRECORDS_ACCOUNT`            |                                        | multisite | no       | The name of the DNS account of this service, as the plugin page shows it in the DNS account tab. If empty, the one that has the domain of each name.                                                                                                                                                           |
+| `DNSRECORDS_SERVICE_TARGET`     |                                        | multisite | no       | Where the names of this service must lead: public IPv4 (A) and IPv6 (AAAA) addresses separated by spaces, or a single host name (CNAME). If empty, the default target.                                                                                                                                         |
+| `DNSRECORDS_PROXIED`            | `yes`                                  | multisite | no       | Cloudflare only. yes: visitors go through Cloudflare, which hides the address of BunkerWeb. no: they come straight to BunkerWeb, whose address becomes public. Archives keep it, so it stays known even if you change your mind. No effect at the other providers, where the names lead straight to BunkerWeb. |
+| `DNSRECORDS_MODE`               | `preview`                              | global    | no       | preview: the plugin page shows what would change, and nothing is written at the DNS provider. apply: the changes are made.                                                                                                                                                                                     |
+| `DNSRECORDS_ACCOUNT_NAME`       |                                        | global    | yes      | What the services call this account in DNSRECORDS_ACCOUNT: letters, digits, '.', '_' and '-', in upper or lower case. If empty, its provider (e.g. 'cloudflare').                                                                                                                                              |
+| `DNSRECORDS_PROVIDER`           |                                        | global    | yes      | Where the DNS zones of this account are hosted.                                                                                                                                                                                                                                                                |
+| `DNSRECORDS_CREDENTIALS`        |                                        | global    | yes      | The credentials of this account: key=value pairs separated by spaces (e.g. 'api_token=123456'). A value with spaces goes between quotes. If empty, those of LETS_ENCRYPT_DNS_CREDENTIAL_ITEM when the provider is the same.                                                                                    |
+| `DNSRECORDS_DOMAINS`            |                                        | global    | yes      | The DNS zones of this account, separated by spaces (e.g. 'example.com example.org'). Only needed with several accounts, or for a zone that cannot be found automatically.                                                                                                                                      |
+| `DNSRECORDS_TARGET`             |                                        | global    | yes      | Where the names must lead: the public IPv4 (A) and IPv6 (AAAA) addresses of BunkerWeb separated by spaces, or a single host name (CNAME).                                                                                                                                                                      |
+| `DNSRECORDS_TARGET_NAMES`       |                                        | global    | yes      | The names that this target is for, separated by spaces: app.example.com, or *.example.com for all those below it. If empty, every name that has no target of its own.                                                                                                                                          |
+| `DNSRECORDS_TAKE_OVER_NAMES`    |                                        | global    | no       | The names whose existing A, AAAA and CNAME records the plugin may replace, and one day delete, as if it had created them: app.example.com, or *.example.com for all those below it. The others are left alone and shown on the plugin page.                                                                    |
+| `DNSRECORDS_TTL`                | `auto`                                 | global    | no       | How long resolvers may keep the records, in seconds (60 to 86400), or auto. Always auto behind the Cloudflare proxy.                                                                                                                                                                                           |
+| `DNSRECORDS_DELETE_AFTER`       | `24`                                   | global    | no       | Hours before the records of a name that was removed from BunkerWeb are deleted (0: at the next run), or never.                                                                                                                                                                                                 |
+| `DNSRECORDS_CLOUDFLARE_API_URL` | `https://api.cloudflare.com/client/v4` | global    | no       | Address of the Cloudflare API, to reach it through a relay.                                                                                                                                                                                                                                                    |
 
 # Credentials
 
@@ -203,7 +221,7 @@ Some of them have rules of their own:
 - **Route 53**: the policy needs `route53:ListHostedZonesByName`, `route53:ListResourceRecordSets` and `route53:ChangeResourceRecordSets`. Only public zones are used.
 - **Gandi** and **IONOS**: the options `sharing_id` and `endpoint` of Let's Encrypt are not handled.
 - **TransIP**: `key_file` is the path of a file that the scheduler can read, or the private key itself: `base64::`, then the whole file in base64. The page of the plugin writes the second form.
-- **TTL**: a value that the provider does not accept is raised to the next one it does. The lowest is 3600 seconds at deSEC, 600 at Porkbun, and 300 at Gandi and Linode. ClouDNS, Linode and Njalla only take the values of a list. When an address is added to a name that already has one, Gandi, Google and Route 53 change the TTL of all of them, while PowerDNS, NS1, Gehirn, Hetzner and deSEC keep the old one.
+- **TTL**: a value that the provider does not accept is raised to the next one it does. The lowest is 3600 seconds at deSEC, 600 at Porkbun, and 300 at Gandi and Linode. ClouDNS, Linode and Njalla only take the values of a list. When an address is added to a name that already has one, Gandi, Google and Route 53 change the TTL of all of them, while PowerDNS, NS1, Gehirn, Hetzner and deSEC keep the old one. Changing only `DNSRECORDS_TTL` may leave the records that already exist as they are: before a migration, check at your provider the TTL that they really have.
 
 # What the plugin writes
 
@@ -211,6 +229,8 @@ Some of them have rules of their own:
 
 - **addresses** of BunkerWeb, IPv4 and IPv6 (`203.0.113.10 2001:db8::10`): the plugin writes `A` and `AAAA` records;
 - **one host name** (`bunkerweb.example.net`): it writes a `CNAME`. Where the DNS forbids one, at the top of a domain or next to an `MX` or `TXT` record, it writes the addresses of the target instead and checks them every hour. Cloudflare accepts a `CNAME` at the top of a domain.
+
+A private or shared address, such as `192.168.1.10` or `100.64.0.7`, is written like any other, as a name may be meant for your own network. The page warns you as soon as the preview, because nobody can reach it from the Internet. Behind the Cloudflare proxy, it is refused.
 
 The target can be another name that the plugin manages. It is then written first, and a name that already works only moves to it once its name servers answer. Until then it stays as it is, shown as `target_unresolved`.
 
@@ -230,27 +250,33 @@ The plugin leaves alone every record that it did not write:
 
 To put the plugin in charge of such a name, take it over on the page of the plugin, or add it to `DNSRECORDS_TAKE_OVER_NAMES`: `app.example.com` for this name alone, `*.example.com` for all those below. The other names stay as they are. Look at the preview first: the `A`, `AAAA` and `CNAME` records of the names taken over are replaced if they differ, and will be deleted one day like those that the plugin created. The other types, such as `MX` and `TXT`, are never touched.
 
+**This permission has no end.** It holds after the name is removed from BunkerWeb: if someone else then creates a record there, and you add the name again one day, the plugin replaces that record without asking. Once a name is taken over, you can remove it from `DNSRECORDS_TAKE_OVER_NAMES`, or from **Names taken over** in the **Options** tab: the plugin goes on managing it.
+
 # Deletion
 
-| What you do                                                                                | What happens to the records                                                                     |
-| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| Remove a service, or a name from its `SERVER_NAME`                                         | Deleted after `DNSRECORDS_DELETE_AFTER` hours (24 by default, `0` for at once, or `never`)      |
-| Remove a name that something still leads to                                                | Kept until nothing leads to it any more (`in_use`)                                              |
-| Turn a service into a draft                                                                | Kept                                                                                            |
-| Turn the plugin off, for one service or for all of them                                    | Kept, and the plugin forgets them                                                               |
-| Give a domain to an account at another provider, or on another server (RFC 2136, PowerDNS) | Those in the old place stay there. The plugin no longer follows them, and names them in the log |
-| Go back to `preview`                                                                       | Kept                                                                                            |
+| What you do                                                                                             | What happens to the records                                                                                                                             |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Remove a service, or a name from its `SERVER_NAME`                                                      | Deleted after `DNSRECORDS_DELETE_AFTER` hours (24 by default, `0` for at once, or `never`)                                                              |
+| Remove a name that something still leads to                                                             | Kept until nothing leads to it any more (`in_use`)                                                                                                      |
+| Remove the last service of BunkerWeb                                                                    | Kept: nothing is deleted, and the page closes. See below                                                                                                |
+| Turn a service into a draft                                                                             | Kept, but not the name that its `CNAME` leads to if you remove that one                                                                                 |
+| Replace a name by its form with accents (`xn--caf-dma.example.com` by `café.example.com`)               | Kept (`other_spelling`): the plugin only manages the `xn--` form, which you must put back                                                               |
+| Turn the plugin off, for one service or for all of them                                                 | Kept, and the plugin forgets them                                                                                                                       |
+| Give a domain or a service to an account at another provider, or on another server (RFC 2136, PowerDNS) | Those in the old place stay there, even if the plugin cannot read the new one yet (`left_behind`). It no longer follows them, and names them in the log |
+| Go back to `preview`                                                                                    | Kept                                                                                                                                                    |
 
 A name is `in_use` while another one has it as its target, or while a `CNAME`, `ALIAS`, `ANAME`, `MX`, `SRV` or `NS` record leads to it: on any name that the plugin manages and, at Cloudflare, on any name of the same zone.
 
 An error is never taken for an empty answer. While a provider is silent, nothing is deleted there. Before a deletion, the plugin reads all its names again. If one cannot be read, and no earlier run has seen where it leads, nothing is deleted at all (`unchecked`). The next run tries again.
 
-If you give a domain to another account at the same provider, the plugin goes on there. The records that are the same as those it wrote count as its own: it updates them, and deletes them one day.
+If you give a domain or a service to another account at the same provider, the plugin goes on there. The records that are the same as those it wrote count as its own: it updates them, and deletes them one day.
 
 To delete a name, the plugin only uses the account that wrote it, or the one that your settings give it now. If neither gives access to the zone any more, nothing is deleted: the page tells you which records are left (`orphan`). They go once one of these accounts works again, or you can delete them by hand.
 
-Two things to know before a deletion:
+Four things to know before a deletion:
 
+- **The last service is an exception.** Without any service, the plugin deletes nothing, as it cannot tell an empty BunkerWeb from one that has not found its services yet. Its page closes too. The log of the `dnsrecords-sync` job lists the records that stay: delete them at your provider, or keep another service until the delay is over.
+- **A draft does not protect its target.** If the `CNAME` of a draft leads to a name that you remove, that name is deleted after the delay, and the `CNAME` leads nowhere. Check its target before you publish the draft again.
 - The plugin does not see the records of the names that it does not manage, except in the same zone at Cloudflare. If one of them leads to a name that you remove from BunkerWeb, that name is deleted all the same once the delay is over. The page announces the deletion before.
 - With `DNSRECORDS_DELETE_AFTER=0`, the records go as soon as you remove the service, while visitors may still keep the old answer in memory, for as long as the TTL says.
 
@@ -262,6 +288,7 @@ With the DNS challenge (`LETS_ENCRYPT_CHALLENGE=dns`), the order does not matter
 
 # Limits
 
+- **A name outside Cloudflare that leads to one behind its proxy may show [error 1014](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1014/).** The plugin writes the record and the page warns you, but it cannot know whether Cloudflare will accept the name: open it in a browser. If it fails, give it another target, or add it to the **Custom Hostnames** of the zone at Cloudflare.
 - **A wildcard record covers less than you may think.** Once `b.example.com` exists, `*.example.com` no longer answers for anything below it, such as `x.b.example.com`. Creating `a.b.example.com` also takes `b.example.com` away from the wildcard, [as the DNS standard asks](https://www.rfc-editor.org/rfc/rfc4592), [except at Cloudflare with its standard name servers](https://developers.cloudflare.com/dns/manage-dns-records/reference/wildcard-dns-records/). Check the names that count on a wildcard before the plugin creates others under it.
 - **A Cloudflare load balancer may be invisible to the plugin.** It [takes precedence over the records of its name](https://developers.cloudflare.com/load-balancing/load-balancers/dns-records/), and may be missing from their list. The plugin would then create a record that serves no purpose. Leave these names out.
 - **If the BunkerWeb database is lost**, the plugin no longer knows which records are its own. It treats all of them as those of someone else and deletes nothing. `DNSRECORDS_TAKE_OVER_NAMES` puts it back in charge.
@@ -272,27 +299,48 @@ With the DNS challenge (`LETS_ENCRYPT_CHALLENGE=dns`), the order does not matter
 - A name that repeats the end of its zone, such as `myexample.com.example.com`, can only be managed at Cloudflare and with RFC 2136.
 - One BunkerWeb per name: two installations that manage the same name see each other's records as those of someone else.
 
+# Before uninstalling
+
+Removing the plugin deletes no record, and BunkerWeb may keep its settings. If you install it again, it would then go back to work at once, with the same accounts and without a preview. So, before you remove its directory:
+
+1. On its page, choose **Preview** and save.
+2. In **Services**, put each service back on the automatic account and the default destination. Remove the names taken over, the exceptions and the DNS accounts, then save.
+3. Turn the plugin off, for all the services and for those that chose it themselves. Do it last, as the page closes then.
+4. Delete at your provider the records that you no longer want, and revoke the credentials.
+
+If you install it again, check that it is in preview before you give it any credentials.
+
 # Troubleshooting
 
 The page of the plugin says what to do for each name, and gives a code under **Technical details**. The log of the `dnsrecords-sync` job, on the **Jobs** page, has the same codes for what went wrong:
 
-| Code                                   | Meaning                                                                                                                         |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `provider_missing`, `target_missing`   | No DNS account or an account without a provider, or no target for this name.                                                    |
-| `credentials_missing`                  | The keys in brackets are missing or unusable. See [Credentials](#credentials).                                                  |
-| `access_denied`                        | The provider refuses the credentials, or they do not have the right to change this zone.                                        |
-| `no_zone`                              | None of your accounts is for the domain of this name, or the account does not hold it, or its token does not give access to it. |
-| `foreign_records`, `modified`          | See [Records that already exist](#records-that-already-exist).                                                                  |
-| `answers_elsewhere`                    | The name exists on the Internet but not in this account: the domain is probably managed elsewhere.                              |
-| `target_unresolved`                    | The target has no address, could not be created, or is too recent to answer. What already exists stays in place.                |
-| `zone_paused`                          | End the pause at Cloudflare, or set `DNSRECORDS_PROXIED=no`, which makes the address of BunkerWeb public.                       |
-| `no_answer`, `provider_error`          | Temporary most of the time. The next run, within the hour, tries again.                                                         |
-| `provider_error` (`changed meanwhile`) | Someone changed the name while the plugin was at work. It wrote nothing there, and the next run starts from what it finds.      |
-| `not_applied`                          | The provider accepted the change but does not show it. If it lasts, look at the name in your account.                           |
-| `orphan`                               | No account gives access to the zone any more. See [Deletion](#deletion).                                                        |
-| `in_use`                               | The removed name is kept because the name in brackets still leads to it. See [Deletion](#deletion).                             |
-| `unchecked`                            | The removed name is kept because the name in brackets could not be read. Fix what the page says of that one first.              |
+| Code                                   | Meaning                                                                                                                                                                      |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `provider_missing`, `target_missing`   | No DNS account or an account without a provider, or no target for this name.                                                                                                 |
+| `account_unknown`                      | No account has the name in brackets, which the service asks for. Correct `DNSRECORDS_ACCOUNT` in the service, or `DNSRECORDS_ACCOUNT_NAME`.                                  |
+| `account_ambiguous`                    | Several accounts have the name in brackets. Give each one its own `DNSRECORDS_ACCOUNT_NAME`.                                                                                 |
+| `account_outside`                      | The account that the service asks for has domains, and none contains this name. Add the domain to the account, or choose another one.                                        |
+| `credentials_missing`                  | The keys in brackets are missing or unusable. See [Credentials](#credentials).                                                                                               |
+| `access_denied`                        | The provider refuses the credentials, or they do not have the right to change this zone.                                                                                     |
+| `no_zone`                              | None of your accounts is for the domain of this name, or the account does not hold it, or its token does not give access to it.                                              |
+| `foreign_records`, `modified`          | See [Records that already exist](#records-that-already-exist).                                                                                                               |
+| `answers_elsewhere`                    | The name exists on the Internet but not in this account: the domain is probably managed elsewhere.                                                                           |
+| `target_silent`                        | The DNS that the scheduler uses did not answer about the target. What already exists stays in place, and the next run tries again.                                           |
+| `target_absent`                        | The DNS answered that the target does not exist, or has no address. Check its spelling. What already exists stays in place.                                                  |
+| `target_unresolved`                    | The target is, or leads to, a name that the plugin manages and that is not in place, or too recent to answer. What exists stays in place.                                    |
+| `zone_paused`                          | End the pause at Cloudflare, or set `DNSRECORDS_PROXIED=no`, which makes the address of BunkerWeb public. The pause does not stop the deletion of the names that you remove. |
+| `no_answer`, `provider_error`          | Temporary most of the time. The next run, within the hour, tries again.                                                                                                      |
+| `provider_error` (`changed meanwhile`) | Someone changed the name while the plugin was at work. It wrote nothing there, and the next run starts from what it finds.                                                   |
+| `not_applied`                          | The provider accepted the change but does not show it. If it lasts, look at the name in your account.                                                                        |
+| `orphan`                               | No account gives access to the zone any more. See [Deletion](#deletion).                                                                                                     |
+| `in_use`                               | The removed name is kept because the name in brackets still leads to it. See [Deletion](#deletion).                                                                          |
+| `other_spelling`                       | The removed name is still in BunkerWeb, in the form with accents in brackets. Put the `xn--` form back in `SERVER_NAME`, or remove both.                                     |
+| `private_address`                      | The name leads to a private or shared address, which nobody can reach from the Internet. Nothing to do if it is meant for your own network.                                  |
+| `behind_cloudflare`                    | The target goes through Cloudflare, but not the name: visitors may see error 1014. See [Limits](#limits).                                                                    |
+| `left_behind`                          | The name has changed providers or servers, and the new one could not be read. Delete by hand what is left at the one in brackets.                                            |
+| `unchecked`                            | The removed name is kept because the name in brackets could not be read. Fix what the page says of that one first.                                                           |
 
+- **The page asks to be reloaded when saving**: a service or a setting changed in the meantime. Nothing was saved.
 - **The plugin has no page.** See the end of [Quick start](#quick-start).
 - **"Invisible on the Internet"**: the name servers of the domain do not answer with the records that the provider has. Check that the domain really uses the name servers of this provider.
 - **"Not confirmed yet"**: right after a change, or if the scheduler cannot reach the name servers of the domain on port 53. The record is in place at the provider all the same.

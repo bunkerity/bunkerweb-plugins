@@ -4,6 +4,7 @@ import sys
 from base64 import b64encode
 from json import dumps
 from pathlib import Path
+from re import MULTILINE, findall
 from shlex import quote
 
 import pytest
@@ -98,6 +99,15 @@ def test_a_name_that_the_dns_cannot_hold_is_skipped():
         ("localhost", "single_label"),
         ("192.0.2.1", "ip_address"),
     ]
+
+
+def test_a_name_is_known_by_the_form_that_the_dns_holds():
+    names = "app.example.com CAFÉ.example.com cafe\u0301.example.org é。example.net é..example.com " + "é" * 64 + ".example.com"
+    assert rules.spellings({"MULTISITE": "yes", "SERVER_NAME": "a b", "a_SERVER_NAME": names, "b_SERVER_NAME": "Café.example.com"}) == {
+        "xn--caf-dma.example.com": "café.example.com",
+        "xn--caf-dma.example.org": "cafe\u0301.example.org",
+        "xn--9ca.example.net": "é。example.net",
+    }
 
 
 def test_a_name_goes_to_the_first_service_that_asks_for_it():
@@ -476,6 +486,41 @@ def test_only_the_names_to_take_over_are():
     assert not ask().adopt
 
 
+SERVICE_TARGET = "203.0.113.50"
+
+
+@pytest.mark.parametrize(
+    "name, address",
+    [
+        # Its own exception comes first, then the target of the service, then what is above it, and the default one last.
+        ("app.example.com", "203.0.113.1"),
+        ("db.lan.example.com", "203.0.113.10"),
+        ("nas.lan.example.com", SERVICE_TARGET),
+        ("other.example.com", SERVICE_TARGET),
+        ("example.com", SERVICE_TARGET),
+    ],
+)
+def test_the_target_of_a_service_stands_between_a_name_and_what_is_above_it(name, address):
+    own = {"MULTISITE": "yes", "SERVER_NAME": "one two", "one_SERVER_NAME": name, "two_SERVER_NAME": "two.example.com"}
+    one, two = asks(**TARGETS, **own, one_DNSRECORDS_SERVICE_TARGET=SERVICE_TARGET)
+    assert (one.addresses, two.addresses) == ([address], ["203.0.113.3"])
+    # Empty, it changes nothing.
+    assert asks(**TARGETS, **own, one_DNSRECORDS_SERVICE_TARGET=" ") == asks(**TARGETS, **own)
+
+
+def test_the_target_of_a_service_is_checked_like_the_others():
+    def refused(target, **settings):
+        return refusal(DNSRECORDS_SERVICE_TARGET=target, **settings)
+
+    assert refused("203.0.113.7 bw.example.net") == ("target_invalid", {"target": "203.0.113.7 bw.example.net"})
+    assert refused("app.example.com") == ("target_itself", {})
+    assert refused("10.0.0.1") == ("private_proxied", {"address": "10.0.0.1"})
+    assert ask(DNSRECORDS_SERVICE_TARGET="BW.example.net.").target == "bw.example.net"
+    own = {"MULTISITE": "yes", "SERVER_NAME": "a.example.com b.example.com"}
+    loop = {"a.example.com_DNSRECORDS_SERVICE_TARGET": "b.example.com", "b.example.com_DNSRECORDS_SERVICE_TARGET": "a.example.com"}
+    assert [one.problem.code for one in asks(**own, **loop)] == ["target_loop", "target_loop"]
+
+
 def test_the_target_and_the_ttl_are_not_those_of_a_service():
     own = {"app.example.com_DNSRECORDS_TARGET": OTHER, "app.example.com_DNSRECORDS_TTL": "600", "app.example.com_DNSRECORDS_PROVIDER": "ovh"}
     assert asks(MULTISITE="yes", **own) == asks(MULTISITE="yes")
@@ -567,6 +612,45 @@ def test_a_name_that_is_in_the_domain_of_no_account_is_out_of_every_zone():
     settings = {"DNSRECORDS_PROVIDER": "ovh", "DNSRECORDS_CREDENTIALS": "endpoint=x", "DNSRECORDS_DOMAINS": "example.org"}
     assert account(**settings) == "no_zone"
     assert account("app.example.org", **settings) == ("ovh", {"endpoint": "x"}, ["example.org"])
+
+
+def chosen(wanted, name="app.example.com", **settings):
+    """The same for a service that names its account."""
+    one = ask(SERVER_NAME=name, **{"DNSRECORDS_PROVIDER": None, "DNSRECORDS_CREDENTIALS": None, "DNSRECORDS_ACCOUNT": wanted} | settings)
+    return (one.problem.code, one.problem.params) if one.problem else (one.provider, one.credentials, one.zones)
+
+
+def test_the_account_that_a_service_names_comes_before_that_of_the_domain():
+    named = {**ACCOUNTS, "DNSRECORDS_ACCOUNT_NAME_2": "Perso", "DNSRECORDS_ACCOUNT_NAME_10": "ovh.pro"}
+    # Without a name of its own, an account goes by its provider.
+    assert chosen("cloudflare", **named) == ("cloudflare", {"api_token": "default"}, [])
+    assert chosen(" pERSO ", **named)[0] == "gandi"
+    assert chosen("Ovh.Pro", **named) == ("ionos", {}, [])
+    assert chosen("ovh", "app.example.org", **named) == ("ovh", {"endpoint": "1"}, ["example.org", "sub.example.com"])
+    # It still lacks what it lacks: its credentials are those of Let's Encrypt for the same provider only.
+    assert chosen("mine", **LETS_ENCRYPT, DNSRECORDS_PROVIDER="ovh", DNSRECORDS_ACCOUNT_NAME="mine") == ("ovh", INHERITED, [])
+    for wanted in ("", " ", None):
+        assert chosen(wanted, **named) == account(**ACCOUNTS)
+
+
+def test_a_name_never_falls_back_on_another_account_than_the_one_its_service_names():
+    named = {**ACCOUNTS, **LETS_ENCRYPT, "DNSRECORDS_ACCOUNT_NAME_2": "perso"}
+    assert chosen("Typo", **named) == ("account_unknown", {"account": "Typo"})
+    # An account with a name no longer goes by its provider, and that of Let's Encrypt has none.
+    assert chosen("gandi", **named) == ("account_unknown", {"account": "gandi"})
+    assert chosen("ovh", **LETS_ENCRYPT) == ("account_unknown", {"account": "ovh"})
+    assert chosen("perso", **{**named, "DNSRECORDS_ACCOUNT_NAME_10": "PERSO"}) == ("account_ambiguous", {"account": "perso"})
+    assert chosen("ovh", "app.example.org", **{**named, "DNSRECORDS_PROVIDER_10": "ovh"}) == ("account_ambiguous", {"account": "ovh"})
+    assert chosen("ovh", **{**named, "DNSRECORDS_ACCOUNT_NAME_10": "ovh"}) == ("account_ambiguous", {"account": "ovh"})
+    assert chosen("ovh", "app.example.net", **named) == ("account_outside", {"account": "ovh"})
+    assert chosen("nobody", DNSRECORDS_ACCOUNT_NAME="nobody", DNSRECORDS_CREDENTIALS="api_token=x") == ("provider_missing", {})
+
+
+def test_each_service_names_its_own_account():
+    own = {"MULTISITE": "yes", "SERVER_NAME": "a.example.net b.example.net c.example.net"}
+    found = asks(**{**ACCOUNTS, **own, "DNSRECORDS_ACCOUNT": "ionos", "a.example.net_DNSRECORDS_ACCOUNT": "cloudflare", "b.example.net_DNSRECORDS_ACCOUNT": ""})
+    # An empty one is the choice of the service: automatic. The last one takes that of all the services.
+    assert [one.provider for one in found] == ["cloudflare", "cloudflare", "ionos"]
 
 
 # The credentials of an account
@@ -794,6 +878,33 @@ def test_the_settings_lead_every_published_name_somewhere():
     }
 
 
+def test_the_target_of_a_service_protects_what_it_leads_to():
+    """By the same rule as for the records, or a name that is still in use would be deleted."""
+    env = {
+        "MULTISITE": "yes",
+        "SERVER_NAME": "one two off",
+        "DNSRECORDS_TARGET": "default.example.org",
+        "DNSRECORDS_TARGET_1": "exact.example.org",
+        "DNSRECORDS_TARGET_NAMES_1": "exact.example.com",
+        "DNSRECORDS_TARGET_2": "above.example.org",
+        "DNSRECORDS_TARGET_NAMES_2": "*.example.com",
+        "one_SERVER_NAME": "exact.example.com below.example.com shared.example.com",
+        "one_DNSRECORDS_SERVICE_TARGET": "Own.example.org.",
+        "two_SERVER_NAME": "other.example.com shared.example.com",
+        "off_SERVER_NAME": "off.example.com",
+        "off_DNSRECORDS_SERVICE_TARGET": "off.example.org",
+        "off_USE_DNSRECORDS": "no",
+    }
+    assert rules.destinations(env) == {
+        "exact.example.com": {"exact.example.org"},
+        "below.example.com": {"own.example.org"},
+        "other.example.com": {"above.example.org"},
+        "off.example.com": {"off.example.org"},
+        # Two services ask for it, and only one gets it: both destinations stay.
+        "shared.example.com": {"own.example.org", "above.example.org"},
+    }
+
+
 def test_only_an_alias_counts_for_a_loop():
     assert rules.aliases([record("bw.example.org", "CNAME"), record("10 mail.example.org.", "MX"), record(NEW)]) == {"bw.example.org"}
     assert rules.aliases([record("Www.example.org.", "ALIAS"), record("bw.example.org.", "ANAME"), record("", "ALIAS")]) == {
@@ -807,3 +918,19 @@ def test_a_name_is_reached_step_by_step():
     assert rules.reached(["a", "alone"], lambda name: leads.get(name, ())) == {"b": "a", "c": "a", "a": "a"}
     assert rules.reached(["b", "x"], lambda name: leads.get(name, ())) == {"c": "b", "a": "b", "b": "b", "y": "x"}
     assert not rules.reached([], leads.get)
+
+
+# README
+
+
+def test_the_examples_of_the_readme_work_together():
+    """They add up, and each one sets the names that the others are about."""
+    readme = (Path(__file__).resolve().parents[1] / "dnsrecords" / "README.md").read_text(encoding="utf-8")
+    examples = readme.split("# With environment variables\n", 1)[1].split("\n# Settings\n", 1)[0]
+    env = dict(findall(r'^ *([\w.]+): "(.*)"$', examples, MULTILINE))
+    found = {one.name: (one.problem and one.problem.code, one.provider, one.target or one.addresses) for one in rules.asks(env)}
+    assert found == {
+        "www.example.com": (None, "cloudflare", ["2001:db8::7", "203.0.113.7"]),
+        "app.example.com": (None, "cloudflare", "tunnel.example.net"),
+        "app.example.org": (None, "ovh", ["203.0.113.8"]),
+    }

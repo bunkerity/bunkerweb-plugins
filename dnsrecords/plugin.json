@@ -8,16 +8,35 @@
     "USE_DNSRECORDS": {
       "context": "multisite",
       "default": "no",
-      "help": "Manage the DNS records of the names of this service. The DNS account, the target and the other options are set once for all on the plugin page.",
+      "help": "Manage the DNS records of the names of this service. The DNS accounts, the default target and the other options are set on the plugin page, which also shows all the services.",
       "id": "use-dnsrecords",
       "label": "Manage DNS records",
       "regex": "^(yes|no)$",
       "type": "check"
     },
+    "DNSRECORDS_ACCOUNT": {
+      "context": "multisite",
+      "default": "",
+      "help": "The name of the DNS account of this service, as the plugin page shows it in the DNS account tab. If empty, the one that has the domain of each name.",
+      "id": "dnsrecords-service-account",
+      "label": "DNS account",
+      "regex": "^([A-Za-z0-9._-]{1,64})?$",
+      "type": "text"
+    },
+    "DNSRECORDS_SERVICE_TARGET": {
+      "context": "multisite",
+      "default": "",
+      "help": "Where the names of this service must lead: public IPv4 (A) and IPv6 (AAAA) addresses separated by spaces, or a single host name (CNAME). If empty, the default target.",
+      "id": "dnsrecords-service-target",
+      "label": "Target of this service",
+      "regex": "^([A-Za-z0-9._:-]+( +[A-Za-z0-9._:-]+)*)?$",
+      "type": "multivalue",
+      "separator": " "
+    },
     "DNSRECORDS_PROXIED": {
       "context": "multisite",
       "default": "yes",
-      "help": "Cloudflare only. yes: visitors go through Cloudflare, which hides the address of BunkerWeb. no: they come straight to BunkerWeb, whose address becomes public. Archives keep it, so it stays known even if you change your mind.",
+      "help": "Cloudflare only. yes: visitors go through Cloudflare, which hides the address of BunkerWeb. no: they come straight to BunkerWeb, whose address becomes public. Archives keep it, so it stays known even if you change your mind. No effect at the other providers, where the names lead straight to BunkerWeb.",
       "id": "dnsrecords-proxied",
       "label": "Behind the Cloudflare proxy",
       "regex": "^(yes|no)$",
@@ -32,6 +51,16 @@
       "regex": "^(preview|apply)$",
       "type": "select",
       "select": ["preview", "apply"]
+    },
+    "DNSRECORDS_ACCOUNT_NAME": {
+      "context": "global",
+      "default": "",
+      "help": "What the services call this account in DNSRECORDS_ACCOUNT: letters, digits, '.', '_' and '-', in upper or lower case. If empty, its provider (e.g. 'cloudflare').",
+      "id": "dnsrecords-account-name",
+      "label": "Account name",
+      "regex": "^([A-Za-z0-9._-]{1,64})?$",
+      "type": "text",
+      "multiple": "dnsrecords-account"
     },
     "DNSRECORDS_PROVIDER": {
       "context": "global",
