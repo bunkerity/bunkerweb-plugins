@@ -255,7 +255,7 @@
       "yes": "Hanya kunjungan yang lewat Cloudflare yang akan masuk, bahkan kunjungan Anda pun ditolak jika langsung ke server. Pastikan dulu layanan ini berstatus Proxied (awan oranye) di halaman DNS Cloudflare.",
       "detect": "BunkerWeb dalam mode deteksi untuk layanan ini: kunjungan ini hanya akan dicatat.",
       "paused": "Cloudflare dijeda untuk {{names}}: pengunjungnya langsung ke server Anda, dan semuanya akan ditolak.",
-      "outside": "Nama-nama ini tidak ada di domain Cloudflare Anda mana pun: {{names}}. Pengunjungnya langsung ke server Anda, dan semuanya akan ditolak.",
+      "outside": "Nama-nama ini tidak ada di domain Cloudflare mana pun yang bisa dibaca token: {{names}}. Jika pengunjungnya langsung ke server Anda, semuanya akan ditolak.",
       "unsure": "Halaman ini tidak bisa memastikan bahwa layanan ini lewat Cloudflare. Jika tidak, semua pengunjungnya akan ditolak."
     }
   },

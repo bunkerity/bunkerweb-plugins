@@ -255,7 +255,7 @@
       "yes": "Dann werden nur Besuche hereingelassen, die über Cloudflare gehen. Auch Ihre eigenen werden abgewiesen, wenn Sie direkt auf den Server gehen. Stellen Sie zuerst sicher, dass dieser Dienst auf der DNS-Seite von Cloudflare auf Proxied steht (orange Wolke).",
       "detect": "BunkerWeb ist für diesen Dienst im Erkennungsmodus: Diese Besuche werden nur vermerkt.",
       "paused": "Cloudflare ist für {{names}} pausiert: Die Besucher kommen direkt auf Ihren Server, und alle werden abgewiesen.",
-      "outside": "Diese Namen gehören zu keiner Ihrer Cloudflare-Domains: {{names}}. Ihre Besucher kommen direkt auf Ihren Server, und alle werden abgewiesen.",
+      "outside": "Diese Namen gehören zu keiner der Cloudflare-Domains, die das Token lesen kann: {{names}}. Falls ihre Besucher direkt auf Ihren Server kommen, werden alle abgewiesen.",
       "unsure": "Diese Seite kann nicht prüfen, ob dieser Dienst über Cloudflare läuft. Falls nicht, werden alle seine Besucher abgewiesen."
     }
   },

@@ -867,6 +867,22 @@ def test_a_list_is_proven_once_it_only_holds_bans(edge, job, pending, proven):
     assert bool(json.loads(job.cache.get_cache("edge_bans.json"))["accounts"]) is proven
 
 
+def test_a_list_is_no_longer_proven_while_it_holds_released_addresses(edge, job):
+    assert edge.run([b"bans_ip_1.1.1.1"], ["1.1.1.1"]) == 0
+    assert json.loads(job.cache.get_cache("edge_bans.json"))["accounts"]
+    edge.poll.return_value.status = "running"
+    assert edge.run([b"bans_ip_1.1.1.1"], ["1.1.1.1", "8.8.8.8"]) == 0
+    assert json.loads(job.cache.get_cache("edge_bans.json"))["accounts"] == {}
+
+
+@pytest.mark.parametrize("account, code", (("one", 0), ("two", 2)))
+def test_a_default_list_without_our_mark_is_only_ours_in_the_account_of_the_settings(accounts, account, code):
+    """Version 1.14 left no mark, but it knew no other account."""
+    accounts.lists["one"]["bunkerweb_bans"] = SimpleNamespace(id="bunkerweb_bans", kind="ip", name="bunkerweb_bans", description=None, ips=["8.8.8.8"])
+    assert accounts.run("1.1.1.1", CLOUDFLARE_ACCOUNT_ID=account) == code
+    assert accounts.held()["one"] == {"bunkerweb_bans": ["8.8.8.8"] if code else ["1.1.1.1"]}
+
+
 @pytest.mark.parametrize("code", (401, 403))
 @pytest.mark.parametrize("operation", ("list", "add", "remove"))
 def test_a_token_that_can_read_but_not_write_is_skipped(accounts, job, operation, code):

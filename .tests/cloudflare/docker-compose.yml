@@ -126,7 +126,7 @@ services:
 
   # Trusted client: source IP inside a real Cloudflare range.
   cf-client:
-    image: curlimages/curl:latest
+    image: curlimages/curl:8.24.0
     command: ["sleep", "infinity"]
     volumes:
       - client-certs:/certs:ro
@@ -136,7 +136,7 @@ services:
 
   # Untrusted client: source IP in TEST-NET-1, never a Cloudflare range.
   evil-client:
-    image: curlimages/curl:latest
+    image: curlimages/curl:8.24.0
     command: ["sleep", "infinity"]
     volumes:
       - client-certs:/certs:ro
@@ -146,7 +146,7 @@ services:
 
   # Untrusted until the downloaded list, the only one with its address, is applied.
   new-client:
-    image: curlimages/curl:latest
+    image: curlimages/curl:8.24.0
     command: ["sleep", "infinity"]
     networks:
       evil-net:
@@ -154,7 +154,7 @@ services:
 
   # Outside Cloudflare too, but www.example.com adds its address to the trusted ones.
   added-client:
-    image: curlimages/curl:latest
+    image: curlimages/curl:8.24.0
     command: ["sleep", "infinity"]
     volumes:
       - client-certs:/certs:ro

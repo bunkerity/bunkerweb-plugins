@@ -48,7 +48,7 @@ def zone_setting(client, zone_id, field):
 def snapshot(previous):
     api = CloudflareAPI()
     zones, by_service, retained = {}, {}, {}
-    missing_permissions, limited = set(), set()
+    missing_permissions, limited, tried = set(), set(), set()
     status = 0
 
     def missing(permission, what):
@@ -106,11 +106,15 @@ def snapshot(previous):
         entry["outside"] = sorted(set(names).difference(*matches.values()))
         entry["zones"] = sorted(matches)
         for zone_id in matches:
-            if zone_id in zones:
+            if (zone_id, token) in tried:
                 continue
+            tried.add((zone_id, token))
             name = visible[zone_id]
-            zone = {"name": name, "paused": zone_id in api.paused} | dict.fromkeys(FIELDS)
+            # The token of another service may have the permission that one lacked.
+            zone = zones.get(zone_id) or {"name": name, "paused": zone_id in api.paused} | dict.fromkeys(FIELDS)
             for field, (_, permission) in FIELDS.items():
+                if zone[field] is not None:
+                    continue
                 try:
                     zone[field] = zone_setting(api.client(token), zone_id, field)
                 except APIConnectionError:

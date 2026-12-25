@@ -885,13 +885,20 @@ def _translate(language):
 
 
 def pre_render(**kwargs):
-    if language := (kwargs.get("args") or {}).get("language"):
-        return _translate(language)
-    page = Page(kwargs.get("db"), kwargs.get("bw_instances_utils"))
-    ret = page.render()
-    if page.instances is None:
-        ret["error"] = "Could not retrieve the plugin status"
-    return ret
+    try:
+        if language := (kwargs.get("args") or {}).get("language"):
+            return _translate(language)
+        page = Page(kwargs.get("db"), kwargs.get("bw_instances_utils"))
+        ret = page.render()
+        if page.instances is None:
+            ret["error"] = "Could not retrieve the plugin status"
+        return ret
+    except Exception as e:
+        # Never the message itself, as above. Without data, the template says that the page is broken.
+        logger = getLogger("UI")
+        logger.debug("".join(format_tb(e.__traceback__)))
+        logger.error(f"Failed to build the Cloudflare page: {type(e).__name__}")
+        return {}
 
 
 def _save(db, service, choices, token):

@@ -266,9 +266,12 @@ class TestDownloadJob:
         assert not trusted_ca(rendered, job.cache)
         assert job.run(script) == 2
         assert not trusted_ca(rendered, job.cache)
+        # Nor is it once the configuration is rendered again: it doesn't pass for a CA cached by 1.14.
+        assert not trusted_ca(render_aop(new, job.cache), job.cache)
         job.pages["/new"] = (200, pem)
         assert job.run(script) == 1
         assert trusted_ca(rendered, job.cache) == cached
+        assert not trusted_ca(render_aop(first, job.cache), job.cache)
 
     def test_the_default_ca_never_waits_for_a_download(self, job, monkeypatch):
         from cloudflare_helpers import CF_AOP_CA_DEFAULT_URL as url

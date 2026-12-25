@@ -255,7 +255,7 @@
       "yes": "Só entrarão as visitas que passam pela Cloudflare. Nem as suas entram, se você for direto ao servidor. Antes, confirme que este serviço está Proxied (nuvem laranja) na página DNS da Cloudflare.",
       "detect": "O BunkerWeb está em modo de detecção neste serviço: estas visitas serão apenas registradas.",
       "paused": "A Cloudflare está pausada para {{names}}: os visitantes chegam direto ao seu servidor, e todos serão recusados.",
-      "outside": "Estes nomes não estão em nenhum dos seus domínios da Cloudflare: {{names}}. Os visitantes chegam direto ao seu servidor, e todos serão recusados.",
+      "outside": "Estes nomes não estão em nenhum dos domínios da Cloudflare que o token consegue ler: {{names}}. Se os visitantes chegam direto ao seu servidor, todos serão recusados.",
       "unsure": "Esta página não consegue verificar se este serviço passa pela Cloudflare. Se não passar, todos os visitantes serão recusados."
     }
   },

@@ -556,6 +556,23 @@ def test_a_rate_limit_ends_the_calls_of_its_token_only(waf):
     assert list(waf.rules) == ["three"]
 
 
+def test_a_name_whose_zone_is_no_longer_visible_stays_in_the_rule(waf):
+    """The token of the service lost one of its two zones, which that of another service still reads."""
+    waf.names["other"] = "example.org"
+    waf.tokens = {"own": ["zone", "other"], "wide": ["other"]}
+    settings = {"SERVER_NAME": f"{A} www.example.org", f"{A}_SERVER_NAME": f"{A} {A[0]}.example.org", f"{A}_CLOUDFLARE_API_TOKEN": "own"}
+    settings["www.example.org_CLOUDFLARE_API_TOKEN"] = "wide"
+    assert waf.run(**settings) == 0
+    placed = expression("a.example.org", "www.example.org")
+    assert waf.rules["other"][0].expression == placed
+    waf.tokens["own"] = ["zone"]
+    assert waf.run(**settings) == 0
+    assert waf.rules["other"][0].expression == placed
+    # Unlike one that the service gave up.
+    assert waf.run(**settings | {f"{A}_SERVER_NAME": A}) == 0
+    assert waf.rules["other"][0].expression == expression("www.example.org")
+
+
 def test_an_invalid_name_neither_stops_the_others_nor_lifts_their_protection(waf, caplog):
     services = {"SERVER_NAME": f"{A} {B}"}
     assert waf.run(**services) == 0

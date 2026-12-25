@@ -41,26 +41,30 @@ def found(call, *args, **kwargs):
 
 
 def wanted_zones():
-    """The token and the server names of each zone where a service wants the rule, then the names whose zone is unknown."""
-    zones, unknown = {}, set()
+    """The token and the server names of each zone where a service wants the rule, the names whose zone is unknown, and whether that is a failure."""
+    zones, unknown, failed = {}, set(), False
     wanted = ban_rule_services()
     if wanted and (getenv("USE_CLOUDFLARE_EDGE_BAN_SYNC", "no") != "yes" or getenv("USE_REDIS", "no") != "yes"):
         LOGGER.warning("The edge ban rule is not applied, it needs USE_CLOUDFLARE_EDGE_BAN_SYNC and USE_REDIS")
-        return zones, unknown
+        return zones, unknown, failed
     for service in wanted:
         token = ""
         try:
             token = service_token(service)
             if not token:
                 raise ValueError("Missing API token")
-            for zone_id, names in API.service_zones(service, token).items():
+            found_zones = API.service_zones(service, token)
+            for zone_id, names in found_zones.items():
                 zones.setdefault(zone_id, (token, set()))[1].update(names)
+            # No failure: they may well be outside of Cloudflare. If a rule has them, the token no longer reads their zone.
+            unknown.update(set(server_names(service)).difference(*found_zones.values()))
         except APIConnectionError:
             raise
         except InvalidName as error:
             LOGGER.error(f"Failed to read the names of {service} for the edge ban rule: {error}")
             # Those already in a rule stay in it.
             unknown.update(getenv(f"{service}_SERVER_NAME", getenv("SERVER_NAME", "")).lower().split())
+            failed = True
         except Exception as error:
             names = server_names(service)
             if token and (isinstance(error, ValueError) or getattr(error, "status_code", None) in (401, 403)):
@@ -70,7 +74,8 @@ def wanted_zones():
                     continue
             LOGGER.error(f"Failed to find the zone of {service} for the edge ban rule: {error_message(error, token)}")
             unknown.update(names)
-    return zones, unknown
+            failed = True
+    return zones, unknown, failed
 
 
 def zone_token(zone_id):
@@ -214,9 +219,9 @@ try:
     if not JOB.restore_ok:
         raise RuntimeError("Cannot manage the edge ban rules after a failed cache restore")
     PLACED = loads(JOB.get_cache(REGISTRY) or b"{}")
-    WANTED, UNKNOWN = wanted_zones()
+    WANTED, UNKNOWN, failed = wanted_zones()
     VERIFIED = loads(JOB.get_cache("edge_bans.json", job_name="cf-edge-ban-sync") or b"{}").get("accounts", {}) if WANTED else {}
-    status = 2 if UNKNOWN else 0
+    status = 2 if failed else 0
     limited = set()
 
     for zone_id in {**PLACED, **WANTED}:

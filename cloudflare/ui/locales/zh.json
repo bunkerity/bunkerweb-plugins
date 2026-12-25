@@ -255,7 +255,7 @@
       "yes": "只有经过 Cloudflare 的访问才能进入，您自己直接连服务器也不行。请先确认此服务在 Cloudflare 的 DNS 页面中为 Proxied（橙色云朵）。",
       "detect": "此服务的 BunkerWeb 处于检测模式：这些访问只会被记录。",
       "paused": "{{names}} 的 Cloudflare 已暂停：其访问者会直接连到您的服务器，他们将全部被拒绝。",
-      "outside": "这些名称不在您的任何 Cloudflare 域名中：{{names}}。其访问者会直接连到您的服务器，他们将全部被拒绝。",
+      "outside": "这些名称不在令牌可读取的任何 Cloudflare 域名中：{{names}}。如果其访问者直接连到您的服务器，他们将全部被拒绝。",
       "unsure": "本页面无法确认此服务是否经过 Cloudflare。如果没有经过，它的所有访问者都将被拒绝。"
     }
   },

@@ -53,14 +53,7 @@ try:
     if not JOB.restore_ok:
         raise RuntimeError("Cannot switch AOP authorities after a failed cache restore")
     url = getenv("CLOUDFLARE_AOP_CA_URL", CF_AOP_CA_DEFAULT_URL)
-    # Before replacing the PEM that the former one points to.
     selector = f"aop_ca-{sha256(url.encode()).hexdigest()}.conf"
-    for path in JOB.job_path.glob("aop_ca-*.conf"):
-        if path.name != selector and path.is_file():
-            removed, err = JOB.del_cache(path.name)
-            if not removed:
-                raise RuntimeError(f"Could not remove the previous AOP CA directive: {err}")
-
     selected = JOB.get_cache(selector)
     if selected == CACHED_CA and JOB.is_cached_file("aop_ca.pem", "week"):
         LOGGER.info("Cloudflare Authenticated Origin Pull CA is already in cache, skipping download...")
@@ -98,6 +91,14 @@ try:
     if selected == CACHED_CA and new_hash == JOB.cache_hash("aop_ca.pem"):
         LOGGER.info("AOP CA is identical to the cached one, reload is not needed")
         sys_exit(0)
+
+    # Only once its replacement is there: without any selector, the PEM left would pass for one of 1.14, which is trusted.
+    # The PEM goes first, for the same reason.
+    if former := [path.name for path in JOB.job_path.glob("aop_ca-*.conf") if path.name != selector and path.is_file()]:
+        for name in ("aop_ca.pem", *former):
+            removed, err = JOB.del_cache(name)
+            if not removed:
+                raise RuntimeError(f"Could not remove the previous AOP CA: {err}")
 
     cached, err = JOB.cache_file("aop_ca.pem", content, checksum=new_hash)
     if not cached:

@@ -181,10 +181,10 @@ def lists_api(body, *route):
     dates = {"created_on": _NOW.isoformat(), "modified_on": _NOW.isoformat()}
     match route:
         case ("GET",):
-            return [{"id": list_id, "name": entry["name"], "kind": "ip"} | dates for list_id, entry in _lists.items()]
+            return [{"id": list_id, "name": entry["name"], "kind": "ip", "description": entry["description"]} | dates for list_id, entry in _lists.items()]
         case ("POST",):
             list_id = f"list-{next(_ids)}"
-            _lists[list_id] = {"name": body["name"], "items": {}}
+            _lists[list_id] = {"name": body["name"], "description": body.get("description"), "items": {}}
             return {"id": list_id} | body | dates
         case "GET", "bulk_operations", operation:
             return {"id": operation, "status": "completed", "completed": _NOW.isoformat()}

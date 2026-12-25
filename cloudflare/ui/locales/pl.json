@@ -255,7 +255,7 @@
       "yes": "Wejdą tylko wizyty przechodzące przez Cloudflare. Nawet Twoje zostaną odrzucone, jeśli połączysz się prosto z serwerem. Najpierw upewnij się, że na stronie DNS w Cloudflare ta usługa ma stan Proxied (pomarańczowa chmurka).",
       "detect": "Dla tej usługi BunkerWeb działa w trybie wykrywania: te wizyty będą tylko odnotowywane.",
       "paused": "Cloudflare jest wstrzymany dla {{names}}: odwiedzający trafiają prosto na Twój serwer i wszyscy zostaną odrzuceni.",
-      "outside": "Te nazwy nie należą do żadnej z Twoich domen w Cloudflare: {{names}}. Ich odwiedzający trafiają prosto na Twój serwer i wszyscy zostaną odrzuceni.",
+      "outside": "Te nazwy nie należą do żadnej z domen w Cloudflare, które token może odczytać: {{names}}. Jeśli ich odwiedzający trafiają prosto na Twój serwer, wszyscy zostaną odrzuceni.",
       "unsure": "Ta strona nie może sprawdzić, czy ta usługa przechodzi przez Cloudflare. Jeśli nie, wszyscy jej odwiedzający zostaną odrzuceni."
     }
   },

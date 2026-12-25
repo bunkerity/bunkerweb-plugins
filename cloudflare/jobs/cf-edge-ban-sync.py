@@ -113,8 +113,9 @@ def sync_account(account_id, tokens):
     current = next((entry for entry in existing if entry.name == list_name and entry.kind == "ip"), None)
     if not current or current.id != verified.get(account_id, {}).get("id"):
         verified.pop(account_id, None)
-    # Earlier versions left no description, but nobody else would have picked their default name.
-    if current and list_name != DEFAULT_LIST and MARKER not in (getattr(current, "description", None) or ""):
+    # Earlier versions left no description, but they only knew the account of the settings and their default name.
+    legacy = list_name == DEFAULT_LIST and account_id == getenv("CLOUDFLARE_ACCOUNT_ID", "")
+    if current and not legacy and MARKER not in (getattr(current, "description", None) or ""):
         verified.pop(account_id, None)
         raise ValueError(
             f"the list {list_name} was not created by this plugin, which would remove its addresses. "
@@ -139,6 +140,7 @@ def sync_account(account_id, tokens):
     # Free capacity first. Cloudflare allows only one pending operation per account.
     done = True
     if obsolete:
+        verified.pop(account_id, None)
         operation = request(lambda api: api.items.delete(list_id=list_id, account_id=account_id, items=obsolete))
         done = completed(lists, account_id, operation.operation_id)
     # From here on it only holds bans: the rule may use it while Cloudflare adds the others.

@@ -255,7 +255,7 @@
       "yes": "Yalnızca Cloudflare üzerinden gelen ziyaretler içeri girecek; doğrudan sunucuya giderseniz sizinkiler bile reddedilecek. Önce Cloudflare'in DNS sayfasında bu servisin Proxied (turuncu bulut) olduğundan emin olun.",
       "detect": "BunkerWeb bu servis için tespit modunda: bu ziyaretler yalnızca not edilecek.",
       "paused": "Cloudflare şu adlar için duraklatılmış: {{names}}. Ziyaretçileri doğrudan sunucunuza geliyor ve hepsi reddedilecek.",
-      "outside": "Bu adlar Cloudflare alan adlarınızın hiçbirinde değil: {{names}}. Ziyaretçileri doğrudan sunucunuza geliyor ve hepsi reddedilecek.",
+      "outside": "Bu adlar, token'ın okuyabildiği Cloudflare alan adlarının hiçbirinde değil: {{names}}. Ziyaretçileri doğrudan sunucunuza geliyorsa hepsi reddedilecek.",
       "unsure": "Bu sayfa, bu servisin Cloudflare üzerinden geçtiğini kontrol edemiyor. Geçmiyorsa tüm ziyaretçileri reddedilecek."
     }
   },

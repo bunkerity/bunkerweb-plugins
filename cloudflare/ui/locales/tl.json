@@ -255,7 +255,7 @@
       "yes": "Ang mga pagbisitang dumadaan sa Cloudflare lang ang makakapasok, at pati ikaw ay hindi makakapasok kung direkta ka sa server. Tiyakin muna na Proxied (orange na ulap) ang serbisyong ito sa pahinang DNS ng Cloudflare.",
       "detect": "Nasa detection mode ang BunkerWeb para sa serbisyong ito: itatala lang ang mga pagbisitang ito.",
       "paused": "Naka-pause ang Cloudflare para sa {{names}}: direktang pumupunta sa iyong server ang mga bisita nito, at tatanggihan silang lahat.",
-      "outside": "Wala sa alinman sa iyong mga Cloudflare domain ang mga pangalang ito: {{names}}. Direktang pumupunta sa iyong server ang mga bisita nila, at tatanggihan silang lahat.",
+      "outside": "Wala ang mga pangalang ito sa alinmang Cloudflare domain na nababasa ng token: {{names}}. Kung direktang pumupunta sa iyong server ang mga bisita nila, tatanggihan silang lahat.",
       "unsure": "Hindi matiyak ng pahinang ito na dumadaan sa Cloudflare ang serbisyong ito. Kung hindi, tatanggihan ang lahat ng bisita nito."
     }
   },

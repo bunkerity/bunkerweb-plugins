@@ -16,6 +16,7 @@ sys.path[:0] = [f"/usr/share/bunkerweb/{path}" for path in ("scheduler", "deps/p
 from API import API
 from Database import Database
 from JobScheduler import JobScheduler
+from schedule import default_scheduler
 from jobs import Job
 from logger import getLogger
 
@@ -43,11 +44,13 @@ apis = [] if args.offline else [API.from_instance(instance) for instance in db.g
 runner = JobScheduler(logger, db=db, apis=apis, generate_configs=lambda: renders.append(1) or True)
 runner.env = db.get_config()
 runner.setup()
-for job in list(runner.scheduler.jobs):
+# BunkerWeb 1.6.17 has no scheduler of its own.
+scheduler = getattr(runner, "scheduler", default_scheduler)
+for job in list(scheduler.jobs):
     if job.unit == args.unit and "cloudflare" in job.job_func.args:
         job.next_run = datetime.now()
     else:
-        runner.scheduler.cancel_job(job)
+        scheduler.cancel_job(job)
 success = runner.run_pending()
 if renders:
     sys.exit(f"the configuration was rendered {len(renders)} time(s)")

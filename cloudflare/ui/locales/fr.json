@@ -255,7 +255,7 @@
       "yes": "Seules les visites qui passent par Cloudflare entreront : les vôtres aussi seront refusées si vous allez directement sur le serveur. Vérifiez d’abord que ce service est en Proxied (nuage orange) dans la page DNS de Cloudflare.",
       "detect": "BunkerWeb est en mode détection pour ce service : ces visites seront seulement notées.",
       "paused": "Cloudflare est en pause pour {{names}} : ses visiteurs arrivent directement sur votre serveur, et ils seront tous refusés.",
-      "outside": "Ces noms ne font partie d’aucun de vos domaines Cloudflare : {{names}}. Leurs visiteurs arrivent directement sur votre serveur, et ils seront tous refusés.",
+      "outside": "Ces noms ne font partie d’aucun des domaines Cloudflare que le jeton peut lire : {{names}}. Si leurs visiteurs arrivent directement sur votre serveur, ils seront tous refusés.",
       "unsure": "Cette page ne peut pas vérifier que ce service passe par Cloudflare. Si ce n’est pas le cas, tous ses visiteurs seront refusés."
     }
   },

@@ -17,7 +17,7 @@ from subprocess import run
 from sys import modules
 from threading import Barrier
 from types import SimpleNamespace
-from unittest.mock import ANY
+from unittest.mock import ANY, Mock
 
 import pytest
 from cryptography import x509
@@ -1752,6 +1752,14 @@ def test_a_page_without_data_is_an_error_and_not_good_news(pre_render):
     assert ENGLISH["broken"] in html
     assert "cloudflare_page" not in html
     assert "hunter2" not in html
+
+
+@pytest.mark.parametrize("broken, args", (("Page", {}), ("_translate", {"language": "fr"})))
+def test_an_unexpected_error_never_reaches_the_ui(monkeypatch, caplog, broken, args):
+    monkeypatch.setattr(actions, broken, Mock(side_effect=ValueError("hunter2")))
+    assert actions.pre_render(args=args) == {}
+    assert "ValueError" in caplog.text and "hunter2" not in caplog.text
+    assert ENGLISH["broken"] in render({"status": "ok", "code": 200, "data": {}})
 
 
 def translated(html):

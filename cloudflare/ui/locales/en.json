@@ -255,7 +255,7 @@
       "yes": "Only the visits that go through Cloudflare will get in, not even yours if you go straight to the server. First make sure that this service is Proxied (orange cloud) in the DNS page of Cloudflare.",
       "detect": "BunkerWeb is in detection mode for this service: these visits will only be noted.",
       "paused": "Cloudflare is paused for {{names}}: its visitors come straight to your server, and all of them will be refused.",
-      "outside": "These names are in none of your Cloudflare domains: {{names}}. Their visitors come straight to your server, and all of them will be refused.",
+      "outside": "These names are in none of the Cloudflare domains that the token can read: {{names}}. If their visitors come straight to your server, all of them will be refused.",
       "unsure": "This page cannot check that this service goes through Cloudflare. If it does not, all its visitors will be refused."
     }
   },

@@ -172,6 +172,20 @@ def test_missing_permission_is_optional_and_logged_once_per_run(job, caplog, fie
             assert {field: zone[field] for field in FIELDS} == HEALTHY | dict.fromkeys(fields)
 
 
+def test_the_token_of_another_service_reads_what_one_may_not(job):
+    tokens = {"narrow": Mock(), "wide": Mock()}
+    for client in tokens.values():
+        client.zones.list.return_value = job.client.zones.list.return_value
+    serve(tokens["narrow"], aop=APIError(403, "denied"))
+    serve(tokens["wide"], aop=True)
+    job.factory.side_effect = lambda *, api_token, **_: tokens[api_token]
+    settings = {"MULTISITE": "yes", "SERVER_NAME": f"{SERVICE} www.example.com", f"{SERVICE}_CLOUDFLARE_API_TOKEN": "narrow"}
+    assert job.run(SCRIPT, **settings, **{"www.example.com_CLOUDFLARE_API_TOKEN": "wide"}) == 0
+    assert job.status()["zones"]["zone"] == {"name": "example.com", "paused": False} | HEALTHY | {"aop": True}
+    # Only what was missing.
+    tokens["wide"].zones.settings.get.assert_not_called()
+
+
 @pytest.mark.parametrize("field", FIELDS)
 @pytest.mark.parametrize("failure", [APIError(500, "raw body dummy-token"), "raw body dummy-token", None])
 def test_failed_setting_does_not_hide_the_other_settings_or_next_zone(job, caplog, field, failure):
