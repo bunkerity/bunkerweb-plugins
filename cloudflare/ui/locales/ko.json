@@ -341,6 +341,7 @@
     "aop": "Cloudflare의 인증서가 없는 방문",
     "denied": "차단됨",
     "noted": "통과됨",
+    "before": "차단을 켜기 전에 통과됨",
     "count": "방문: {{number}}",
     "last": "마지막 방문: {{date}}",
     "addresses": "접속한 곳",

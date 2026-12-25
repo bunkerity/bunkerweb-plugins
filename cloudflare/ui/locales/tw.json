@@ -341,6 +341,7 @@
     "aop": "沒有 Cloudflare 憑證的造訪",
     "denied": "已封鎖",
     "noted": "已放行",
+    "before": "在開啟封鎖之前已放行",
     "count": "造訪次數：{{number}}",
     "last": "最近一次：{{date}}",
     "addresses": "來源位址",

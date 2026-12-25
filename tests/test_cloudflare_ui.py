@@ -1617,3 +1617,20 @@ def test_missing_rows_are_explained(sources):
 
     healthy = Sources()
     assert "visits.none" in translated(show(healthy))
+
+
+@pytest.mark.parametrize(
+    "let_in, blocked, result",
+    [
+        ([9, 8], [5, 1], "visits.before"),
+        # An instance still lets some in.
+        ([9, 3], [5, 1], "visits.noted"),
+        ([9, 8], [], "visits.noted"),
+    ],
+)
+def test_the_visits_let_in_are_only_said_to_be_from_before_the_blocking_when_they_all_are(sources, let_in, blocked, result):
+    sources.metrics = {"table_failed_cloudflare_aop": [failure(m, denied=False) for m in let_in] + [failure(m) for m in blocked]}
+    # The other check of the same service proves nothing.
+    sources.metrics["table_failed_cloudflare_trust"] = [failure(7)]
+    (noted,) = (visit for visit in page(sources)["list_visits"] if not visit["denied"])
+    assert noted["result"]["key"] == result

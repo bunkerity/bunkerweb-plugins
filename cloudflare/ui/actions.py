@@ -10,6 +10,7 @@ from heapq import nlargest
 from itertools import starmap
 from json import loads
 from logging import getLogger
+from math import inf
 from pathlib import Path
 from re import search
 from traceback import format_tb
@@ -233,12 +234,15 @@ def _metrics(metrics, up):
             if not f"{table}_".startswith(f"table_failed_cloudflare_{check}_"):
                 continue
             for row in rows:
-                group = groups.setdefault((str(row["server_name"]), check, bool(row["denied"])), {"last": 0, "reason": "", "addresses": {}})
+                group = groups.setdefault((str(row["server_name"]), check, bool(row["denied"])), {"first": inf, "last": 0, "reason": "", "addresses": {}})
                 seen = float(row["date"])
+                group["first"] = min(group["first"], seen)
                 if seen >= group["last"]:
                     group |= {"last": seen, "reason": str(row["reason"])}
                 count, last = group["addresses"].get(ip := str(row["ip"]), (0, 0))
                 group["addresses"][ip] = (count + 1, max(last, seen))
+    # Let in, then blocked: said only when no visit came in since the first one blocked, as an instance may still let some in.
+    before = {key for key, group in groups.items() if not key[2] and group["last"] < groups.get((*key[:2], True), {"first": 0})["first"]}
     listed = {
         (key, ip)
         for check in CHECKS
@@ -253,7 +257,7 @@ def _metrics(metrics, up):
                 "check": check,
                 "what": _say(f"visits.{check}"),
                 "denied": denied,
-                "result": _say("visits.denied" if denied else "visits.noted"),
+                "result": _say("visits.denied" if denied else "visits.before" if (service, check, denied) in before else "visits.noted"),
                 "count": _say("visits.count", number=sum(count for count, _ in group["addresses"].values())),
                 "last": _say("visits.last", date=_date(group["last"])),
                 "reason": group["reason"],

@@ -385,7 +385,7 @@ In BunkerWeb's web UI, open `Cloudflare` under `Plugins Pages` in the menu. The 
 - **Whether something is wrong**, in one sentence, then a few figures.
 - **[What to fix](#to-fix)**, from the most urgent, with the services or domains concerned and what to do. The exact names of the settings, permissions and jobs are under `Technical details`.
 - **Your services**, each with who gets in: `Cloudflare only`, `Watched, not blocked` or `Open to direct visits`. Open one to see its details and to [change it](#changing-a-service-from-the-page).
-- **Suspicious visits**: those that failed a check, by service, with the addresses that they come from and whether they were `Blocked` or `Let in`. [Authenticated Origin Pulls](#authenticated-origin-pulls) explains how to read them before you require the certificate.
+- **Suspicious visits**: those that failed a check, by service, with the addresses that they come from and whether they were `Blocked` or `Let in`. `Let in before blocking was turned on` means that none came in since the first one blocked. [Authenticated Origin Pulls](#authenticated-origin-pulls) explains how to read them before you require the certificate.
 - **Addresses banned at Cloudflare**, if you [sync your bans](#edge-bans): each address with the reason, the service, and when its ban started and ends. The `Bans` page of the web UI lifts them.
 
 The search field acts on the services, the visits and the banned addresses. Opening the page never calls Cloudflare.

@@ -341,6 +341,7 @@
     "aop": "Kunjungan tanpa sertifikat Cloudflare",
     "denied": "Diblokir",
     "noted": "Dibiarkan masuk",
+    "before": "Dibiarkan masuk sebelum pemblokiran diaktifkan",
     "count": "Kunjungan: {{number}}",
     "last": "Terakhir: {{date}}",
     "addresses": "Asal kunjungan",

@@ -341,6 +341,7 @@
     "aop": "Cloudflare の証明書がないアクセス",
     "denied": "ブロック",
     "noted": "通過",
+    "before": "ブロックを有効にする前に通過",
     "count": "アクセス数：{{number}}",
     "last": "最新：{{date}}",
     "addresses": "アクセス元",

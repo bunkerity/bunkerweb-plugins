@@ -341,6 +341,7 @@
     "aop": "没有 Cloudflare 证书的访问",
     "denied": "已阻止",
     "noted": "已放行",
+    "before": "在开启阻止之前已放行",
     "count": "访问次数：{{number}}",
     "last": "最近一次：{{date}}",
     "addresses": "来源地址",

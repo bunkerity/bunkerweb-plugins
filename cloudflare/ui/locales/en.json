@@ -331,7 +331,7 @@
   },
   "visits": {
     "heading": "Suspicious visits",
-    "text": "They did not go through Cloudflare, or came without its certificate. BunkerWeb only keeps the most recent ones.",
+    "text": "These visits did not go through Cloudflare, or came without its certificate. Only the most recent ones are kept.",
     "limits": "Not counted here: TCP and UDP services, whose blocked visits are only in the logs, and services whose metrics are turned off.",
     "none": "No suspicious visit recently.",
     "unknown": "Unknown: no instance gave its figures.",
@@ -341,6 +341,7 @@
     "aop": "Visits without Cloudflare's certificate",
     "denied": "Blocked",
     "noted": "Let in",
+    "before": "Let in before blocking was turned on",
     "count": "Visits: {{number}}",
     "last": "Last one: {{date}}",
     "addresses": "Where they come from",

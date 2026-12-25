@@ -331,7 +331,7 @@
   },
   "visits": {
     "heading": "Visites suspectes",
-    "text": "Elles ne sont pas passées par Cloudflare, ou sont arrivées sans son certificat. BunkerWeb ne garde que les plus récentes.",
+    "text": "Ces visites ne sont pas passées par Cloudflare, ou sont arrivées sans son certificat. BunkerWeb ne garde que les plus récentes.",
     "limits": "Non comptés ici : les services TCP et UDP, dont les visites bloquées ne sont que dans les journaux, et les services dont les métriques sont désactivées.",
     "none": "Aucune visite suspecte récemment.",
     "unknown": "Inconnu : aucune instance n’a donné ses chiffres.",
@@ -341,6 +341,7 @@
     "aop": "Visites sans le certificat de Cloudflare",
     "denied": "Bloquées",
     "noted": "Laissées entrer",
+    "before": "Laissées entrer avant l’activation du blocage",
     "count": "Visites : {{number}}",
     "last": "Dernière : {{date}}",
     "addresses": "D’où elles viennent",

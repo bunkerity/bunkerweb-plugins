@@ -194,6 +194,9 @@ service.controls[kind] %} {% set locked = field.locked or not editable %}
   .cloudflare-prose {
     max-width: 72ch;
   }
+  .cloudflare p.cloudflare-wide {
+    max-width: none;
+  }
   /* .border-top keeps its light colour on the dark theme. */
   .cloudflare-entry {
     border-top: 1px solid var(--bs-border-color);
@@ -453,7 +456,7 @@ service.controls[kind] %} {% set locked = field.locked or not editable %}
       {{ tr("visits.heading") }}
     </h5>
     {% if data.list_visits %}
-    <p>{{ tr("visits.text") }}</p>
+    <p class="cloudflare-wide">{{ tr("visits.text") }}</p>
     {% endif %} {% for visit in data.list_visits %}
     <details
       class="cloudflare-entry cloudflare-line py-3"

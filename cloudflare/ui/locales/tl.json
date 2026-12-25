@@ -331,7 +331,7 @@
   },
   "visits": {
     "heading": "Mga kahina-hinalang pagbisita",
-    "text": "Hindi sila dumaan sa Cloudflare, o dumating nang wala ang certificate nito. Ang pinakabago lang ang itinatago ng BunkerWeb.",
+    "text": "Hindi dumaan ang mga pagbisitang ito sa Cloudflare, o dumating nang wala ang certificate nito. Ang pinakabago lang ang itinatago ng BunkerWeb.",
     "limits": "Hindi binibilang dito: mga serbisyong TCP at UDP, na sa mga log lang makikita ang mga na-block na pagbisita, at mga serbisyong naka-off ang metrics.",
     "none": "Walang kahina-hinalang pagbisita kamakailan.",
     "unknown": "Hindi alam: walang instance na nagbigay ng mga numero nito.",
@@ -341,6 +341,7 @@
     "aop": "Mga pagbisitang walang certificate ng Cloudflare",
     "denied": "Na-block",
     "noted": "Pinapasok",
+    "before": "Pinapasok bago na-on ang pag-block",
     "count": "Mga pagbisita: {{number}}",
     "last": "Huli: {{date}}",
     "addresses": "Saan sila galing",

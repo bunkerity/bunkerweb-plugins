@@ -331,7 +331,7 @@
   },
   "visits": {
     "heading": "Şüpheli ziyaretler",
-    "text": "Cloudflare'den geçmediler veya onun sertifikası olmadan geldiler. BunkerWeb yalnızca en yenilerini saklar.",
+    "text": "Bu ziyaretler Cloudflare'den geçmedi veya onun sertifikası olmadan geldi. BunkerWeb yalnızca en yenilerini saklar.",
     "limits": "Burada sayılmayanlar: engellenen ziyaretleri yalnızca kayıtlarda görünen TCP ve UDP servisleri ile metrikleri kapalı olan servisler.",
     "none": "Son zamanlarda şüpheli ziyaret yok.",
     "unknown": "Bilinmiyor: hiçbir instance rakamlarını vermedi.",
@@ -341,6 +341,7 @@
     "aop": "Cloudflare sertifikası olmayan ziyaretler",
     "denied": "Engellendi",
     "noted": "İçeri alındı",
+    "before": "Engelleme açılmadan önce içeri alındı",
     "count": "Ziyaretler: {{number}}",
     "last": "Sonuncusu: {{date}}",
     "addresses": "Nereden geliyorlar",
