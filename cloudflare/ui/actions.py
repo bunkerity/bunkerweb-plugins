@@ -11,6 +11,7 @@ from itertools import starmap
 from json import loads
 from logging import getLogger
 from math import inf
+from operator import itemgetter
 from pathlib import Path
 from re import search
 from traceback import format_tb
@@ -227,7 +228,7 @@ def _instances(utils):
 
 
 def _metrics(metrics, up):
-    """The counter of each check, and the failures that the instances kept: by service, check and result, with their most recent addresses."""
+    """The counter of each check, and the failures that the instances kept: by service and check, with their results and most recent addresses."""
     if not metrics and not up:
         # No failure and no instance to ask look the same.
         return None
@@ -253,27 +254,38 @@ def _metrics(metrics, up):
             LISTED, ((last, key, ip) for key, group in groups.items() if key[1] == check for ip, (_, last) in group["addresses"].items())
         )
     }
-    return {check: int(metrics.get(f"counter_failed_cloudflare_{check}", 0)) for check in CHECKS} | {
-        "groups": [
+    visits = {}
+    # The most recent first: it gives its date and its message to the whole entry.
+    for key, group in sorted(groups.items(), key=lambda item: item[1]["last"], reverse=True):
+        service, check, denied = key
+        visit = visits.setdefault(
+            (service, check),
             {
                 "service": _say("visits.default_server") if service == "_" else service,
                 "check": check,
                 "what": _say(f"visits.{check}"),
-                "denied": denied,
-                "result": _say("visits.denied" if denied else "visits.before" if (service, check, denied) in before else "visits.noted"),
-                "count": _say("visits.count", number=sum(count for count, _ in group["addresses"].values())),
+                "results": [],
                 "last": _say("visits.last", date=_date(group["last"])),
                 "reason": group["reason"],
-                "addresses": [
-                    {"ip": ip, "count": _say("visits.count", number=count), "last": _say("visits.last", date=_date(last))}
-                    for ip, (count, last) in sorted(group["addresses"].items(), key=lambda item: item[1][1], reverse=True)
-                    if ((service, check, denied), ip) in listed
-                ],
-                "partial": sum(((service, check, denied), ip) not in listed for ip in group["addresses"]),
-            }
-            for (service, check, denied), group in sorted(groups.items(), key=lambda item: item[1]["last"], reverse=True)
+                "addresses": [],
+                "partial": 0,
+            },
+        )
+        result = {"denied": denied, "text": _say("visits.denied" if denied else "visits.before" if key in before else "visits.noted")}
+        visit["results"].append(result | {"number": sum(count for count, _ in group["addresses"].values())})
+        for ip, (count, last) in group["addresses"].items():
+            if (key, ip) in listed:
+                visit["addresses"].append({"ip": ip, "number": count, "seen": last, "result": result})
+            else:
+                visit["partial"] += 1
+    for visit in visits.values():
+        visit["count"] = _say("visits.count", number=sum(result["number"] for result in visit["results"]))
+        visit["addresses"] = [
+            {"ip": address["ip"], "count": _say("visits.count", number=address["number"]), "last": _say("visits.last", date=_date(address["seen"]))}
+            | {"result": address["result"]}
+            for address in sorted(visit["addresses"], key=itemgetter("seen"), reverse=True)
         ]
-    }
+    return {check: int(metrics.get(f"counter_failed_cloudflare_{check}", 0)) for check in CHECKS} | {"groups": list(visits.values())}
 
 
 def _date(timestamp):
@@ -586,7 +598,8 @@ class Page:
             return "unpresented", True, {"names": ", ".join(absent)}
         watched = settings["CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS"] == "yes" and settings["CLOUDFLARE_AOP_MODE"] == "log"
         groups = (self.metrics or {}).get("groups", ())
-        noted = sum(group["count"]["params"]["number"] for group in groups if (group["service"], group["check"], group["denied"]) == (name, "aop", False))
+        results = [result for group in groups if (group["service"], group["check"]) == (name, "aop") for result in group["results"]]
+        noted = sum(result["number"] for result in results if not result["denied"])
         if watched and noted:
             return "noted", True, {"number": noted}
         # Whether each zone presents a certificate that the service accepts.

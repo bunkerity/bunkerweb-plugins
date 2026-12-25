@@ -490,8 +490,10 @@ service.controls[kind] %} {% set locked = field.locked or not editable %}
           say(visit.what) }}</span
         >
         <span class="cloudflare-side"
-          >{{ icon("closed" if visit.denied else "watch") }} {{
-          say(visit.result) }}</span
+          >{% for result in visit.results %}{{ icon("closed" if result.denied
+          else "watch") }} {{ say(result.text) }}{% if visit.results|length > 1
+          %} ({{ result.number }}){% endif %}{% if not loop.last %}<br />{%
+          endif %}{% endfor %}</span
         >
         <span class="cloudflare-side"
           >{{ say(visit.count) }}<br /><small
@@ -499,13 +501,20 @@ service.controls[kind] %} {% set locked = field.locked or not editable %}
           ></span
         >
       </summary>
+      {% if visit.check == "aop" %}
+      <p class="mt-3 mb-0">{{ tr("visits.why") }}</p>
+      {% endif %}
       <p class="mt-3 mb-1 fw-semibold">{{ tr("visits.addresses") }}</p>
       <ul class="list-unstyled cloudflare-addresses mb-2" tabindex="0">
         {% for address in visit.addresses %}
         <li class="d-flex flex-wrap column-gap-4">
           <span class="cloudflare-address text-break">{{ address.ip }}</span
           ><span>{{ say(address.count) }}</span
-          ><span>{{ say(address.last) }}</span>
+          ><span>{{ say(address.last) }}</span>{% if visit.results|length > 1
+          %}<span
+            >{{ icon("closed" if address.result.denied else "watch") }} {{
+            say(address.result.text) }}</span
+          >{% endif %}
         </li>
         {% endfor %}
       </ul>

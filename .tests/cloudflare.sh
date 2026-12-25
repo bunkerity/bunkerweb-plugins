@@ -309,8 +309,8 @@ expect_status "the page shows them, with the expiry date of the served certifica
 	"www.example.com | fix | example.com | Encrypted, not verified | Valid until $end | Checked, but nothing is blocked | Blocked | No" \
 	"tcp.example.com | closed | example.com | Web services only | Valid until $end | Web services only | Blocked | Web services only" \
 	"www.example.org | closed | example.org | Encrypted and verified | Valid until $end | Checked, but nothing is blocked | Blocked | No" \
-	"aop.example.com | 173.245.48.2 | Visits without Cloudflare's certificate | Blocked" \
-	"www.example.com | 173.245.48.2 | Visits without Cloudflare's certificate | Let in" \
+	"aop.example.com | 173.245.48.2 | Visits with no proof that they came from Cloudflare | Blocked" \
+	"www.example.com | 173.245.48.2 | Visits with no proof that they came from Cloudflare | Let in" \
 	"www.example.com | 192.0.2.10 | Direct visits, without Cloudflare | Blocked"
 expect_status "it does not change the settings that come from the environment" save locked
 # The mock CA is not the one of Cloudflare, so the page can't judge the client certificates.

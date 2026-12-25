@@ -70,7 +70,7 @@ def page():
     for service in data["list_services"]:
         yield " | ".join([service["name"], service["state"], *(text(service["cells"][kind]["text"]) for kind in KINDS)])
     yield from sorted(
-        f"{visit['service']} | {address['ip']} | {text(visit['what'])} | {text(visit['result'])}"
+        f"{visit['service']} | {address['ip']} | {text(visit['what'])} | {text(address['result']['text'])}"
         for visit in data["list_visits"]
         for address in visit["addresses"]
     )

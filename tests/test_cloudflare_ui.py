@@ -1141,7 +1141,12 @@ def test_the_instances_are_asked_at_the_same_time(sources):
 
 def visits(sources):
     return [
-        (key(visit["service"]), visit["check"], visit["denied"], [(address["ip"], address["count"]["params"]["number"]) for address in visit["addresses"]])
+        (
+            key(visit["service"]),
+            visit["check"],
+            [(result["denied"], result["number"]) for result in visit["results"]],
+            [(address["ip"], address["count"]["params"]["number"], address["result"]["denied"]) for address in visit["addresses"]],
+        )
         for visit in page(sources)["list_visits"]
     ]
 
@@ -1155,9 +1160,9 @@ def test_visits_are_grouped_from_the_most_recent(sources):
     }
 
     assert visits(sources) == [
-        (WWW, "aop", False, [("2001:db8::1", 1)]),
-        (WWW, "trust", True, [("203.0.113.9", 1), ("203.0.113.7", 2)]),
-        ("visits.default_server", "aop", True, [("203.0.113.7", 1)]),
+        (WWW, "aop", [(False, 1)], [("2001:db8::1", 1, False)]),
+        (WWW, "trust", [(True, 3)], [("203.0.113.9", 1, True), ("203.0.113.7", 2, True)]),
+        ("visits.default_server", "aop", [(True, 1)], [("203.0.113.7", 1, True)]),
     ]
     trust = page(sources)["list_visits"][1]
     assert trust["reason"] == "the last one"
@@ -1167,11 +1172,27 @@ def test_visits_are_grouped_from_the_most_recent(sources):
     assert (trust["zones"], trust["state"]) == (["example.com"], "closed")
 
 
+def test_a_service_has_one_entry_for_each_check_whatever_became_of_its_visits(sources):
+    sources.metrics["table_failed_cloudflare_aop"] = [
+        failure(9, ip="203.0.113.9", denied=False, reason="log mode"),
+        failure(8, denied=False, reason="log mode"),
+        failure(2, reason="enforced"),
+        failure(1, reason="enforced"),
+    ]
+
+    # An address may have both results.
+    assert visits(sources) == [(WWW, "aop", [(True, 2), (False, 2)], [("203.0.113.7", 2, True), ("203.0.113.7", 1, False), ("203.0.113.9", 1, False)])]
+    (visit,) = page(sources)["list_visits"]
+    assert (visit["reason"], visit["count"]["params"]) == ("enforced", {"number": 4})
+    shown = Html(show(sources)).find("details", class_="cloudflare-line")
+    assert sum("203.0.113.7" in element[1]["data-text"] for element in shown) == 1
+
+
 def test_redis_is_not_added_to_the_instances(sources):
     # Two of them are equal: requests may come at the same time.
     sources.metrics["table_failed_cloudflare_trust"] = [failure(30), failure(30), failure(31)]
     assert facts(sources)["visits.trust"] == 3
-    assert visits(sources) == [(WWW, "trust", True, [("203.0.113.7", 3)])]
+    assert visits(sources) == [(WWW, "trust", [(True, 3)], [("203.0.113.7", 3, True)])]
 
 
 def test_only_the_most_recent_addresses_of_each_check_are_listed(sources):
@@ -1664,5 +1685,5 @@ def test_the_visits_let_in_are_only_said_to_be_from_before_the_blocking_when_the
     sources.metrics = {"table_failed_cloudflare_aop": [failure(m, denied=False) for m in let_in] + [failure(m) for m in blocked]}
     # The other check of the same service proves nothing.
     sources.metrics["table_failed_cloudflare_trust"] = [failure(7)]
-    (noted,) = (visit for visit in page(sources)["list_visits"] if not visit["denied"])
-    assert noted["result"]["key"] == result
+    (noted,) = (entry for visit in page(sources)["list_visits"] for entry in visit["results"] if not entry["denied"])
+    assert noted["text"]["key"] == result
