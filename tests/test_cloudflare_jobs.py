@@ -467,8 +467,11 @@ def edge(job, monkeypatch):
 
     monkeypatch.setattr(time, "sleep", advance)
 
-    def run(keys, current=(), **settings):
+    def run(keys, current=(), records=None, **settings):
         job.redis.return_value.scan_iter.side_effect = lambda pattern: [key for key in keys if fnmatch(key.decode(), pattern)]
+        # Each key is asked for its value, then for its remaining time.
+        pipe = job.redis.return_value.pipeline.return_value = Mock()
+        pipe.execute.side_effect = lambda **_: [reply for (key,), _ in pipe.get.call_args_list for reply in (records or {}).get(key, (b"bad behavior", -1))]
         lists.items.list.return_value = [SimpleNamespace(ip=ip, id=f"id-{index}") for index, ip in enumerate(current, 1)]
         return job.run(EDGE, USE_CLOUDFLARE_EDGE_BAN_SYNC="yes", USE_REDIS="yes", CLOUDFLARE_ACCOUNT_ID="account", **settings)
 
@@ -504,22 +507,59 @@ def test_only_differences_are_sent_and_deletion_finishes_before_addition(edge, j
     ]
     assert not any(record.levelno >= logging.WARNING for record in caplog.records)
     assert any("Redis" in message and "3" in message and "5" in message for message in caplog.messages)
-    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "bunkerweb_bans", "count": 3}
+    assert stored_bans(job) == ("bunkerweb_bans", ["1.1.1.1", "2606:4700:4700::1111", "8.8.8.8"])
 
 
-def test_an_already_synced_list_is_counted_once_and_has_no_count_during_pending_operations(edge, job):
+def stored_bans(job):
+    stored = json.loads(job.cache.get_cache("edge_bans.json"))
+    return stored["list"], stored["bans"] and list(stored["bans"])
+
+
+def test_the_page_gets_why_where_and_until_when_each_address_is_banned(edge, job, monkeypatch):
+    monkeypatch.setattr(time, "time", lambda: 1000)
+    record = {"reason": "antibot", "service": "a.example", "date": 900}
+    records = {
+        b"bans_ip_1.1.1.1": (json.dumps(record).encode(), 500),
+        b"bans_service_b.example_ip_1.1.1.1": (json.dumps(record | {"reason": "bad behavior", "service": "b.example", "date": 800}).encode(), 700),
+        b"bans_ip_8.8.8.8": (json.dumps(record | {"service": "unknown"}).encode(), -1),
+        # BunkerWeb first stores the bare reason.
+        b"bans_ip_8.8.4.4": (b"bad behavior", 60),
+        b"bans_ip_9.9.9.9": (None, -2),
+        b"bans_ip_9.9.9.10": (Exception("WRONGTYPE"), 60),
+    }
+    assert edge.run(list(records), records=records) == 0
+    assert json.loads(job.cache.get_cache("edge_bans.json"))["bans"] == {
+        "1.1.1.1": {"reason": "antibot, bad behavior", "service": "a.example, b.example", "since": 800, "until": 1700},
+        "8.8.4.4": {"reason": "bad behavior", "service": "", "since": None, "until": 1060},
+        "8.8.8.8": {"reason": "antibot", "service": "", "since": 900, "until": 0},
+        "9.9.9.10": {"reason": "", "service": "", "since": None, "until": 1060},
+        "9.9.9.9": {"reason": "", "service": "", "since": None, "until": None},
+    }
+
+
+def test_only_a_ban_that_changes_is_stored_again(edge, job, monkeypatch):
+    key = b"bans_ip_1.1.1.1"
+    # The remaining time is in whole seconds: the same end, a second apart.
+    for now, left, writes in ((1000, 500, 1), (1060, 441, 1), (1120, 3600, 2)):
+        monkeypatch.setattr(time, "time", lambda: now)
+        assert edge.run([key], ["1.1.1.1"], {key: (b"bad behavior", left)}) == 0
+        assert job.events == [("write", "edge_bans.json")] * writes
+    assert json.loads(job.cache.get_cache("edge_bans.json"))["bans"]["1.1.1.1"]["until"] == 4720
+
+
+def test_an_already_synced_list_is_stored_once_and_is_unknown_during_pending_operations(edge, job):
     settings = {"CLOUDFLARE_BAN_LIST_NAME": "my_bans"}
     edge.lists.list.return_value[0].name = "my_bans"
     for _ in range(2):
         assert edge.run([], **settings) == 0
     assert job.events == [("write", "edge_bans.json")]
-    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "count": 0}
+    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "bans": {}}
     edge.poll.return_value.status = "running"
     assert edge.run([b"bans_ip_1.1.1.1"], **settings) == 0
-    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "count": None}
+    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "bans": None}
     edge.poll.return_value.status = "completed"
     assert edge.run([b"bans_ip_1.1.1.1"], ["1.1.1.1"], **settings) == 0
-    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "count": 1}
+    assert stored_bans(job) == ("my_bans", ["1.1.1.1"])
 
 
 def test_equal_canonical_sets_make_no_write_and_use_core_redis_defaults(edge):
@@ -569,7 +609,7 @@ def test_running_deletion_defers_addition_until_the_next_pass(edge, job, caplog)
     assert edge.run([b"bans_ip_1.1.1.1"], ["8.8.8.8"]) == 0
     assert 9 <= edge.clock.now <= 10
     assert "Successfully" not in caplog.text
-    assert json.loads(job.cache.get_cache("edge_bans.json"))["count"] is None
+    assert stored_bans(job)[1] is None
     edge.items.delete.assert_called_once()
     edge.items.create.assert_not_called()
 

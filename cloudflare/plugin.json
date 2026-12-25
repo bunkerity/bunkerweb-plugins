@@ -74,9 +74,9 @@
     "CLOUDFLARE_DENY_NON_TRUSTED_IPS": {
       "context": "multisite",
       "default": "no",
-      "help": "Deny access to non-trusted IPs (the ones not in Cloudflare's official list and the additional trusted IPs).",
+      "help": "Block the visits that do not go through Cloudflare: those from an address that is neither in Cloudflare's official list nor in the additional trusted IPs.",
       "id": "cloudflare-deny-non-trusted-ips",
-      "label": "Deny non-trusted IPs",
+      "label": "Block direct visits",
       "regex": "^(yes|no)$",
       "type": "check"
     },
@@ -147,18 +147,18 @@
     "CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS": {
       "context": "multisite",
       "default": "no",
-      "help": "Require Cloudflare's origin-pull client certificate; incompatible with the core mTLS plugin on the same server.",
+      "help": "Ask Cloudflare to prove who it is with a client certificate on each connection (Authenticated Origin Pulls, to turn on at Cloudflare too); incompatible with the core mTLS plugin on the same server.",
       "id": "cloudflare-authenticated-origin-pulls",
-      "label": "Authenticated Origin Pulls (mTLS)",
+      "label": "Ask for Cloudflare's certificate",
       "regex": "^(yes|no)$",
       "type": "check"
     },
     "CLOUDFLARE_AOP_MODE": {
       "context": "multisite",
       "default": "log",
-      "help": "Log mode only reports the connections without a valid Cloudflare client certificate, on the plugin's page and in the logs; enforce mode denies them, plain HTTP included unless BunkerWeb redirects it to HTTPS.",
+      "help": "What to do with a visit that comes without a valid Cloudflare certificate (Authenticated Origin Pulls): log only reports it, on the plugin's page and in the logs; enforce denies it, plain HTTP included unless BunkerWeb redirects it to HTTPS.",
       "id": "cloudflare-aop-mode",
-      "label": "Authenticated Origin Pulls mode",
+      "label": "Visits without Cloudflare's certificate",
       "regex": "^(log|enforce)$",
       "type": "select",
       "select": ["log", "enforce"]
@@ -166,9 +166,9 @@
     "CLOUDFLARE_AOP_SCOPE": {
       "context": "multisite",
       "default": "global",
-      "help": "Global scope accepts the client certificate shared by all Cloudflare customers; zone scope sets up one for your own zone, then accepts nothing else (requires a token with SSL and Certificates:Edit and Zone:Read).",
+      "help": "Which Cloudflare certificate to accept (Authenticated Origin Pulls): global accepts the one shared by all Cloudflare customers; zone sets up one for your own domain, then accepts nothing else (requires a token with SSL and Certificates:Edit and Zone:Read).",
       "id": "cloudflare-aop-scope",
-      "label": "Authenticated Origin Pulls scope",
+      "label": "Cloudflare certificate to accept",
       "regex": "^(global|zone)$",
       "type": "select",
       "select": ["global", "zone"]
@@ -176,9 +176,9 @@
     "CLOUDFLARE_AOP_CA_URL": {
       "context": "global",
       "default": "https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem",
-      "help": "URL of the Cloudflare Authenticated Origin Pull CA certificate (advanced/testing).",
+      "help": "URL of the authority that signs Cloudflare's client certificate (Authenticated Origin Pulls, advanced/testing).",
       "id": "cloudflare-aop-ca-url",
-      "label": "Authenticated Origin Pull CA URL",
+      "label": "URL of Cloudflare's certificate authority",
       "regex": "^https?://.*$",
       "type": "text"
     },
@@ -187,7 +187,7 @@
       "default": "no",
       "help": "Sync active BunkerWeb bans to a Cloudflare account IP List; requires Redis and an account-scoped token with Account Filter Lists:Edit.",
       "id": "use-cloudflare-edge-ban-sync",
-      "label": "Sync bans to Cloudflare edge",
+      "label": "Send bans to Cloudflare",
       "regex": "^(yes|no)$",
       "type": "check"
     },
@@ -223,7 +223,7 @@
       "default": "no",
       "help": "Create the WAF custom rule that blocks the synced bans for this service at Cloudflare's edge; requires USE_CLOUDFLARE_EDGE_BAN_SYNC and a token with Zone:Read and Zone WAF:Edit.",
       "id": "cloudflare-edge-ban-rule",
-      "label": "Block synced bans at the edge",
+      "label": "Block banned addresses at Cloudflare",
       "regex": "^(yes|no)$",
       "type": "check"
     }

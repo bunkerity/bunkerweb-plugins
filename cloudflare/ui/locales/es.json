@@ -1,0 +1,400 @@
+{
+  "broken": "No se ha podido construir esta página. El registro de la interfaz web dice por qué.",
+  "unknown": "Desconocido",
+  "date": "{{date}}",
+  "more": "{{number}} más",
+  "verdict": {
+    "fix": {
+      "title": "Hay algo que corregir",
+      "text": "Empieza por el primer punto de abajo: es el más urgente."
+    },
+    "unsure": {
+      "title": "Nada que corregir, pero faltan algunas comprobaciones",
+      "text": "La lista de abajo dice cuáles."
+    },
+    "ok": {
+      "title": "Todo está en orden",
+      "text": "El plugin funciona y hace lo que piden tus ajustes."
+    },
+    "unused": {
+      "title": "Ningún servicio usa todavía Cloudflare",
+      "text": "Abre un servicio, elige el plugin Cloudflare y actívalo."
+    }
+  },
+  "fact": {
+    "services": "Servicios que usan este plugin",
+    "bans": "Direcciones bloqueadas en Cloudflare",
+    "updating": "Actualizándose"
+  },
+  "fix": {
+    "heading": "Por corregir",
+    "todo": "Qué hacer",
+    "instances": {
+      "title": "Algunas instancias de BunkerWeb no responden",
+      "why": "Esta página no sabe nada de ellas, y puede que no estén protegiendo tus servicios.",
+      "action": "Comprueba su estado en la página Instancias y luego lee su registro."
+    },
+    "ranges": {
+      "title": "No se pueden bloquear las visitas directas",
+      "why": "Estas instancias no tienen la lista de direcciones de Cloudflare. No distinguen Cloudflare del resto, así que dejan entrar a todo el mundo.",
+      "action": "Reinicia estas instancias. Si no basta, reinstala el plugin."
+    },
+    "refused": {
+      "title": "Estos servicios rechazan a todos sus visitantes",
+      "why": "Exigen el certificado de Cloudflare, pero Cloudflare no lo presenta.",
+      "action": "Para dejar entrar a los visitantes enseguida, elige «Vigilar» para el certificado de Cloudflare en cada uno de estos servicios. Después corrige el punto sobre su dominio, más abajo."
+    },
+    "plain": {
+      "title": "Cloudflare no cifra su conexión con BunkerWeb",
+      "why": "Puede que tus visitantes vean un error (demasiadas redirecciones), o que se lea por el camino lo que envían.",
+      "action": "En Cloudflare, elige el modo de cifrado Full (strict) cuando todos los sitios del dominio tengan un certificado válido."
+    },
+    "unpresented": {
+      "title": "Cloudflare no presenta el certificado que piden tus servicios",
+      "why": "Los servicios que lo exigen rechazan a todos sus visitantes. Los demás solo lo anotan.",
+      "action": "En Cloudflare, activa Authenticated Origin Pulls en el nivel indicado junto al dominio."
+    },
+    "paused": {
+      "title": "Cloudflare está en pausa para este dominio",
+      "why": "Los visitantes llegan directamente a tu servidor. Los servicios que solo aceptan Cloudflare los rechazan, los demás pierden su protección y los navegadores pueden mostrar un aviso de certificado.",
+      "action": "En Cloudflare, quita la pausa."
+    },
+    "late": {
+      "title": "Las tareas automáticas ya no se ejecutan",
+      "why": "Los certificados ya no se renuevan y puede que esta página no esté al día.",
+      "action": "Comprueba que el scheduler está en marcha y luego lee su registro."
+    },
+    "no_certificate": {
+      "title": "Falta el certificado HTTPS",
+      "why": "Cloudflare no puede llegar a estos servicios por HTTPS, salvo que tengan un certificado de otro origen.",
+      "action": "Comprueba que el token de Cloudflare tiene permiso para crear certificados. Si estos servicios tienen su propio certificado, elige «Me ocupo yo» en cada uno."
+    },
+    "certificate": {
+      "title": "El certificado HTTPS está a punto de caducar",
+      "why": "Ya debería haberse renovado. Cuando caduque, puede que tus visitantes vean un error.",
+      "action": "Comprueba que el token de Cloudflare tiene permiso para crear certificados y luego lee el registro de la tarea."
+    },
+    "zone_certificate": {
+      "title": "El certificado que Cloudflare presenta a BunkerWeb está a punto de caducar",
+      "why": "Cuando caduque, se rechazará a todos los visitantes del dominio, incluso en los servicios que solo anotan su ausencia.",
+      "action": "El plugin debería haberlo renovado: lee el registro de la tarea. Si añadiste tú este certificado en Cloudflare, añade allí uno nuevo."
+    },
+    "zone_pulls": {
+      "title": "Cloudflare sigue presentando un certificado que ningún servicio pide",
+      "why": "Puede que tus servicios lo rechacen, y cuando caduque se rechazará a todos los visitantes del dominio.",
+      "action": "En Cloudflare, desactiva Authenticated Origin Pulls a nivel del dominio (Zone-level), o haz que los servicios del dominio pidan este certificado."
+    },
+    "cf-trusted-ips-download": {
+      "title": "No se ha podido actualizar la lista de direcciones de Cloudflare",
+      "why": "Se sigue usando la última lista conocida. Si Cloudflare ha añadido direcciones desde entonces, puede que se rechace a los visitantes que lleguen por ellas.",
+      "action": "Abre la página Tareas, lee el registro de esta tarea y vuelve a ejecutarla."
+    },
+    "cf-manage-origin-certs": {
+      "title": "No se han podido comprobar los certificados HTTPS",
+      "why": "Puede que no se creen o no se renueven.",
+      "action": "Abre la página Tareas, lee el registro de esta tarea y vuelve a ejecutarla."
+    },
+    "cf-aop-ca-download": {
+      "title": "No se ha podido actualizar la referencia que sirve para reconocer a Cloudflare",
+      "why": "Se sigue usando la última conocida. Si ha cambiado desde entonces, puede que ya no se reconozca el certificado de Cloudflare.",
+      "action": "Abre la página Tareas, lee el registro de esta tarea y vuelve a ejecutarla."
+    },
+    "cf-manage-aop-certs": {
+      "title": "No se han podido comprobar los certificados de tus dominios",
+      "why": "Puede que no se creen o no se renueven, y que tus servicios sigan aceptando el que comparten todos los clientes de Cloudflare.",
+      "action": "Abre la página Tareas, lee el registro de esta tarea y vuelve a ejecutarla."
+    },
+    "cf-edge-ban-sync": {
+      "title": "No se han podido enviar los bloqueos a Cloudflare",
+      "why": "Puede que allí falten los bloqueos nuevos y que sigan bloqueadas direcciones liberadas desde entonces.",
+      "action": "Abre la página Tareas, lee el registro de esta tarea y vuelve a ejecutarla."
+    },
+    "cf-edge-ban-rule": {
+      "title": "No se ha podido comprobar la regla que bloquea las direcciones",
+      "why": "Puede que falte en Cloudflare o que no esté al día.",
+      "action": "Abre la página Tareas, lee el registro de esta tarea y vuelve a ejecutarla."
+    },
+    "cf-zone-status": {
+      "title": "No se ha podido leer en Cloudflare el estado de tus dominios",
+      "why": "Puede que lo que dice esta página sobre tus dominios no esté al día.",
+      "action": "Abre la página Tareas, lee el registro de esta tarea y vuelve a ejecutarla."
+    },
+    "unreadable": {
+      "title": "El plugin no tiene acceso a tus dominios de Cloudflare",
+      "why": "No puede gestionar ni el certificado de tus dominios ni la regla que bloquea las direcciones. Sin un token válido, tampoco puede crear certificados HTTPS.",
+      "action": "Comprueba el token de Cloudflare de estos servicios: debe ser válido y tener permiso para leer tus dominios."
+    },
+    "outside": {
+      "title": "Algunos nombres no pertenecen a ninguno de tus dominios de Cloudflare",
+      "why": "No los cubren ni el certificado de tus dominios ni la regla que bloquea las direcciones.",
+      "action": "Permite que el token de Cloudflare lea su dominio, o quita estos nombres del servicio."
+    },
+    "rule_setup": {
+      "title": "Las direcciones bloqueadas no se bloquean en Cloudflare",
+      "why": "Lo has pedido, pero BunkerWeb todavía no envía sus bloqueos a Cloudflare.",
+      "action": "Rellena los ajustes de abajo."
+    },
+    "rule": {
+      "title": "Puede que las direcciones bloqueadas no se bloqueen en Cloudflare",
+      "why": "Lo has pedido, pero la regla que las bloquea falta o no se ha podido confirmar.",
+      "action": "Comprueba que el token de Cloudflare tiene permiso para gestionar reglas de firewall y luego lee el registro de la tarea."
+    },
+    "full": {
+      "title": "Cloudflare no verifica el certificado de tu servidor",
+      "why": "Aceptaría cualquier servidor que se hiciera pasar por el tuyo.",
+      "action": "En Cloudflare, elige el modo de cifrado Full (strict) cuando todos los sitios del dominio tengan un certificado válido."
+    }
+  },
+  "unchecked": {
+    "heading": "No se ha podido comprobar",
+    "settings": "No se han podido leer los ajustes de tus servicios.",
+    "statuses": "No se han podido leer las instancias: nada indica que el plugin funcione.",
+    "metrics": "Ninguna instancia ha dado sus cifras: no se sabe si se han bloqueado visitas.",
+    "jobs": "No se ha podido leer el historial de las tareas automáticas.",
+    "never": "Estas tareas automáticas todavía no se han ejecutado.",
+    "bans": "Todavía no se sabe cuántas direcciones hay bloqueadas en Cloudflare.",
+    "status": "Todavía no se conoce el estado de tus dominios de Cloudflare. Se lee cada hora.",
+    "zones": "El plugin no puede leer tus dominios de Cloudflare. Dale un token válido que tenga permiso.",
+    "ssl": "No se ha podido leer el modo de cifrado elegido en Cloudflare. Puede que el token no tenga permiso.",
+    "pulls": "Nada indica si Cloudflare presenta su certificado para estos dominios. Puede que el token no tenga permiso para leerlo.",
+    "authority": "Has elegido tu propia autoridad de certificación: la página no puede saber si Cloudflare presenta el certificado correcto.",
+    "stored_certificate": "No se ha podido leer el certificado HTTPS de estos servicios.",
+    "zone_certificates": "No se han podido leer los certificados de tus dominios.",
+    "rules": "No se ha podido leer el estado de la regla que bloquea las direcciones."
+  },
+  "technical": {
+    "heading": "Detalles técnicos",
+    "where": "En Cloudflare",
+    "setting": "Ajuste",
+    "permission": "Permiso del token",
+    "job": "Tarea",
+    "instance": "Instancia",
+    "addresses": "Lista de direcciones de Cloudflare actualizada",
+    "domains": "Dominios leídos en Cloudflare",
+    "bans": "Bloqueos enviados a Cloudflare",
+    "never": "Ningún éxito reciente"
+  },
+  "note": {
+    "expires": "caduca el {{date}}",
+    "expired": "caducado el {{date}}",
+    "last_run": "última ejecución: {{date}}",
+    "last_success": "Último éxito: {{date}}",
+    "no_success": "Ningún éxito reciente",
+    "unknown_certificate": "certificado desconocido",
+    "unconfirmed": "no confirmado"
+  },
+  "services": {
+    "heading": "Tus servicios",
+    "others": "Servicios que no usan Cloudflare: {{number}}",
+    "none": "Ningún servicio usa este plugin.",
+    "unreadable": "No se han podido leer los ajustes de tus servicios.",
+    "settings": "Token de Cloudflare y opciones avanzadas",
+    "search": "Buscar",
+    "search_hint": "Servicio, dominio o dirección",
+    "show": "Mostrar",
+    "all": "Todo",
+    "no_match": "Nada coincide con tu búsqueda."
+  },
+  "state": {
+    "fix": {
+      "title": "Por corregir",
+      "text": "La lista de arriba de la página dice qué hacer."
+    },
+    "unknown": {
+      "title": "No confirmado",
+      "text": "Nada indica que el plugin filtre las visitas de este servicio."
+    },
+    "closed": {
+      "title": "Solo Cloudflare",
+      "text": "Solo entran las visitas que pasan por Cloudflare."
+    },
+    "watch": {
+      "title": "Vigilado, sin bloqueo",
+      "text": "Las visitas que evitan Cloudflare se anotan, pero entran."
+    },
+    "open": {
+      "title": "Abierto a visitas directas",
+      "text": "Cualquiera que conozca la dirección de tu servidor puede evitar Cloudflare."
+    },
+    "off": {
+      "title": "No usa Cloudflare",
+      "text": "BunkerWeb no hace nada especial para este servicio."
+    }
+  },
+  "web_only": "Solo servicios web",
+  "zone": {
+    "label": "Dominio en Cloudflare",
+    "help": "El dominio de tu cuenta de Cloudflare al que pertenece este servicio.",
+    "none": "Ninguno",
+    "paused": "En pausa en Cloudflare: {{names}}",
+    "outside": "En ninguno de tus dominios: {{names}}"
+  },
+  "clients": {
+    "label": "Visitas directas",
+    "help": "Las que llegan a tu servidor sin pasar por Cloudflare.",
+    "blocked": "Bloqueadas",
+    "noted": "Anotadas, no bloqueadas",
+    "allowed": "Permitidas",
+    "detect": "BunkerWeb está en modo de detección para este servicio: no bloquea nada.",
+    "choice": {
+      "no": "Dejar entrar",
+      "yes": "Bloquear"
+    },
+    "effect": {
+      "no": "Cualquiera que conozca la dirección de tu servidor podrá evitar Cloudflare.",
+      "yes": "Solo entrarán las visitas que pasen por Cloudflare: también se rechazarán las tuyas si vas directamente al servidor. Antes, asegúrate de que este servicio está en Proxied (nube naranja) en la página DNS de Cloudflare.",
+      "detect": "BunkerWeb está en modo de detección para este servicio: estas visitas solo se anotarán.",
+      "paused": "Cloudflare está en pausa para {{names}}: sus visitantes llegan directamente a tu servidor y se rechazará a todos.",
+      "outside": "Estos nombres no están en ninguno de tus dominios de Cloudflare: {{names}}. Sus visitantes llegan directamente a tu servidor y se rechazará a todos.",
+      "unsure": "Esta página no puede comprobar que este servicio pase por Cloudflare. Si no pasa, se rechazará a todos sus visitantes."
+    }
+  },
+  "pulls": {
+    "label": "Certificado de Cloudflare",
+    "help": "En cada visita, Cloudflare puede demostrar quién es presentando un certificado, como un documento de identidad.",
+    "required": "Exigido",
+    "noted": "Se comprueba, pero no se bloquea nada",
+    "off": "No se pide",
+    "replaced": "Sustituido por los ajustes del plugin mTLS",
+    "shared": "El que comparten todos los clientes de Cloudflare.",
+    "custom": "Uno firmado por la autoridad que has elegido.",
+    "own": "Solo el de tu dominio.",
+    "setup": "El de tu dominio, que se está configurando. Mientras tanto, también se acepta el que comparten todos los clientes de Cloudflare.",
+    "until": "El de tu dominio. También se acepta el que comparten todos los clientes de Cloudflare, hasta el {{date}}.",
+    "soon": "El de tu dominio. También se acepta el que comparten todos los clientes de Cloudflare, hasta la próxima pasada del plugin.",
+    "outside": "El de tu dominio, y el que comparten todos los clientes de Cloudflare para los nombres que no pertenecen a ninguno de tus dominios.",
+    "progress": "El de tu dominio. No se sabe cómo va.",
+    "choice": {
+      "off": "No pedir",
+      "log": "Vigilar",
+      "enforce": "Exigir"
+    },
+    "effect": {
+      "off": "BunkerWeb dejará de comprobar este certificado.",
+      "log": "Las visitas que lleguen sin este certificado entrarán y aparecerán en esta página.",
+      "clean": "No se habría rechazado ninguna visita reciente.",
+      "noted": "Visitas recientes que se habrían rechazado: {{number}}. Mira primero de dónde vienen, abajo en las visitas sospechosas.",
+      "unwatched": "Se rechazarán las visitas que lleguen sin este certificado. Para saber antes cuáles son, elige «Vigilar» durante unos días.",
+      "detect": "BunkerWeb está en modo de detección para este servicio: las visitas sin este certificado solo se anotarán.",
+      "plain": "Cloudflare no cifra su conexión con BunkerWeb para {{names}}, así que no puede presentar su certificado: se rechazará a todos los visitantes.",
+      "unpresented": "Cloudflare no presenta este certificado para {{names}}: se rechazará a todos los visitantes. Antes, activa Authenticated Origin Pulls en Cloudflare.",
+      "unsure": "Esta página no puede comprobar que Cloudflare presente este certificado. Si no lo presenta, se rechazará a todos los visitantes."
+    }
+  },
+  "ssl": {
+    "label": "Conexión de Cloudflare con tu servidor",
+    "help": "La segunda mitad del camino, una vez que la visita ha llegado a Cloudflare.",
+    "verified": "Cifrada y verificada",
+    "encrypted": "Cifrada, sin verificar",
+    "plain": "Sin cifrar",
+    "mode": "Modo elegido en Cloudflare: {{mode}}"
+  },
+  "certificate": {
+    "label": "Certificado HTTPS",
+    "help": "El que tu servidor presenta a Cloudflare. El plugin lo crea y lo renueva.",
+    "valid": "Válido hasta el {{date}}",
+    "expired": "Caducado el {{date}}",
+    "unmanaged": "No lo gestiona el plugin",
+    "pending": "Aún no creado",
+    "missing": "Falta",
+    "no_token": "El plugin necesita un token de Cloudflare para crearlo.",
+    "choice": {
+      "yes": "Se ocupa el plugin",
+      "no": "Me ocupo yo"
+    },
+    "effect": {
+      "yes": "El plugin creará un certificado y lo renovará. Solo Cloudflare lo reconoce: los navegadores que vayan directamente al servidor mostrarán un aviso.",
+      "no": "El plugin dejará de proporcionar un certificado para este servicio. Si no tiene otro, tus visitantes verán un error.",
+      "no_token": "El plugin necesita un token de Cloudflare para crearlo: añade uno en las opciones avanzadas."
+    }
+  },
+  "rule": {
+    "label": "Direcciones bloqueadas, también en Cloudflare",
+    "help": "Las direcciones que BunkerWeb bloquea se detienen antes de llegar a tu servidor.",
+    "on": "Sí",
+    "off": "No",
+    "missing": "Sin instalar",
+    "unconfirmed": "No confirmado",
+    "suspended": "Suspendida",
+    "suspended_in": "Alguien ha desactivado la regla en Cloudflare: {{names}}",
+    "changed": "Hace otra cosa",
+    "changed_to": "Alguien ha cambiado en Cloudflare lo que hace la regla: {{actions}}",
+    "choice": {
+      "no": "No",
+      "yes": "Sí"
+    },
+    "effect": {
+      "no": "Cloudflare dejará pasar las direcciones bloqueadas. BunkerWeb las seguirá bloqueando.",
+      "yes": "El plugin añadirá una regla de firewall a tu dominio en Cloudflare. El plan gratuito permite cinco.",
+      "setup": "No se bloqueará nada en Cloudflare hasta que BunkerWeb envíe allí sus bloqueos. Una vez guardado, esta página indicará los ajustes que hay que rellenar."
+    }
+  },
+  "visits": {
+    "heading": "Visitas sospechosas",
+    "text": "No han pasado por Cloudflare o han llegado sin su certificado. BunkerWeb solo conserva las más recientes.",
+    "limits": "Aquí no se cuentan los servicios TCP y UDP, cuyas visitas bloqueadas solo están en los registros, ni los servicios con las métricas desactivadas.",
+    "none": "Ninguna visita sospechosa recientemente.",
+    "unknown": "Desconocido: ninguna instancia ha dado sus cifras.",
+    "unwatched": "Ninguno de tus servicios comprueba de dónde vienen sus visitas.",
+    "default_server": "Nombre de ningún servicio",
+    "trust": "Visitas directas, sin Cloudflare",
+    "aop": "Visitas sin el certificado de Cloudflare",
+    "denied": "Bloqueadas",
+    "noted": "Han entrado",
+    "count": "Visitas: {{number}}",
+    "last": "Última: {{date}}",
+    "addresses": "De dónde vienen",
+    "partial": "Direcciones más antiguas no mostradas: {{number}}",
+    "message": "Último mensaje en el registro"
+  },
+  "bans": {
+    "heading": "Direcciones bloqueadas en Cloudflare",
+    "blocked": "BunkerWeb ha bloqueado estas direcciones y las ha enviado a Cloudflare, que las bloquea para:",
+    "listed": "BunkerWeb ha bloqueado estas direcciones y las ha enviado a Cloudflare, que todavía no las bloquea para ningún servicio. Para ello, abre un servicio y responde «Sí» a «Direcciones bloqueadas, también en Cloudflare».",
+    "none": "Ahora mismo no hay ninguna dirección bloqueada.",
+    "updating": "Cloudflare está aplicando un cambio. La lista vuelve en menos de un minuto.",
+    "last": "Última actualización correcta:",
+    "manage": "Ver o quitar los bloqueos en BunkerWeb"
+  },
+  "scope": {
+    "label": "Qué certificado aceptar",
+    "choice": {
+      "global": "El de todos los clientes de Cloudflare",
+      "zone": "El de mi dominio"
+    },
+    "effect": {
+      "global": "Otro cliente de Cloudflare podría hacerse pasar por ti. Después, desactiva en Cloudflare Authenticated Origin Pulls para el dominio (Zone-level): cuando caduque su certificado, se rechazaría a todos los visitantes.",
+      "zone": "El plugin creará en Cloudflare un certificado para tu dominio y luego no aceptará otro. El token de Cloudflare necesita los permisos Zone:Read y SSL and Certificates:Edit.",
+      "no_token": "El plugin necesita un token de Cloudflare para crear este certificado. Hasta entonces, acepta el de todos los clientes de Cloudflare."
+    }
+  },
+  "use": {
+    "label": "Usar Cloudflare para este servicio",
+    "help": "BunkerWeb encuentra la dirección real de tus visitantes detrás de Cloudflare, y se aplican las opciones de esta página.",
+    "choice": {
+      "yes": "Sí",
+      "no": "No"
+    },
+    "effect": {
+      "yes": "Elígelo si los visitantes de este servicio pasan por Cloudflare. No se bloqueará ninguna visita. Si hay un token de Cloudflare definido, el plugin creará además un certificado HTTPS que solo reconoce Cloudflare.",
+      "blocking": "Las demás opciones de este servicio ya bloquean visitas y se aplicarán enseguida: se rechazará a todos los visitantes que no pasen por Cloudflare.",
+      "no": "BunkerWeb tomará las direcciones de Cloudflare por las de tus visitantes y podrá bloquearlas. Las visitas directas entrarán y ya no se usará el certificado HTTPS del plugin."
+    }
+  },
+  "save": {
+    "submit": "Guardar",
+    "cancel": "Cancelar",
+    "confirm": "Entiendo que se puede rechazar a visitantes o que pueden ver un error.",
+    "saving": "Guardando…",
+    "saved": "Guardado. BunkerWeb lo aplica a tus visitantes en un minuto aproximadamente.",
+    "unchanged": "BunkerWeb ha conservado el valor anterior: este ajuste es un borrador, o viene de otro sitio.",
+    "locked": "Definido fuera de esta interfaz (variables de entorno, etiquetas de Docker…): cámbialo allí.",
+    "gone": "Este servicio ya no existe. Recarga la página.",
+    "failed": "No se ha guardado nada. Recarga la página y vuelve a intentarlo.",
+    "reader": "Solo un administrador puede cambiar estas opciones."
+  },
+  "link": {
+    "jobs": "Tareas",
+    "instances": "Instancias"
+  }
+}

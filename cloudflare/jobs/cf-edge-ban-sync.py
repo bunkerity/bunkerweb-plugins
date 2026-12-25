@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 
-from json import dumps
+from json import dumps, loads
 from os import getenv, sep
 from os.path import dirname, join
 from sys import exit as sys_exit, path as sys_path
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 
 # BunkerWeb deps + this job's own directory (for cloudflare_helpers).
 for deps_path in (dirname(__file__), *(join(sep, "usr", "share", "bunkerweb", *paths) for paths in (("deps", "python"), ("utils",), ("db",)))):
@@ -17,7 +17,7 @@ from jobs import Job  # type: ignore
 from logger import setup_logger  # type: ignore
 from common_utils import get_redis_client  # type: ignore
 
-from cloudflare_helpers import CF_API_DEFAULT_URL, canonical_ip, error_message, get_env_secret, parse_ban_key  # type: ignore
+from cloudflare_helpers import CF_API_DEFAULT_URL, ban_record, canonical_ip, error_message, get_env_secret, parse_ban_key  # type: ignore
 
 LOGGER = setup_logger("CLOUDFLARE.EDGE-BAN-SYNC", getenv("LOG_LEVEL", "INFO"))
 token = ""
@@ -50,6 +50,36 @@ def completed(operation_id, deadline):
         sleep(min(1, max(0, deadline - monotonic())))
     LOGGER.info(f"Cloudflare bulk operation {operation_id} still in progress, will compare the list again on the next run")
     return False
+
+
+def describe(known):
+    """Why, where, since and until when each address is banned, for the web UI. One address may have several bans."""
+    pipe = redis_client.pipeline(transaction=False)
+    for key in keys:
+        pipe.get(key)
+        pipe.ttl(key)
+    # An unreadable value must not hide the others.
+    replies = pipe.execute(raise_on_error=False)
+    now = int(time())
+    found = {ip: [] for ip in sorted(banned)}
+    for key, value, ttl in zip(keys, replies[::2], replies[1::2]):
+        ip = str(canonical_ip(parse_ban_key(key)))
+        # Redis answers -1 for a ban without an end, -2 for one that ended in the meantime.
+        if ip in found and isinstance(ttl, int) and ttl != -2:
+            found[ip].append(ban_record(value) | {"until": now + ttl if ttl >= 0 else 0})
+    bans = {}
+    for ip, records in found.items():
+        ends = [record["until"] for record in records]
+        until = None if not ends else 0 if 0 in ends else max(ends)
+        # Computed again at each run, a second apart: only a real change is worth a write.
+        former = known.get(ip, {}).get("until")
+        bans[ip] = {
+            "reason": ", ".join(sorted({record["reason"] for record in records} - {""})),
+            "service": ", ".join(sorted({record["service"] for record in records} - {""})),
+            "since": min((record["since"] for record in records if record["since"]), default=None),
+            "until": former if former and until and abs(until - former) <= 60 else until,
+        }
+    return bans
 
 
 try:
@@ -95,7 +125,7 @@ try:
         raise RuntimeError("could not connect to Redis")
 
     # Collect currently banned IPs (both global and service-scoped) from Redis.
-    keys = (key for pattern in ("bans_ip_*", "bans_service_*_ip_*") for key in redis_client.scan_iter(pattern))
+    keys = [key for pattern in ("bans_ip_*", "bans_service_*_ip_*") for key in redis_client.scan_iter(pattern)]
     banned, skipped = public_ips(parse_ban_key(key) for key in keys)
     LOGGER.info(f"Found {len(banned)} active banned IP(s) in Redis, ignored {skipped} invalid or non-public address(es)")
 
@@ -142,9 +172,10 @@ try:
         LOGGER.info("Cloudflare edge IP List already in sync with BunkerWeb bans, nothing to do")
 
     JOB = Job(LOGGER, __file__)
-    # Until Cloudflare is done, nobody knows how many addresses the list holds.
-    content = dumps({"list": list_name, "count": len(banned) if synced else None}).encode()
-    if content != JOB.get_cache("edge_bans.json"):
+    stored = JOB.get_cache("edge_bans.json")
+    # Until Cloudflare is done, nobody knows which addresses the list holds.
+    content = dumps({"list": list_name, "bans": describe(loads(stored or b"{}").get("bans") or {}) if synced else None}).encode()
+    if content != stored:
         ok, message = JOB.cache_file("edge_bans.json", content)
         if not ok:
             raise RuntimeError(f"Could not save edge_bans.json: {message}")

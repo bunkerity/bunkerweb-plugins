@@ -1,0 +1,400 @@
+{
+  "broken": "Bu sayfa oluşturulamadı. Nedeni web arayüzünün kayıtlarında yazıyor.",
+  "unknown": "Bilinmiyor",
+  "date": "{{date}}",
+  "more": "{{number}} tane daha",
+  "verdict": {
+    "fix": {
+      "title": "Düzeltilmesi gereken bir şey var",
+      "text": "Aşağıdaki ilk maddeyle başlayın: en acil olanı o."
+    },
+    "unsure": {
+      "title": "Düzeltilecek bir şey yok, ancak bazı kontroller yapılamadı",
+      "text": "Hangileri olduğu aşağıdaki listede yazıyor."
+    },
+    "ok": {
+      "title": "Her şey yolunda",
+      "text": "Eklenti çalışıyor ve ayarlarınızın istediğini yapıyor."
+    },
+    "unused": {
+      "title": "Henüz hiçbir servis Cloudflare kullanmıyor",
+      "text": "Bir servis açın, Cloudflare eklentisini seçin ve etkinleştirin."
+    }
+  },
+  "fact": {
+    "services": "Bu eklentiyi kullanan servisler",
+    "bans": "Cloudflare'de yasaklı adresler",
+    "updating": "Güncelleniyor"
+  },
+  "fix": {
+    "heading": "Düzeltilecekler",
+    "todo": "Yapılması gereken",
+    "instances": {
+      "title": "Bazı BunkerWeb instance'ları yanıt vermiyor",
+      "why": "Bu sayfa onlar hakkında hiçbir şey bilmiyor; servislerinizi korumuyor olabilirler.",
+      "action": "Instance'lar sayfasında durumlarını kontrol edin, sonra kayıtlarını okuyun."
+    },
+    "ranges": {
+      "title": "Doğrudan ziyaretler engellenemiyor",
+      "why": "Bu instance'larda Cloudflare adreslerinin listesi yok. Cloudflare'i başkalarından ayıramadıkları için herkesi içeri alıyorlar.",
+      "action": "Bu instance'ları yeniden başlatın. Bu yetmezse eklentiyi yeniden kurun."
+    },
+    "refused": {
+      "title": "Bu servisler tüm ziyaretçilerini reddediyor",
+      "why": "Cloudflare'in sertifikasını zorunlu tutuyorlar, ama Cloudflare onu sunmuyor.",
+      "action": "Ziyaretçileri hemen içeri almak için bu servislerin her birinde Cloudflare sertifikası için “İzle” seçeneğini seçin. Sonra aşağıda, alan adlarıyla ilgili maddeyi düzeltin."
+    },
+    "plain": {
+      "title": "Cloudflare, BunkerWeb'e olan bağlantısını şifrelemiyor",
+      "why": "Ziyaretçileriniz hata görebilir (çok fazla yönlendirme) veya gönderdikleri yolda okunabilir.",
+      "action": "Alan adındaki her sitenin geçerli bir sertifikası olduktan sonra Cloudflare'de Full (strict) şifreleme modunu seçin."
+    },
+    "unpresented": {
+      "title": "Cloudflare, servislerinizin istediği sertifikayı sunmuyor",
+      "why": "Sertifikayı zorunlu tutan servisler tüm ziyaretçilerini reddediyor. Diğerleri yalnızca not ediyor.",
+      "action": "Cloudflare'de, alan adının yanında belirtilen düzeyde Authenticated Origin Pulls özelliğini açın."
+    },
+    "paused": {
+      "title": "Cloudflare bu alan adı için duraklatılmış",
+      "why": "Ziyaretçiler doğrudan sunucunuza geliyor. Yalnızca Cloudflare'i kabul eden servisler onları reddediyor, diğerleri Cloudflare korumasını kaybediyor ve tarayıcılar sertifika uyarısı gösterebiliyor.",
+      "action": "Cloudflare'de duraklatmayı sona erdirin."
+    },
+    "late": {
+      "title": "Otomatik işler artık çalışmıyor",
+      "why": "Sertifikalar artık yenilenmiyor ve bu sayfa güncel olmayabilir.",
+      "action": "Zamanlayıcının çalıştığını kontrol edin, sonra kayıtlarını okuyun."
+    },
+    "no_certificate": {
+      "title": "HTTPS sertifikası eksik",
+      "why": "Başka bir yerden alınmış sertifikaları yoksa Cloudflare bu servislere HTTPS üzerinden ulaşamaz.",
+      "action": "Cloudflare token'ının sertifika oluşturma izni olduğunu kontrol edin. Bu servislerin kendi sertifikası varsa her birinde “Ben yönetirim” seçeneğini seçin."
+    },
+    "certificate": {
+      "title": "HTTPS sertifikasının süresi dolmak üzere",
+      "why": "Şimdiye kadar yenilenmiş olması gerekirdi. Süresi dolunca ziyaretçileriniz hata görebilir.",
+      "action": "Cloudflare token'ının sertifika oluşturma izni olduğunu kontrol edin, sonra işin kayıtlarını okuyun."
+    },
+    "zone_certificate": {
+      "title": "Cloudflare'in BunkerWeb'e sunduğu sertifikanın süresi dolmak üzere",
+      "why": "Süresi dolunca alan adının tüm ziyaretçileri reddedilir; yokluğunu yalnızca not eden servisler tarafından bile.",
+      "action": "Eklentinin onu yenilemiş olması gerekirdi: işin kayıtlarını okuyun. Bu sertifikayı Cloudflare'e kendiniz eklediyseniz oraya yenisini ekleyin."
+    },
+    "zone_pulls": {
+      "title": "Cloudflare, hiçbir servisin istemediği bir sertifikayı hâlâ sunuyor",
+      "why": "Servisleriniz onu reddedebilir ve süresi dolunca alan adının tüm ziyaretçileri reddedilir.",
+      "action": "Cloudflare'de alan adı düzeyinde (Zone-level) Authenticated Origin Pulls özelliğini kapatın veya alan adındaki servislerin bu sertifikayı istemesini sağlayın."
+    },
+    "cf-trusted-ips-download": {
+      "title": "Cloudflare adreslerinin listesi güncellenemedi",
+      "why": "Bilinen son liste kullanılmaya devam ediyor. Cloudflare o zamandan beri adres eklediyse, bunlar üzerinden gelen ziyaretçiler reddedilebilir.",
+      "action": "İşler sayfasını açın, bu işin kayıtlarını okuyun, sonra işi yeniden çalıştırın."
+    },
+    "cf-manage-origin-certs": {
+      "title": "HTTPS sertifikaları kontrol edilemedi",
+      "why": "Oluşturulmamış veya yenilenmemiş olabilirler.",
+      "action": "İşler sayfasını açın, bu işin kayıtlarını okuyun, sonra işi yeniden çalıştırın."
+    },
+    "cf-aop-ca-download": {
+      "title": "Cloudflare'i tanımak için kullanılan referans güncellenemedi",
+      "why": "Bilinen son referans kullanılmaya devam ediyor. O zamandan beri değiştiyse Cloudflare'in sertifikası artık tanınmayabilir.",
+      "action": "İşler sayfasını açın, bu işin kayıtlarını okuyun, sonra işi yeniden çalıştırın."
+    },
+    "cf-manage-aop-certs": {
+      "title": "Alan adlarınızın sertifikaları kontrol edilemedi",
+      "why": "Oluşturulmamış veya yenilenmemiş olabilirler; servisleriniz de tüm Cloudflare müşterilerinin ortak sertifikasını kabul etmeye devam edebilir.",
+      "action": "İşler sayfasını açın, bu işin kayıtlarını okuyun, sonra işi yeniden çalıştırın."
+    },
+    "cf-edge-ban-sync": {
+      "title": "Yasaklar Cloudflare'e gönderilemedi",
+      "why": "Yeni yasaklar orada eksik olabilir ve o zamandan beri yasağı kaldırılan adresler hâlâ engelleniyor olabilir.",
+      "action": "İşler sayfasını açın, bu işin kayıtlarını okuyun, sonra işi yeniden çalıştırın."
+    },
+    "cf-edge-ban-rule": {
+      "title": "Yasaklı adresleri engelleyen kural kontrol edilemedi",
+      "why": "Cloudflare'de eksik veya güncel olmayabilir.",
+      "action": "İşler sayfasını açın, bu işin kayıtlarını okuyun, sonra işi yeniden çalıştırın."
+    },
+    "cf-zone-status": {
+      "title": "Alan adlarınızın durumu Cloudflare'den okunamadı",
+      "why": "Bu sayfanın alan adlarınız hakkında söyledikleri güncel olmayabilir.",
+      "action": "İşler sayfasını açın, bu işin kayıtlarını okuyun, sonra işi yeniden çalıştırın."
+    },
+    "unreadable": {
+      "title": "Eklentinin Cloudflare alan adlarınıza erişimi yok",
+      "why": "Ne alan adlarınızın sertifikasını ne de yasaklı adresleri engelleyen kuralı yönetebilir. Geçerli bir token olmadan HTTPS sertifikası da oluşturamaz.",
+      "action": "Bu servislerin Cloudflare token'ını kontrol edin: geçerli olmalı ve alan adlarınızı okuma izni bulunmalı."
+    },
+    "outside": {
+      "title": "Bazı adlar Cloudflare alan adlarınızın hiçbirine ait değil",
+      "why": "Ne alan adlarınızın sertifikası ne de yasaklı adresleri engelleyen kural onları kapsar.",
+      "action": "Cloudflare token'ına onların alan adını okuma izni verin veya bu adları servisten kaldırın."
+    },
+    "rule_setup": {
+      "title": "Yasaklı adresler Cloudflare'de engellenmiyor",
+      "why": "Bunu istediniz, ama BunkerWeb yasaklarını henüz Cloudflare'e göndermiyor.",
+      "action": "Aşağıdaki ayarları doldurun."
+    },
+    "rule": {
+      "title": "Yasaklı adresler Cloudflare'de engellenmiyor olabilir",
+      "why": "Bunu istediniz, ama onları engelleyen kural eksik veya doğrulanamadı.",
+      "action": "Cloudflare token'ının güvenlik duvarı kurallarını yönetme izni olduğunu kontrol edin, sonra işin kayıtlarını okuyun."
+    },
+    "full": {
+      "title": "Cloudflare sunucunuzun sertifikasını doğrulamıyor",
+      "why": "Sizinkinin yerine geçen herhangi bir sunucuyu kabul eder.",
+      "action": "Alan adındaki her sitenin geçerli bir sertifikası olduktan sonra Cloudflare'de Full (strict) şifreleme modunu seçin."
+    }
+  },
+  "unchecked": {
+    "heading": "Kontrol edilemeyenler",
+    "settings": "Servislerinizin ayarları okunamadı.",
+    "statuses": "Instance'lar okunamadı: eklentinin çalıştığını gösteren bir şey yok.",
+    "metrics": "Hiçbir instance rakamlarını vermedi: ziyaretlerin engellenip engellenmediği bilinmiyor.",
+    "jobs": "Otomatik işlerin geçmişi okunamadı.",
+    "never": "Bu otomatik işler henüz hiç çalışmadı.",
+    "bans": "Cloudflare'de yasaklı adres sayısı henüz bilinmiyor.",
+    "status": "Cloudflare alan adlarınızın durumu henüz bilinmiyor. Her saat okunur.",
+    "zones": "Eklenti Cloudflare alan adlarınızı okuyamıyor. Ona bu izne sahip, geçerli bir token verin.",
+    "ssl": "Cloudflare'de seçilen şifreleme modu okunamadı. Token'ın buna izni olmayabilir.",
+    "pulls": "Cloudflare'in bu alan adları için sertifikasını sunup sunmadığı bilinemiyor. Token'ın bunu okuma izni olmayabilir.",
+    "authority": "Kendi sertifika yetkilinizi seçtiniz: sayfa, Cloudflare'in doğru sertifikayı sunup sunmadığını anlayamaz.",
+    "stored_certificate": "Bu servislerin HTTPS sertifikası okunamadı.",
+    "zone_certificates": "Alan adlarınızın sertifikaları okunamadı.",
+    "rules": "Yasaklı adresleri engelleyen kuralın durumu okunamadı."
+  },
+  "technical": {
+    "heading": "Teknik ayrıntılar",
+    "where": "Cloudflare'de",
+    "setting": "Ayar",
+    "permission": "Token izni",
+    "job": "İş",
+    "instance": "Instance",
+    "addresses": "Cloudflare adres listesinin güncellenmesi",
+    "domains": "Cloudflare'den alan adlarının okunması",
+    "bans": "Yasakların Cloudflare'e gönderilmesi",
+    "never": "Yakın zamanda başarı yok"
+  },
+  "note": {
+    "expires": "sona erme tarihi: {{date}}",
+    "expired": "süresi doldu: {{date}}",
+    "last_run": "son çalışma: {{date}}",
+    "last_success": "Son başarı: {{date}}",
+    "no_success": "Yakın zamanda başarı yok",
+    "unknown_certificate": "bilinmeyen sertifika",
+    "unconfirmed": "doğrulanmadı"
+  },
+  "services": {
+    "heading": "Servisleriniz",
+    "others": "Cloudflare kullanmayan servisler: {{number}}",
+    "none": "Bu eklentiyi kullanan servis yok.",
+    "unreadable": "Servislerinizin ayarları okunamadı.",
+    "settings": "Cloudflare token'ı ve gelişmiş seçenekler",
+    "search": "Ara",
+    "search_hint": "Servis, alan adı veya adres",
+    "show": "Göster",
+    "all": "Tümü",
+    "no_match": "Aramanızla eşleşen bir şey yok."
+  },
+  "state": {
+    "fix": {
+      "title": "Düzeltilecek",
+      "text": "Ne yapılacağı sayfanın üstündeki listede yazıyor."
+    },
+    "unknown": {
+      "title": "Doğrulanmadı",
+      "text": "Eklentinin bu servisin ziyaretlerini filtrelediğini gösteren bir şey yok."
+    },
+    "closed": {
+      "title": "Yalnızca Cloudflare",
+      "text": "Yalnızca Cloudflare üzerinden gelen ziyaretler içeri girer."
+    },
+    "watch": {
+      "title": "İzleniyor, engellenmiyor",
+      "text": "Cloudflare'i atlayan ziyaretler not edilir, ama içeri girer."
+    },
+    "open": {
+      "title": "Doğrudan ziyarete açık",
+      "text": "Sunucunuzun adresini bilen herkes Cloudflare'i atlayabilir."
+    },
+    "off": {
+      "title": "Cloudflare kullanmıyor",
+      "text": "BunkerWeb bu servis için özel bir şey yapmıyor."
+    }
+  },
+  "web_only": "Yalnızca web servisleri",
+  "zone": {
+    "label": "Cloudflare'deki alan adı",
+    "help": "Cloudflare hesabınızda bu servisin ait olduğu alan adı.",
+    "none": "Yok",
+    "paused": "Cloudflare'de duraklatılmış: {{names}}",
+    "outside": "Alan adlarınızın hiçbirinde değil: {{names}}"
+  },
+  "clients": {
+    "label": "Doğrudan ziyaretler",
+    "help": "Cloudflare'den geçmeden sunucunuza ulaşan ziyaretler.",
+    "blocked": "Engelleniyor",
+    "noted": "Not ediliyor, engellenmiyor",
+    "allowed": "İzin veriliyor",
+    "detect": "BunkerWeb bu servis için tespit modunda: hiçbir şeyi engellemiyor.",
+    "choice": {
+      "no": "İçeri al",
+      "yes": "Engelle"
+    },
+    "effect": {
+      "no": "Sunucunuzun adresini bilen herkes Cloudflare'i atlayabilecek.",
+      "yes": "Yalnızca Cloudflare üzerinden gelen ziyaretler içeri girecek; doğrudan sunucuya giderseniz sizinkiler bile reddedilecek. Önce Cloudflare'in DNS sayfasında bu servisin Proxied (turuncu bulut) olduğundan emin olun.",
+      "detect": "BunkerWeb bu servis için tespit modunda: bu ziyaretler yalnızca not edilecek.",
+      "paused": "Cloudflare şu adlar için duraklatılmış: {{names}}. Ziyaretçileri doğrudan sunucunuza geliyor ve hepsi reddedilecek.",
+      "outside": "Bu adlar Cloudflare alan adlarınızın hiçbirinde değil: {{names}}. Ziyaretçileri doğrudan sunucunuza geliyor ve hepsi reddedilecek.",
+      "unsure": "Bu sayfa, bu servisin Cloudflare üzerinden geçtiğini kontrol edemiyor. Geçmiyorsa tüm ziyaretçileri reddedilecek."
+    }
+  },
+  "pulls": {
+    "label": "Cloudflare'in sertifikası",
+    "help": "Cloudflare her ziyarette, kimlik kartı gibi bir sertifika göstererek kim olduğunu kanıtlayabilir.",
+    "required": "Zorunlu",
+    "noted": "Kontrol ediliyor, ama hiçbir şey engellenmiyor",
+    "off": "İstenmiyor",
+    "replaced": "mTLS eklentisinin ayarları bunun yerini alıyor",
+    "shared": "Tüm Cloudflare müşterilerinin ortak sertifikası.",
+    "custom": "Seçtiğiniz yetkilinin imzaladığı bir sertifika.",
+    "own": "Yalnızca alan adınızın sertifikası.",
+    "setup": "Alan adınızın sertifikası; kurulumu sürüyor. Bu sırada tüm Cloudflare müşterilerinin ortak sertifikası da kabul ediliyor.",
+    "until": "Alan adınızın sertifikası. Tüm Cloudflare müşterilerinin ortak sertifikası da şu tarihe kadar kabul ediliyor: {{date}}.",
+    "soon": "Alan adınızın sertifikası. Tüm Cloudflare müşterilerinin ortak sertifikası da eklentinin bir sonraki çalışmasına kadar kabul ediliyor.",
+    "outside": "Alan adınızın sertifikası; alan adlarınızın hiçbirine ait olmayan adlar için de tüm Cloudflare müşterilerinin ortak sertifikası.",
+    "progress": "Alan adınızın sertifikası. Kurulumun ilerlemesi bilinmiyor.",
+    "choice": {
+      "off": "İsteme",
+      "log": "İzle",
+      "enforce": "Zorunlu tut"
+    },
+    "effect": {
+      "off": "BunkerWeb bu sertifikayı artık kontrol etmeyecek.",
+      "log": "Bu sertifika olmadan gelen ziyaretler içeri girecek ve bu sayfada listelenecek.",
+      "clean": "Son ziyaretlerin hiçbiri reddedilmezdi.",
+      "noted": "Reddedilecek olan son ziyaretler: {{number}}. Önce aşağıdaki şüpheli ziyaretlerde nereden geldiklerine bakın.",
+      "unwatched": "Bu sertifika olmadan gelen ziyaretler reddedilecek. Önce hangileri olduğunu görmek için birkaç gün “İzle” seçeneğini kullanın.",
+      "detect": "BunkerWeb bu servis için tespit modunda: bu sertifika olmadan gelen ziyaretler yalnızca not edilecek.",
+      "plain": "Cloudflare şu adlar için BunkerWeb'e olan bağlantısını şifrelemiyor: {{names}}. Bu yüzden sertifikasını sunamaz: tüm ziyaretçiler reddedilecek.",
+      "unpresented": "Cloudflare şu adlar için bu sertifikayı sunmuyor: {{names}}. Tüm ziyaretçiler reddedilecek. Önce Cloudflare'de Authenticated Origin Pulls özelliğini açın.",
+      "unsure": "Bu sayfa, Cloudflare'in bu sertifikayı sunduğunu kontrol edemiyor. Sunmuyorsa tüm ziyaretçiler reddedilecek."
+    }
+  },
+  "ssl": {
+    "label": "Cloudflare'den sunucunuza bağlantı",
+    "help": "Ziyaret Cloudflare'e ulaştıktan sonraki, yolun ikinci yarısı.",
+    "verified": "Şifreli ve doğrulanıyor",
+    "encrypted": "Şifreli, doğrulanmıyor",
+    "plain": "Şifresiz",
+    "mode": "Cloudflare'de seçilen mod: {{mode}}"
+  },
+  "certificate": {
+    "label": "HTTPS sertifikası",
+    "help": "Sunucunuzun Cloudflare'e gösterdiği sertifika. Eklenti onu oluşturur ve yeniler.",
+    "valid": "Geçerlilik sonu: {{date}}",
+    "expired": "Süresi doldu: {{date}}",
+    "unmanaged": "Eklenti tarafından yönetilmiyor",
+    "pending": "Henüz oluşturulmadı",
+    "missing": "Eksik",
+    "no_token": "Eklentinin bunu oluşturmak için bir Cloudflare token'ına ihtiyacı var.",
+    "choice": {
+      "yes": "Eklenti yönetsin",
+      "no": "Ben yönetirim"
+    },
+    "effect": {
+      "yes": "Eklenti bir sertifika oluşturup yenileyecek. Onu yalnızca Cloudflare tanır: doğrudan sunucuya giden tarayıcılar uyarı gösterecek.",
+      "no": "Eklenti bu servise artık sertifika sağlamayacak. Başka bir sertifika yoksa ziyaretçileriniz hata görecek.",
+      "no_token": "Eklentinin bunu oluşturmak için bir Cloudflare token'ına ihtiyacı var: gelişmiş seçeneklere bir tane ekleyin."
+    }
+  },
+  "rule": {
+    "label": "Yasaklı adreslerin Cloudflare'de engellenmesi",
+    "help": "BunkerWeb'in yasakladığı adresler sunucunuza ulaşmadan durdurulur.",
+    "on": "Evet",
+    "off": "Hayır",
+    "missing": "Kurulu değil",
+    "unconfirmed": "Doğrulanmadı",
+    "suspended": "Askıda",
+    "suspended_in": "Biri kuralı Cloudflare'de kapatmış: {{names}}",
+    "changed": "Başka bir şey yapıyor",
+    "changed_to": "Biri Cloudflare'de kuralın yaptığı işlemi değiştirmiş: {{actions}}",
+    "choice": {
+      "no": "Hayır",
+      "yes": "Evet"
+    },
+    "effect": {
+      "no": "Cloudflare yasaklı adresleri geçirecek. BunkerWeb onları engellemeye devam eder.",
+      "yes": "Eklenti, Cloudflare'deki alan adınıza bir güvenlik duvarı kuralı ekleyecek. Ücretsiz plan beş kurala izin verir.",
+      "setup": "BunkerWeb yasaklarını Cloudflare'e gönderene kadar orada hiçbir şey engellenmeyecek. Kaydettikten sonra bu sayfa doldurulacak ayarları listeleyecek."
+    }
+  },
+  "visits": {
+    "heading": "Şüpheli ziyaretler",
+    "text": "Cloudflare'den geçmediler veya onun sertifikası olmadan geldiler. BunkerWeb yalnızca en yenilerini saklar.",
+    "limits": "Burada sayılmayanlar: engellenen ziyaretleri yalnızca kayıtlarda görünen TCP ve UDP servisleri ile metrikleri kapalı olan servisler.",
+    "none": "Son zamanlarda şüpheli ziyaret yok.",
+    "unknown": "Bilinmiyor: hiçbir instance rakamlarını vermedi.",
+    "unwatched": "Servislerinizin hiçbiri ziyaretlerin nereden geldiğini kontrol etmiyor.",
+    "default_server": "Hiçbir servise ait olmayan ad",
+    "trust": "Cloudflare'siz, doğrudan ziyaretler",
+    "aop": "Cloudflare sertifikası olmayan ziyaretler",
+    "denied": "Engellendi",
+    "noted": "İçeri alındı",
+    "count": "Ziyaretler: {{number}}",
+    "last": "Sonuncusu: {{date}}",
+    "addresses": "Nereden geliyorlar",
+    "partial": "Listelenmeyen daha eski adresler: {{number}}",
+    "message": "Kayıtlardaki son mesaj"
+  },
+  "bans": {
+    "heading": "Cloudflare'de yasaklı adresler",
+    "blocked": "BunkerWeb bu adresleri yasakladı ve Cloudflare'e gönderdi; Cloudflare onları şunlar için engelliyor:",
+    "listed": "BunkerWeb bu adresleri yasakladı ve Cloudflare'e gönderdi, ancak Cloudflare onları henüz hiçbir servis için engellemiyor. Bunun için bir servis açın ve “Yasaklı adreslerin Cloudflare'de engellenmesi” sorusuna “Evet” yanıtını verin.",
+    "none": "Şu anda yasaklı adres yok.",
+    "updating": "Cloudflare bir değişikliği uyguluyor. Liste bir dakika içinde geri gelir.",
+    "last": "Son başarılı güncelleme:",
+    "manage": "Yasakları BunkerWeb'de görün veya kaldırın"
+  },
+  "scope": {
+    "label": "Hangi sertifika kabul edilsin",
+    "choice": {
+      "global": "Tüm Cloudflare müşterilerininki",
+      "zone": "Alan adımınki"
+    },
+    "effect": {
+      "global": "Başka bir Cloudflare müşterisi kendini sizin yerinize koyabilir. Ardından Cloudflare'de alan adı için (Zone-level) Authenticated Origin Pulls özelliğini kapatın: alan adının sertifikasının süresi dolunca tüm ziyaretçiler reddedilirdi.",
+      "zone": "Eklenti Cloudflare'de alan adınız için bir sertifika oluşturacak, sonra başka hiçbirini kabul etmeyecek. Cloudflare token'ının Zone:Read ve SSL and Certificates:Edit izinlerine ihtiyacı var.",
+      "no_token": "Eklentinin bu sertifikayı oluşturmak için bir Cloudflare token'ına ihtiyacı var. O zamana kadar tüm Cloudflare müşterilerinin ortak sertifikasını kabul eder."
+    }
+  },
+  "use": {
+    "label": "Bu servis için Cloudflare kullan",
+    "help": "BunkerWeb, Cloudflare arkasındaki ziyaretçilerinizin gerçek adresini bulur ve bu sayfadaki seçimler uygulanır.",
+    "choice": {
+      "yes": "Evet",
+      "no": "Hayır"
+    },
+    "effect": {
+      "yes": "Bu servisin ziyaretçileri Cloudflare üzerinden geliyorsa bunu seçin. Hiçbir ziyaret engellenmeyecek. Bir Cloudflare token'ı tanımlıysa eklenti, yalnızca Cloudflare'in tanıdığı bir HTTPS sertifikası da oluşturacak.",
+      "blocking": "Bu servisin diğer seçimleri zaten ziyaretleri engelliyor ve hemen uygulanacak: Cloudflare üzerinden gelmeyen tüm ziyaretçiler reddedilecek.",
+      "no": "BunkerWeb, Cloudflare adreslerini ziyaretçilerinizin adresi sanacak ve onları yasaklayabilecek. Doğrudan ziyaretler içeri girecek ve eklentinin HTTPS sertifikası artık kullanılmayacak."
+    }
+  },
+  "save": {
+    "submit": "Kaydet",
+    "cancel": "İptal",
+    "confirm": "Ziyaretçilerin reddedilebileceğini veya hata görebileceğini anlıyorum.",
+    "saving": "Kaydediliyor…",
+    "saved": "Kaydedildi. BunkerWeb bunu yaklaşık bir dakika içinde ziyaretçilerinize uygular.",
+    "unchanged": "BunkerWeb eski değeri korudu: bu ayar bir taslak veya başka bir yerden geliyor.",
+    "locked": "Bu arayüzün dışında tanımlanmış (ortam değişkenleri, Docker etiketleri…): oradan değiştirin.",
+    "gone": "Bu servis artık yok. Sayfayı yenileyin.",
+    "failed": "Hiçbir şey kaydedilmedi. Sayfayı yenileyip tekrar deneyin.",
+    "reader": "Bu seçimleri yalnızca bir yönetici değiştirebilir."
+  },
+  "link": {
+    "jobs": "İşler",
+    "instances": "Instance'lar"
+  }
+}

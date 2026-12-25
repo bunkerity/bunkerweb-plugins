@@ -8,6 +8,7 @@ themselves.
 """
 
 from ipaddress import IPv4Address, IPv6Address, ip_network
+from json import loads
 from os import getenv
 from pathlib import Path
 from typing import Dict, Optional, Tuple
@@ -61,6 +62,23 @@ def parse_ban_key(key) -> Optional[str]:
     if ip.startswith("{") and ip.endswith("}"):
         ip = ip[1:-1]
     return ip or None
+
+
+def ban_record(value) -> dict:
+    """The reason, the service and the start of a ban from its Redis value, which may be the bare reason."""
+    text = value.decode("utf-8", "replace") if isinstance(value, bytes) else value if isinstance(value, str) else ""
+    try:
+        record = loads(text)
+    except ValueError:
+        record = None
+    if not isinstance(record, dict):
+        record = {"reason": text}
+    service, since = record.get("service"), record.get("date")
+    return {
+        "reason": str(record.get("reason") or ""),
+        "service": "" if service in (None, "unknown", "_") else str(service),
+        "since": int(since) if isinstance(since, (int, float)) and since > 0 else None,
+    }
 
 
 def canonical_ip(value: Optional[str]) -> Optional[IPv4Address | IPv6Address]:

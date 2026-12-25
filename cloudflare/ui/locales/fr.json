@@ -1,0 +1,400 @@
+{
+  "broken": "Cette page n’a pas pu être construite. Le journal de l’interface web dit pourquoi.",
+  "unknown": "Inconnu",
+  "date": "{{date}}",
+  "more": "{{number}} de plus",
+  "verdict": {
+    "fix": {
+      "title": "Il y a quelque chose à corriger",
+      "text": "Commencez par le premier point ci-dessous : c’est le plus urgent."
+    },
+    "unsure": {
+      "title": "Rien à corriger, mais des vérifications n’ont pas pu être faites",
+      "text": "La liste ci-dessous dit lesquelles."
+    },
+    "ok": {
+      "title": "Tout est en ordre",
+      "text": "Le plugin fonctionne et fait ce que vos réglages demandent."
+    },
+    "unused": {
+      "title": "Aucun service n’utilise encore Cloudflare",
+      "text": "Ouvrez un service, choisissez le plugin Cloudflare et activez-le."
+    }
+  },
+  "fact": {
+    "services": "Services qui utilisent ce plugin",
+    "bans": "Adresses bannies chez Cloudflare",
+    "updating": "Mise à jour en cours"
+  },
+  "fix": {
+    "heading": "À corriger",
+    "todo": "Que faire",
+    "instances": {
+      "title": "Des instances BunkerWeb ne répondent pas",
+      "why": "Cette page ne sait rien d’elles, et elles ne protègent peut-être pas vos services.",
+      "action": "Vérifiez leur état sur la page Instances, puis lisez leur journal."
+    },
+    "ranges": {
+      "title": "Les visites directes ne peuvent pas être bloquées",
+      "why": "Ces instances n’ont pas la liste des adresses de Cloudflare. Elles ne savent pas distinguer Cloudflare du reste, donc elles laissent entrer tout le monde.",
+      "action": "Redémarrez ces instances. Si cela ne suffit pas, réinstallez le plugin."
+    },
+    "refused": {
+      "title": "Ces services refusent tous leurs visiteurs",
+      "why": "Ils exigent le certificat de Cloudflare, mais Cloudflare ne le présente pas.",
+      "action": "Pour laisser entrer les visiteurs tout de suite, choisissez « Surveiller » pour le certificat de Cloudflare, dans chacun de ces services. Corrigez ensuite le point qui concerne leur domaine, plus bas."
+    },
+    "plain": {
+      "title": "Cloudflare ne chiffre pas sa connexion vers BunkerWeb",
+      "why": "Vos visiteurs peuvent voir une erreur (trop de redirections), ou ce qu’ils envoient peut être lu en chemin.",
+      "action": "Chez Cloudflare, choisissez le mode de chiffrement Full (strict), une fois que chaque site du domaine a un certificat valable."
+    },
+    "unpresented": {
+      "title": "Cloudflare ne présente pas le certificat que vos services demandent",
+      "why": "Les services qui l’exigent refusent tous leurs visiteurs. Les autres ne font que le noter.",
+      "action": "Chez Cloudflare, activez Authenticated Origin Pulls, au niveau indiqué à côté du domaine."
+    },
+    "paused": {
+      "title": "Cloudflare est en pause pour ce domaine",
+      "why": "Les visiteurs arrivent directement sur votre serveur. Les services qui n’acceptent que Cloudflare les refusent, les autres perdent sa protection, et les navigateurs peuvent signaler un problème de certificat.",
+      "action": "Chez Cloudflare, mettez fin à la pause."
+    },
+    "late": {
+      "title": "Les tâches automatiques ne tournent plus",
+      "why": "Les certificats ne sont plus renouvelés, et cette page n’est peut-être plus à jour.",
+      "action": "Vérifiez que le scheduler tourne, puis lisez son journal."
+    },
+    "no_certificate": {
+      "title": "Le certificat HTTPS manque",
+      "why": "Cloudflare ne peut pas joindre ces services en HTTPS, sauf s’ils ont un certificat venu d’ailleurs.",
+      "action": "Vérifiez que le jeton Cloudflare a le droit de créer des certificats. Si ces services ont leur propre certificat, choisissez « Je m’en occupe » dans chacun d’eux."
+    },
+    "certificate": {
+      "title": "Le certificat HTTPS va bientôt expirer",
+      "why": "Il aurait déjà dû être renouvelé. Une fois qu’il aura expiré, vos visiteurs pourront voir une erreur.",
+      "action": "Vérifiez que le jeton Cloudflare a le droit de créer des certificats, puis lisez le journal de la tâche."
+    },
+    "zone_certificate": {
+      "title": "Le certificat que Cloudflare présente à BunkerWeb va bientôt expirer",
+      "why": "Une fois qu’il aura expiré, tous les visiteurs du domaine seront refusés, même par les services qui ne font que noter son absence.",
+      "action": "Le plugin aurait dû le renouveler : lisez le journal de la tâche. Si vous avez ajouté ce certificat vous-même chez Cloudflare, ajoutez-y en un nouveau."
+    },
+    "zone_pulls": {
+      "title": "Cloudflare présente encore un certificat qu’aucun service ne demande",
+      "why": "Vos services peuvent le refuser, et une fois qu’il aura expiré, tous les visiteurs du domaine seront refusés.",
+      "action": "Chez Cloudflare, désactivez Authenticated Origin Pulls au niveau du domaine (Zone-level), ou faites demander ce certificat par les services du domaine."
+    },
+    "cf-trusted-ips-download": {
+      "title": "La liste des adresses de Cloudflare n’a pas pu être mise à jour",
+      "why": "La dernière liste connue reste utilisée. Si Cloudflare a ajouté des adresses depuis, les visiteurs qui passent par elles peuvent être refusés.",
+      "action": "Ouvrez la page Tâches, lisez le journal de cette tâche, puis relancez-la."
+    },
+    "cf-manage-origin-certs": {
+      "title": "Les certificats HTTPS n’ont pas pu être vérifiés",
+      "why": "Ils risquent de ne pas être créés ou renouvelés.",
+      "action": "Ouvrez la page Tâches, lisez le journal de cette tâche, puis relancez-la."
+    },
+    "cf-aop-ca-download": {
+      "title": "La référence qui sert à reconnaître Cloudflare n’a pas pu être mise à jour",
+      "why": "La dernière connue reste utilisée. Si elle a changé depuis, le certificat de Cloudflare risque de ne plus être reconnu.",
+      "action": "Ouvrez la page Tâches, lisez le journal de cette tâche, puis relancez-la."
+    },
+    "cf-manage-aop-certs": {
+      "title": "Les certificats de vos domaines n’ont pas pu être vérifiés",
+      "why": "Ils risquent de ne pas être créés ou renouvelés, et vos services peuvent continuer d’accepter celui que partagent tous les clients de Cloudflare.",
+      "action": "Ouvrez la page Tâches, lisez le journal de cette tâche, puis relancez-la."
+    },
+    "cf-edge-ban-sync": {
+      "title": "Les bannissements n’ont pas pu être envoyés à Cloudflare",
+      "why": "Les plus récents peuvent y manquer, et des adresses libérées depuis peuvent y être encore bloquées.",
+      "action": "Ouvrez la page Tâches, lisez le journal de cette tâche, puis relancez-la."
+    },
+    "cf-edge-ban-rule": {
+      "title": "La règle qui bloque les adresses bannies n’a pas pu être vérifiée",
+      "why": "Elle manque peut-être chez Cloudflare, ou n’y est plus à jour.",
+      "action": "Ouvrez la page Tâches, lisez le journal de cette tâche, puis relancez-la."
+    },
+    "cf-zone-status": {
+      "title": "L’état de vos domaines n’a pas pu être lu chez Cloudflare",
+      "why": "Ce que cette page dit de vos domaines n’est peut-être plus à jour.",
+      "action": "Ouvrez la page Tâches, lisez le journal de cette tâche, puis relancez-la."
+    },
+    "unreadable": {
+      "title": "Le plugin n’a pas accès à vos domaines Cloudflare",
+      "why": "Il ne peut gérer ni le certificat de vos domaines, ni la règle qui bloque les adresses bannies. Sans jeton valable, il ne peut pas non plus créer de certificat HTTPS.",
+      "action": "Vérifiez le jeton Cloudflare de ces services : il doit être valable et avoir le droit de lire vos domaines."
+    },
+    "outside": {
+      "title": "Des noms ne font partie d’aucun de vos domaines Cloudflare",
+      "why": "Ni le certificat de vos domaines, ni la règle qui bloque les adresses bannies ne les couvrent.",
+      "action": "Donnez au jeton Cloudflare le droit de lire leur domaine, ou retirez ces noms du service."
+    },
+    "rule_setup": {
+      "title": "Les adresses bannies ne sont pas bloquées chez Cloudflare",
+      "why": "Vous l’avez demandé, mais BunkerWeb n’envoie pas encore ses bannissements à Cloudflare.",
+      "action": "Remplissez les réglages ci-dessous."
+    },
+    "rule": {
+      "title": "Les adresses bannies ne sont peut-être pas bloquées chez Cloudflare",
+      "why": "Vous l’avez demandé, mais la règle qui les bloque manque ou n’a pas pu être confirmée.",
+      "action": "Vérifiez que le jeton Cloudflare a le droit de gérer les règles de pare-feu, puis lisez le journal de la tâche."
+    },
+    "full": {
+      "title": "Cloudflare ne vérifie pas le certificat de votre serveur",
+      "why": "Il accepterait n’importe quel serveur qui se ferait passer pour le vôtre.",
+      "action": "Chez Cloudflare, choisissez le mode de chiffrement Full (strict), une fois que chaque site du domaine a un certificat valable."
+    }
+  },
+  "unchecked": {
+    "heading": "Impossible à vérifier",
+    "settings": "Les réglages de vos services n’ont pas pu être lus.",
+    "statuses": "Les instances n’ont pas pu être lues : rien ne montre que le plugin fonctionne.",
+    "metrics": "Aucune instance n’a donné ses chiffres : impossible de savoir si des visites ont été bloquées.",
+    "jobs": "L’historique des tâches automatiques n’a pas pu être lu.",
+    "never": "Ces tâches automatiques n’ont pas encore tourné.",
+    "bans": "Le nombre d’adresses bannies chez Cloudflare n’est pas encore connu.",
+    "status": "L’état de vos domaines Cloudflare n’est pas encore connu. Il est lu toutes les heures.",
+    "zones": "Le plugin ne peut pas lire vos domaines Cloudflare. Donnez-lui un jeton valable qui en a le droit.",
+    "ssl": "Le mode de chiffrement choisi chez Cloudflare n’a pas pu être lu. Le jeton n’en a peut-être pas le droit.",
+    "pulls": "Rien ne dit si Cloudflare présente son certificat pour ces domaines. Le jeton n’a peut-être pas le droit de le lire.",
+    "authority": "Vous avez choisi votre propre autorité de certification : la page ne peut pas dire si Cloudflare présente le bon certificat.",
+    "stored_certificate": "Le certificat HTTPS de ces services n’a pas pu être lu.",
+    "zone_certificates": "Les certificats de vos domaines n’ont pas pu être lus.",
+    "rules": "L’état de la règle qui bloque les adresses bannies n’a pas pu être lu."
+  },
+  "technical": {
+    "heading": "Détails techniques",
+    "where": "Chez Cloudflare",
+    "setting": "Réglage",
+    "permission": "Permission du jeton",
+    "job": "Tâche",
+    "instance": "Instance",
+    "addresses": "Liste des adresses de Cloudflare mise à jour",
+    "domains": "Domaines lus chez Cloudflare",
+    "bans": "Bannissements envoyés à Cloudflare",
+    "never": "Aucune réussite récente"
+  },
+  "note": {
+    "expires": "expire le {{date}}",
+    "expired": "expiré depuis le {{date}}",
+    "last_run": "dernier passage : {{date}}",
+    "last_success": "Dernière réussite : {{date}}",
+    "no_success": "Aucune réussite récente",
+    "unknown_certificate": "certificat inconnu",
+    "unconfirmed": "non confirmé"
+  },
+  "services": {
+    "heading": "Vos services",
+    "others": "Services qui n’utilisent pas Cloudflare : {{number}}",
+    "none": "Aucun service n’utilise ce plugin.",
+    "unreadable": "Les réglages de vos services n’ont pas pu être lus.",
+    "settings": "Jeton Cloudflare et options avancées (en anglais)",
+    "search": "Rechercher",
+    "search_hint": "Service, domaine ou adresse",
+    "show": "Afficher",
+    "all": "Tout",
+    "no_match": "Rien ne correspond à votre recherche."
+  },
+  "state": {
+    "fix": {
+      "title": "À corriger",
+      "text": "La liste en haut de la page dit quoi faire."
+    },
+    "unknown": {
+      "title": "Non confirmé",
+      "text": "Rien ne montre que le plugin filtre les visites de ce service."
+    },
+    "closed": {
+      "title": "Cloudflare uniquement",
+      "text": "Seules les visites qui passent par Cloudflare entrent."
+    },
+    "watch": {
+      "title": "Surveillé, sans blocage",
+      "text": "Les visites qui contournent Cloudflare sont notées, mais elles entrent."
+    },
+    "open": {
+      "title": "Ouvert aux visites directes",
+      "text": "Toute personne qui connaît l’adresse de votre serveur peut contourner Cloudflare."
+    },
+    "off": {
+      "title": "N’utilise pas Cloudflare",
+      "text": "BunkerWeb ne fait rien de particulier pour ce service."
+    }
+  },
+  "web_only": "Services web uniquement",
+  "zone": {
+    "label": "Domaine chez Cloudflare",
+    "help": "Le domaine de votre compte Cloudflare dont ce service fait partie.",
+    "none": "Aucun",
+    "paused": "En pause chez Cloudflare : {{names}}",
+    "outside": "Dans aucun de vos domaines : {{names}}"
+  },
+  "clients": {
+    "label": "Visites directes",
+    "help": "Celles qui arrivent sur votre serveur sans passer par Cloudflare.",
+    "blocked": "Bloquées",
+    "noted": "Notées, pas bloquées",
+    "allowed": "Acceptées",
+    "detect": "BunkerWeb est en mode détection pour ce service : il ne bloque rien.",
+    "choice": {
+      "no": "Laisser entrer",
+      "yes": "Bloquer"
+    },
+    "effect": {
+      "no": "Toute personne qui connaît l’adresse de votre serveur pourra contourner Cloudflare.",
+      "yes": "Seules les visites qui passent par Cloudflare entreront : les vôtres aussi seront refusées si vous allez directement sur le serveur. Vérifiez d’abord que ce service est en Proxied (nuage orange) dans la page DNS de Cloudflare.",
+      "detect": "BunkerWeb est en mode détection pour ce service : ces visites seront seulement notées.",
+      "paused": "Cloudflare est en pause pour {{names}} : ses visiteurs arrivent directement sur votre serveur, et ils seront tous refusés.",
+      "outside": "Ces noms ne font partie d’aucun de vos domaines Cloudflare : {{names}}. Leurs visiteurs arrivent directement sur votre serveur, et ils seront tous refusés.",
+      "unsure": "Cette page ne peut pas vérifier que ce service passe par Cloudflare. Si ce n’est pas le cas, tous ses visiteurs seront refusés."
+    }
+  },
+  "pulls": {
+    "label": "Certificat de Cloudflare",
+    "help": "À chaque visite, Cloudflare peut prouver son identité en présentant un certificat, comme une carte d’identité.",
+    "required": "Exigé",
+    "noted": "Vérifié, mais rien n’est bloqué",
+    "off": "Pas demandé",
+    "replaced": "Remplacé par les réglages du plugin mTLS",
+    "shared": "Celui que partagent tous les clients de Cloudflare.",
+    "custom": "Un certificat signé par l’autorité que vous avez choisie.",
+    "own": "Celui de votre domaine uniquement.",
+    "setup": "Celui de votre domaine, en cours de mise en place. En attendant, celui que partagent tous les clients de Cloudflare est aussi accepté.",
+    "until": "Celui de votre domaine. Celui que partagent tous les clients de Cloudflare est aussi accepté, jusqu’au {{date}}.",
+    "soon": "Celui de votre domaine. Celui que partagent tous les clients de Cloudflare est aussi accepté, jusqu’au prochain passage du plugin.",
+    "outside": "Celui de votre domaine, et celui que partagent tous les clients de Cloudflare pour les noms qui ne font partie d’aucun de vos domaines.",
+    "progress": "Celui de votre domaine. Son avancement est inconnu.",
+    "choice": {
+      "off": "Ne pas demander",
+      "log": "Surveiller",
+      "enforce": "Exiger"
+    },
+    "effect": {
+      "off": "BunkerWeb ne vérifiera plus ce certificat.",
+      "log": "Les visites qui arrivent sans ce certificat entreront, et seront listées sur cette page.",
+      "clean": "Aucune visite récente n’aurait été refusée.",
+      "noted": "Visites récentes qui auraient été refusées : {{number}}. Regardez d’abord d’où elles viennent, plus bas dans les visites suspectes.",
+      "unwatched": "Les visites qui arrivent sans ce certificat seront refusées. Pour savoir lesquelles avant de bloquer, choisissez « Surveiller » pendant quelques jours.",
+      "detect": "BunkerWeb est en mode détection pour ce service : les visites sans ce certificat seront seulement notées.",
+      "plain": "Cloudflare ne chiffre pas sa connexion vers BunkerWeb pour {{names}}, donc il ne peut pas présenter son certificat : tous les visiteurs seront refusés.",
+      "unpresented": "Cloudflare ne présente pas ce certificat pour {{names}} : tous les visiteurs seront refusés. Activez d’abord Authenticated Origin Pulls chez Cloudflare.",
+      "unsure": "Cette page ne peut pas vérifier que Cloudflare présente ce certificat. Si ce n’est pas le cas, tous les visiteurs seront refusés."
+    }
+  },
+  "ssl": {
+    "label": "Connexion entre Cloudflare et votre serveur",
+    "help": "La deuxième moitié du trajet, une fois la visite arrivée chez Cloudflare.",
+    "verified": "Chiffrée et vérifiée",
+    "encrypted": "Chiffrée, pas vérifiée",
+    "plain": "Pas chiffrée",
+    "mode": "Mode choisi chez Cloudflare : {{mode}}"
+  },
+  "certificate": {
+    "label": "Certificat HTTPS",
+    "help": "Celui que votre serveur présente à Cloudflare. Le plugin le crée et le renouvelle.",
+    "valid": "Valable jusqu’au {{date}}",
+    "expired": "Expiré depuis le {{date}}",
+    "unmanaged": "Pas géré par le plugin",
+    "pending": "Pas encore créé",
+    "missing": "Manquant",
+    "no_token": "Le plugin a besoin d’un jeton Cloudflare pour le créer.",
+    "choice": {
+      "yes": "Le plugin s’en occupe",
+      "no": "Je m’en occupe"
+    },
+    "effect": {
+      "yes": "Le plugin créera un certificat et le renouvellera. Seul Cloudflare le reconnaît : les navigateurs qui vont directement sur le serveur afficheront un avertissement.",
+      "no": "Le plugin ne fournira plus de certificat à ce service. S’il n’en a pas d’autre, vos visiteurs verront une erreur.",
+      "no_token": "Le plugin a besoin d’un jeton Cloudflare pour le créer : ajoutez-en un dans les options avancées."
+    }
+  },
+  "rule": {
+    "label": "Adresses bannies bloquées chez Cloudflare",
+    "help": "Les adresses que BunkerWeb bannit sont arrêtées avant d’atteindre votre serveur.",
+    "on": "Oui",
+    "off": "Non",
+    "missing": "Pas en place",
+    "unconfirmed": "Non confirmé",
+    "suspended": "Suspendu",
+    "suspended_in": "Quelqu’un a désactivé la règle chez Cloudflare : {{names}}",
+    "changed": "Fait autre chose",
+    "changed_to": "Quelqu’un a changé ce que fait la règle chez Cloudflare : {{actions}}",
+    "choice": {
+      "no": "Non",
+      "yes": "Oui"
+    },
+    "effect": {
+      "no": "Cloudflare laissera passer les adresses bannies. BunkerWeb continue de les bloquer.",
+      "yes": "Le plugin ajoutera une règle de pare-feu à votre domaine chez Cloudflare. L’offre gratuite en autorise cinq.",
+      "setup": "Rien ne sera bloqué chez Cloudflare tant que BunkerWeb n’y envoie pas ses bannissements. Après l’enregistrement, cette page dira quels réglages remplir."
+    }
+  },
+  "visits": {
+    "heading": "Visites suspectes",
+    "text": "Elles ne sont pas passées par Cloudflare, ou sont arrivées sans son certificat. BunkerWeb ne garde que les plus récentes.",
+    "limits": "Non comptés ici : les services TCP et UDP, dont les visites bloquées ne sont que dans les journaux, et les services dont les métriques sont désactivées.",
+    "none": "Aucune visite suspecte récemment.",
+    "unknown": "Inconnu : aucune instance n’a donné ses chiffres.",
+    "unwatched": "Aucun de vos services ne vérifie d’où viennent ses visites.",
+    "default_server": "Nom d’aucun service",
+    "trust": "Visites directes, sans Cloudflare",
+    "aop": "Visites sans le certificat de Cloudflare",
+    "denied": "Bloquées",
+    "noted": "Laissées entrer",
+    "count": "Visites : {{number}}",
+    "last": "Dernière : {{date}}",
+    "addresses": "D’où elles viennent",
+    "partial": "Adresses plus anciennes non affichées : {{number}}",
+    "message": "Dernier message dans le journal"
+  },
+  "bans": {
+    "heading": "Adresses bannies chez Cloudflare",
+    "blocked": "BunkerWeb a banni ces adresses et les a envoyées à Cloudflare, qui les bloque pour :",
+    "listed": "BunkerWeb a banni ces adresses et les a envoyées à Cloudflare, mais il ne les bloque encore pour aucun service. Pour cela, ouvrez un service et répondez « Oui » à « Adresses bannies bloquées chez Cloudflare ».",
+    "none": "Aucune adresse bannie en ce moment.",
+    "updating": "Cloudflare applique un changement. La liste revient d’ici une minute.",
+    "last": "Dernier envoi réussi :",
+    "manage": "Voir ou lever les bannissements dans BunkerWeb"
+  },
+  "scope": {
+    "label": "Certificat à accepter",
+    "choice": {
+      "global": "Celui de tous les clients de Cloudflare",
+      "zone": "Celui de mon domaine"
+    },
+    "effect": {
+      "global": "Un autre client de Cloudflare pourra se faire passer pour vous. Pensez ensuite à désactiver Authenticated Origin Pulls au niveau du domaine (Zone-level) chez Cloudflare : une fois son certificat expiré, tous les visiteurs seraient refusés.",
+      "zone": "Le plugin créera un certificat pour votre domaine chez Cloudflare, puis n’acceptera plus que lui. Le jeton Cloudflare doit avoir les permissions Zone:Read et SSL and Certificates:Edit.",
+      "no_token": "Le plugin a besoin d’un jeton Cloudflare pour créer ce certificat. D’ici là, il accepte celui de tous les clients de Cloudflare."
+    }
+  },
+  "use": {
+    "label": "Utiliser Cloudflare pour ce service",
+    "help": "BunkerWeb retrouve l’adresse réelle de vos visiteurs derrière Cloudflare, et les choix de cette page s’appliquent.",
+    "choice": {
+      "yes": "Oui",
+      "no": "Non"
+    },
+    "effect": {
+      "yes": "À choisir si les visiteurs de ce service passent par Cloudflare. Aucune visite ne sera bloquée. Si un jeton Cloudflare est défini, le plugin créera aussi un certificat HTTPS que seul Cloudflare reconnaît.",
+      "blocking": "Les autres choix de ce service bloquent déjà des visites, et ils s’appliqueront aussitôt : tous les visiteurs qui ne passent pas par Cloudflare seront refusés.",
+      "no": "BunkerWeb prendra les adresses de Cloudflare pour celles de vos visiteurs, et pourra les bannir. Les visites directes entreront, et le certificat HTTPS du plugin ne servira plus."
+    }
+  },
+  "save": {
+    "submit": "Enregistrer",
+    "cancel": "Annuler",
+    "confirm": "J’ai compris que des visiteurs peuvent être refusés ou voir une erreur.",
+    "saving": "Enregistrement…",
+    "saved": "Enregistré. BunkerWeb l’applique à vos visiteurs d’ici une minute environ.",
+    "unchanged": "BunkerWeb a gardé l’ancienne valeur : ce réglage est un brouillon, ou il vient d’ailleurs.",
+    "locked": "Défini en dehors de cette interface (variables d’environnement, labels Docker…) : changez-le là-bas.",
+    "gone": "Ce service n’existe plus. Rechargez la page.",
+    "failed": "Rien n’a été enregistré. Rechargez la page, puis réessayez.",
+    "reader": "Seul un administrateur peut changer ces choix."
+  },
+  "link": {
+    "jobs": "Tâches",
+    "instances": "Instances"
+  }
+}

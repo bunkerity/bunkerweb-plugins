@@ -65,7 +65,7 @@ repos:
     hooks:
       - id: codespell
         name: Codespell Spell Checker
-        entry: codespell --ignore-regex="(tabEl|Widgits)" --skip */ui/template.html,src/ui/static/js/utils/flatpickr.js,CHANGELOG.md
+        entry: codespell --ignore-regex="(tabEl|Widgits)" --skip */ui/template.html,*/ui/locales/*,src/ui/static/js/utils/flatpickr.js,CHANGELOG.md
         language: python
         types: [text]
 

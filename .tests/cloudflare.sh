@@ -281,7 +281,7 @@ ctl() {
 	docker compose exec -T cfips-mock wget -qO /dev/null "http://cf-api-mock:8080/__ctl?$1" || fail "could not control the mock CF API"
 }
 
-# What the status page reads, or shows: expect_status <what it proves> <zones|bans|failures|page|notices> [line...], see
+# What the status page reads, or shows: expect_status <what it proves> <zones|bans|failures|page|notices|save> [line...], see
 # status.py. The workers only share their metrics every 5 seconds.
 expect_status() {
 	local got retry=0
@@ -305,19 +305,19 @@ end="$(handshake www.example.com | docker compose exec -T bw-scheduler openssl x
 end="${end#*=}"
 end="${end% *}"
 expect_status "the page shows them, with the expiry date of the served certificate" page \
-	"aop.example.com | example.com | Full | $end | Enforced | Accepted | Off" \
-	"tcp.example.com | example.com | Not applied | $end | Not applied | Refused | Not applied" \
-	"www.example.com | example.com | Full | $end | Logged only | Refused | Off" \
-	"www.example.org | example.org | Full (strict) | $end | Logged only | Refused | Off" \
-	"aop.example.com | 173.245.48.2 | Client certificate | Refused" \
-	"www.example.com | 173.245.48.2 | Client certificate | Logged only" \
-	"www.example.com | 192.0.2.10 | Origin address | Refused"
+	"aop.example.com | fix | example.com | Encrypted, not verified | Valid until $end | Required | Allowed | No" \
+	"www.example.com | fix | example.com | Encrypted, not verified | Valid until $end | Checked, but nothing is blocked | Blocked | No" \
+	"tcp.example.com | closed | example.com | Web services only | Valid until $end | Web services only | Blocked | Web services only" \
+	"www.example.org | closed | example.org | Encrypted and verified | Valid until $end | Checked, but nothing is blocked | Blocked | No" \
+	"aop.example.com | 173.245.48.2 | Visits without Cloudflare's certificate | Blocked" \
+	"www.example.com | 173.245.48.2 | Visits without Cloudflare's certificate | Let in" \
+	"www.example.com | 192.0.2.10 | Direct visits, without Cloudflare | Blocked"
+expect_status "it does not change the settings that come from the environment" save locked
 # The mock CA is not the one of Cloudflare, so the page can't judge the client certificates.
-notices=("Cloudflare does not verify the origin certificate: example.com"
-	"Client certificates: aop.example.com, www.example.com, www.example.org")
-expect_status "it says what needs attention, and what it can't tell" notices "${notices[@]}"
+notices=("full: example.com" "authority: aop.example.com, www.example.com, www.example.org")
+expect_status "it says what is to fix, and what it can't tell" notices "${notices[@]}"
 reload_after "cp -a cloudflare /tmp/ && : >cloudflare/trusted_ips.conf"
-expect_status "it points out an instance that has no list of Cloudflare addresses" notices "No list of Cloudflare addresses: bunkerweb" "${notices[@]}"
+expect_status "it points out an instance that has no list of Cloudflare addresses" notices "ranges: bunkerweb" "${notices[@]}"
 refill_cache
 ctl "ssl=ko"
 replay hours
@@ -343,11 +343,11 @@ expect_edge "the rule is the last one of each zone, for the server names of Bunk
 out="$(docker compose exec -T bw-scheduler bwcli ban 1.2.3.4 -exp 3600 2>&1)" || fail "bwcli ban failed: $out"
 replay minutes
 expect_edge "a ban reaches the list" "${rules[@]}" "bunkerweb_bans 1.2.3.4"
-expect_status "the status page counts it" bans "bunkerweb_bans 1"
+expect_status "the status page lists it" bans "bunkerweb_bans 1.2.3.4"
 out="$(docker compose exec -T bw-scheduler bwcli unban 1.2.3.4 2>&1)" || fail "bwcli unban failed: $out"
 replay minutes
 expect_edge "an unban takes it out of the list" "${rules[@]}"
-expect_status "the status page no longer counts it" bans "bunkerweb_bans 0"
+expect_status "the status page no longer lists it" bans "bunkerweb_bans"
 
 echo "ℹ️ Hourly passes: from the shared certificate to the one of the zone ..."
 replay hours

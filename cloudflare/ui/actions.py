@@ -1,20 +1,23 @@
-"""The Cloudflare page of the web UI: what needs an action, and where each service stands.
+"""The Cloudflare page of the web UI: what needs an action, where each service stands, and its main settings.
 
-It only reads BunkerWeb's database and instances, Cloudflare is never called from here. Everything has to stay in this file: the UI
-runs it again for each page, but keeps the modules imported from it until it restarts.
+It only relies on BunkerWeb's database and instances, Cloudflare is never called from here. All the code has to stay in this file: the UI
+runs it again for each page, but keeps the modules imported from it until it restarts. The texts are in locales, one file per language.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from heapq import nlargest
 from itertools import starmap
 from json import loads
 from logging import getLogger
+from pathlib import Path
 from re import search
 from traceback import format_tb
 
 from cryptography import x509
 
+LOCALES = {path.stem: path for path in Path(__file__).with_name("locales").glob("*.json")}
+ENGLISH = loads(LOCALES["en"].read_text(encoding="utf-8"))
 # The only settings requested, so that no API token ever reaches the page.
 SETTINGS = (
     "USE_CLOUDFLARE",
@@ -32,152 +35,113 @@ SETTINGS = (
     "USE_REDIS",
     "USE_MTLS",
 )
+# What a service can be set to from the page, and all that a request can write.
+CHOICES = {
+    "clients": {"no": {"CLOUDFLARE_DENY_NON_TRUSTED_IPS": "no"}, "yes": {"CLOUDFLARE_DENY_NON_TRUSTED_IPS": "yes"}},
+    "pulls": {
+        "off": {"CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS": "no"},
+        "log": {"CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS": "yes", "CLOUDFLARE_AOP_MODE": "log"},
+        "enforce": {"CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS": "yes", "CLOUDFLARE_AOP_MODE": "enforce"},
+    },
+    "scope": {"global": {"CLOUDFLARE_AOP_SCOPE": "global"}, "zone": {"CLOUDFLARE_AOP_SCOPE": "zone"}},
+    "certificate": {"yes": {"CLOUDFLARE_MANAGE_ORIGIN_CERTS": "yes"}, "no": {"CLOUDFLARE_MANAGE_ORIGIN_CERTS": "no"}},
+    "rule": {"no": {"CLOUDFLARE_EDGE_BAN_RULE": "no"}, "yes": {"CLOUDFLARE_EDGE_BAN_RULE": "yes"}},
+    "use": {"yes": {"USE_CLOUDFLARE": "yes"}, "no": {"USE_CLOUDFLARE": "no"}},
+}
+# BunkerWeb does not let the UI change the settings of a service that come from elsewhere, such as the environment or Docker labels.
+EDITABLE = {"default", "ui", "api", "wizard"}
 SHARED_CA = "https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem"
 SSL_MODES = {"off": "Off", "flexible": "Flexible", "full": "Full", "strict": "Full (strict)", "origin_pull": "Strict (SSL-only)"}
-CHECKS = {"trust": "Origin address", "aop": "Client certificate"}
+CHECKS = ("trust", "aop")
 # Certificates are renewed 30 days before they expire, and origin ones at a third of their life when it is shorter.
 OVERDUE = timedelta(days=14)
 # cf-manage-aop-certs leaves that long to the TLS sessions opened with the shared certificate.
 EXCLUSIVE_AFTER = timedelta(hours=25)
 PERIODS = {"minute": timedelta(minutes=1), "hour": timedelta(hours=1), "day": timedelta(days=1), "week": timedelta(weeks=1)}
-# Of each check, so that a flood of one does not hide the other. The instances may keep tens of thousands of failures, which take a
+# Addresses of each check, so that a flood of one does not hide the other. The instances may keep tens of thousands of them, which take a
 # browser half a minute to display.
 LISTED = 500
-DETECT = "SECURITY_MODE is detect"
 
-JOBS = {
-    "cf-trusted-ips-download": "The last known ranges stay in use: visitors coming through one that Cloudflare added since may be taken for strangers.",
-    "cf-manage-origin-certs": "Origin certificates may not be created or renewed.",
-    "cf-aop-ca-download": "The last known authority stays in use: Cloudflare's client certificate may no longer be recognized if it changed since.",
-    "cf-manage-aop-certs": "Zone certificates may not be created or renewed, and services may keep accepting the shared one.",
-    "cf-edge-ban-sync": "New bans may not reach Cloudflare, and addresses released since may still be blocked there.",
-    "cf-edge-ban-rule": "The rule that blocks the banned addresses may be missing or out of date at Cloudflare.",
-    "cf-zone-status": "The zones and SSL modes shown on this page may be out of date.",
-}
-STRICT = "In Cloudflare, open SSL/TLS > Overview and choose Full (strict), once every host of the zone has a valid certificate."
-ORIGIN_CERTIFICATES = "Read the messages of cf-manage-origin-certs in the scheduler log and check that CLOUDFLARE_API_TOKEN has SSL and Certificates:Edit."
-# Title, consequence and action of all that can need attention, from the most urgent.
+JOBS = (
+    "cf-trusted-ips-download",
+    "cf-manage-origin-certs",
+    "cf-aop-ca-download",
+    "cf-manage-aop-certs",
+    "cf-edge-ban-sync",
+    "cf-edge-ban-rule",
+    "cf-zone-status",
+)
+STRICT = {"where": ["SSL/TLS > Overview > Full (strict)"]}
+PULLS = "SSL/TLS > Origin Server > Authenticated Origin Pulls"
+# All that can need attention, from the most urgent. The locales explain it in plain words, here are the exact names behind them:
+# where to click at Cloudflare, the settings, the permissions of the token and the job.
 SITUATIONS = {
-    "instances": (
-        "Instances missing from this page",
-        "BunkerWeb does not see them as up, or the plugin does not answer there: their figures and failures are left out, "
-        "and nothing shows that they filter requests.",
-        "Look up their status on the Instances page, then read their log and the one of the scheduler.",
-    ),
-    "ranges": (
-        "No list of Cloudflare addresses",
-        "Without the IPv4 and IPv6 ranges of Cloudflare, these instances let every address through, even when CLOUDFLARE_DENY_NON_TRUSTED_IPS is yes.",
-        "Read the messages of cf-trusted-ips-download in the scheduler log, then restart these instances. "
-        "If that is not enough, reinstall the plugin with its data directory.",
-    ),
-    "refused": (
-        "No request gets through",
-        "CLOUDFLARE_AOP_MODE is enforce, but Cloudflare does not present the client certificate that these services require.",
-        "The entry about their zone, below, tells why and what to change.",
-    ),
-    "plain": (
-        "Cloudflare reaches BunkerWeb over plain HTTP",
-        "By default, BunkerWeb redirects it to HTTPS over and over: browsers give up and show an error. "
-        "Without this redirect, what visitors send and receive can be read on the way.",
-        STRICT,
-    ),
-    "unpresented": (
-        "Cloudflare does not present the required certificate",
-        "Authenticated Origin Pulls are off for the zone, at the level that its services rely on: those whose CLOUDFLARE_AOP_MODE is enforce "
-        "refuse every request, and the others log every request as a failure.",
-        "In Cloudflare, open SSL/TLS > Origin Server > Authenticated Origin Pulls and turn on Global, "
-        "or Zone-level if a service accepts the zone certificate only. Until then, set CLOUDFLARE_AOP_MODE to log.",
-    ),
-    "paused": (
-        "Cloudflare is paused",
-        "Visitors reach BunkerWeb directly: services that only accept Cloudflare refuse them, the others lose its protection, "
-        "and browsers do not trust an origin certificate.",
-        "In Cloudflare, open Overview > Advanced Actions and lift the pause.",
-    ),
-    "late": (
-        "Jobs that no longer run",
-        "Certificates are no longer renewed, and what this page shows of the zones, rules and bans is out of date.",
-        "Check that the scheduler is running, then read its log.",
-    ),
-    "no_certificate": (
-        "No origin certificate",
-        "Cloudflare cannot reach these services over HTTPS, unless another plugin provides their certificate.",
-        f"{ORIGIN_CERTIFICATES} If they have a certificate of their own, set CLOUDFLARE_MANAGE_ORIGIN_CERTS to no.",
-    ),
-    "certificate": (
-        "Origin certificate about to expire",
-        "It should have been renewed already. Once it expires, Cloudflare refuses it in Full (strict) mode and visitors get an error.",
-        ORIGIN_CERTIFICATES,
-    ),
-    "zone_certificate": (
-        "Zone certificate about to expire",
-        "Once it expires, nginx refuses every request of the zone, even when CLOUDFLARE_AOP_MODE is log.",
-        "If you uploaded it to Cloudflare yourself, upload a new one there. Otherwise cf-manage-aop-certs should have renewed it already: "
-        "read its messages in the scheduler log.",
-    ),
-    "zone_pulls": (
-        "Zone-level Authenticated Origin Pulls still on",
-        "Cloudflare presents the certificate of the zone, although no service uses CLOUDFLARE_AOP_SCOPE=zone. If the plugin does not know it, "
-        "services whose CLOUDFLARE_AOP_MODE is enforce refuse it. Once it expires, nginx refuses every request of the zone.",
-        "In Cloudflare, open SSL/TLS > Origin Server > Authenticated Origin Pulls and turn the zone level off, "
-        "or set CLOUDFLARE_AOP_SCOPE to zone for the services of the zone.",
-    ),
-    **{
-        job: (f"{job} failed on its last run", why, "Read its messages in the scheduler log to find the cause, then run it again from the Jobs page.")
-        for job, why in JOBS.items()
+    "instances": {},
+    "ranges": {"setting": ["CLOUDFLARE_DENY_NON_TRUSTED_IPS"], "job": ["cf-trusted-ips-download"]},
+    "refused": {"setting": ["CLOUDFLARE_AOP_MODE = log"]},
+    "plain": STRICT,
+    "unpresented": {"where": [PULLS], "setting": ["CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "CLOUDFLARE_AOP_MODE"]},
+    "paused": {"where": ["Overview > Advanced Actions"]},
+    "late": {},
+    "no_certificate": {
+        "setting": ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_MANAGE_ORIGIN_CERTS"],
+        "permission": ["SSL and Certificates:Edit"],
+        "job": ["cf-manage-origin-certs"],
     },
-    "unreadable": (
-        "Zones could not be read",
-        "The plugin can neither create nor renew the zone certificate of these services, nor manage their WAF rule, and their SSL mode is unknown. "
-        "Without a valid token, it cannot create their origin certificate either.",
-        "Check that CLOUDFLARE_API_TOKEN is set and valid, with the permissions Zone:Read and SSL and Certificates:Edit.",
-    ),
-    "outside": (
-        "Names outside your Cloudflare zones",
-        "Neither the zone certificate nor the WAF rule covers these names, and their SSL mode is unknown.",
-        "Give CLOUDFLARE_API_TOKEN the permission Zone:Read on their zone, or remove them from SERVER_NAME.",
-    ),
-    "rule": (
-        "Banned addresses are not blocked at Cloudflare",
-        "The WAF rule that CLOUDFLARE_EDGE_BAN_RULE asks for is not in place: banned addresses still reach BunkerWeb.",
-        "Read the messages of cf-edge-ban-rule in the scheduler log and check that CLOUDFLARE_API_TOKEN has Zone:Read and Zone WAF:Edit.",
-    ),
-    "full": (
-        "Cloudflare does not verify the origin certificate",
-        "In Full mode it accepts any certificate, even from a server posing as BunkerWeb. Full (strict) verifies the one the plugin provides.",
-        STRICT,
-    ),
+    "certificate": {"setting": ["CLOUDFLARE_API_TOKEN"], "permission": ["SSL and Certificates:Edit"], "job": ["cf-manage-origin-certs"]},
+    "zone_certificate": {"where": [PULLS], "job": ["cf-manage-aop-certs"]},
+    "zone_pulls": {"where": [f"{PULLS} > Zone-level"], "setting": ["CLOUDFLARE_AOP_SCOPE = zone"]},
+    **{job: {"job": [job]} for job in JOBS},
+    "unreadable": {"setting": ["CLOUDFLARE_API_TOKEN"], "permission": ["Zone:Read", "SSL and Certificates:Edit"]},
+    "outside": {"setting": ["CLOUDFLARE_API_TOKEN", "SERVER_NAME"], "permission": ["Zone:Read"]},
+    "rule_setup": {},
+    "rule": {"setting": ["CLOUDFLARE_API_TOKEN"], "permission": ["Zone:Read", "Zone WAF:Edit"], "job": ["cf-edge-ban-rule"]},
+    "full": STRICT,
 }
-# What could not be checked, and why.
+# What could not be checked, and the same exact names.
 UNKNOWNS = {
-    "settings": "Services: their settings could not be read.",
-    "statuses": "Instances: they could not be read, nothing tells whether the plugin runs there.",
-    "metrics": "Failures: no instance gave its metrics.",
-    "jobs": "Jobs: the history of their runs could not be read.",
-    "never": "Jobs: BunkerWeb has no record of a run yet.",
-    "bans": "Banned addresses at Cloudflare: cf-edge-ban-sync, which runs every minute, has left no readable result.",
-    "status": "Zones and SSL modes: cf-zone-status, which runs every hour, has left no readable result.",
-    "zones": "Zones and SSL modes: reading them takes a valid CLOUDFLARE_API_TOKEN with the permission Zone:Read.",
-    "ssl": "SSL mode and shared client certificate: they could not be read. CLOUDFLARE_API_TOKEN may lack the permission Zone Settings:Read.",
-    "pulls": "Zone-level Authenticated Origin Pulls: could not be read. CLOUDFLARE_API_TOKEN may lack the permission SSL and Certificates:Read.",
-    "authority": "Client certificates: CLOUDFLARE_AOP_CA_URL is not the shared authority of Cloudflare, so nothing tells whether the right one is presented.",
-    "stored_certificate": "Origin certificate: the stored file could not be read.",
-    "zone_certificates": "Zone certificates: the result of cf-manage-aop-certs could not be read.",
-    "rules": "WAF rules: the result of cf-edge-ban-rule could not be read.",
+    "settings": {},
+    "statuses": {},
+    "metrics": {},
+    "jobs": {},
+    "never": {},
+    "bans": {"job": ["cf-edge-ban-sync"]},
+    "status": {"job": ["cf-zone-status"]},
+    "zones": {"setting": ["CLOUDFLARE_API_TOKEN"], "permission": ["Zone:Read"]},
+    "ssl": {"setting": ["CLOUDFLARE_API_TOKEN"], "permission": ["Zone Settings:Read"]},
+    "pulls": {"setting": ["CLOUDFLARE_API_TOKEN"], "permission": ["SSL and Certificates:Read"]},
+    "authority": {"setting": ["CLOUDFLARE_AOP_CA_URL"]},
+    "stored_certificate": {"job": ["cf-manage-origin-certs"]},
+    "zone_certificates": {"job": ["cf-manage-aop-certs"]},
+    "rules": {"job": ["cf-edge-ban-rule"]},
 }
 
 
-def _moment(date):
-    """The UI turns the ISO form into local time, the text is what remains without JavaScript."""
-    return {"iso": date.isoformat(), "text": f"{date.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC"}
+def _say(key, **params):
+    """A text of the locales by its key. The UI translates it, the English one is what remains without JavaScript.
+
+    The browser puts the dates into local time and into the form of the language, those without an hour as they are."""
+    text = ENGLISH
+    for part in key.split("."):
+        text = text[part]
+    dates = {name: value.isoformat() for name, value in params.items() if isinstance(value, date)}
+    params |= {name: f"{params[name].astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC" if "T" in iso else iso for name, iso in dates.items()}
+    for name, value in params.items():
+        text = text.replace("{{" + name + "}}", str(value))
+    return {"key": key, "params": params, "dates": dates, "text": text}
 
 
 def _services(config):
-    """The settings of each service. Without multisite there is only one, and no prefix."""
-    names = config["SERVER_NAME"].split()
-    if config["MULTISITE"] != "yes":
-        names = names[:1]
-    return {name: {setting: config.get(f"{name}_{setting}", config.get(setting)) for setting in SETTINGS} for name in sorted(names)}
+    """The settings of each service, and those that the UI may not change. Without multisite there is only one, and no prefix."""
+    names = config["SERVER_NAME"]["value"].split()
+    multisite = config["MULTISITE"]["value"] == "yes"
+    services = {}
+    for name in sorted(names if multisite else names[:1]):
+        entries = {setting: config.get(f"{name}_{setting}") or config[setting] for setting in SETTINGS}
+        # A service may still depart from a global value, wherever that one comes from.
+        locked = {setting for setting, entry in entries.items() if entry["method"] not in EDITABLE and not (multisite and entry["global"])}
+        services[name] = {setting: entry["value"] for setting, entry in entries.items()} | {"locked": locked}
+    return services
 
 
 def _jobs(jobs, now):
@@ -190,8 +154,8 @@ def _jobs(jobs, now):
         last, succeeded = runs[0] if runs else (None, None)
         found[name] = {
             "succeeded": succeeded,
-            "success": next((_moment(date) for date, success in runs if success), None),
-            "late": _moment(last) if last and now - last > 2 * PERIODS[job["every"]] + timedelta(hours=1) else None,
+            "success": next((end for end, success in runs if success), None),
+            "late": last if last and now - last > 2 * PERIODS[job["every"]] + timedelta(hours=1) else None,
         }
     return found
 
@@ -239,10 +203,10 @@ def _origin_certificate(pem):
 
 
 def _bans(raw):
-    """How many addresses the list holds at Cloudflare, without a count while it applies a change. Nothing before the first sync."""
+    """The addresses that the list holds at Cloudflare, unknown while it applies a change. Nothing before the first sync."""
     if raw:
-        count = loads(raw)["count"]
-        return {"count": count if count is None else int(count)}
+        bans = loads(raw)["bans"]
+        return {"rows": None if bans is None else [{"ip": ip} | {key: ban[key] for key in ("reason", "service", "since", "until")} for ip, ban in bans.items()]}
 
 
 def _instances(utils):
@@ -259,42 +223,64 @@ def _instances(utils):
 
 
 def _metrics(metrics, up):
-    """The counter of each check, how many failures the instances kept, and the most recent of them."""
+    """The counter of each check, and the failures that the instances kept: by service, check and result, with their most recent addresses."""
     if not metrics and not up:
         # No failure and no instance to ask look the same.
         return None
-    failures = [
-        (float(row["date"]), str(row["server_name"]), str(row["ip"]), CHECKS[check], "Refused" if row["denied"] else "Logged only", str(row["reason"]))
-        for table, rows in metrics.items()
+    groups = {}
+    for table, rows in metrics.items():
+        for check in CHECKS:
+            if not f"{table}_".startswith(f"table_failed_cloudflare_{check}_"):
+                continue
+            for row in rows:
+                group = groups.setdefault((str(row["server_name"]), check, bool(row["denied"])), {"last": 0, "reason": "", "addresses": {}})
+                seen = float(row["date"])
+                if seen >= group["last"]:
+                    group |= {"last": seen, "reason": str(row["reason"])}
+                count, last = group["addresses"].get(ip := str(row["ip"]), (0, 0))
+                group["addresses"][ip] = (count + 1, max(last, seen))
+    listed = {
+        (key, ip)
         for check in CHECKS
-        if f"{table}_".startswith(f"table_failed_cloudflare_{check}_")
-        for row in rows
-    ]
+        for _, key, ip in nlargest(
+            LISTED, ((last, key, ip) for key, group in groups.items() if key[1] == check for ip, (_, last) in group["addresses"].items())
+        )
+    }
     return {check: int(metrics.get(f"counter_failed_cloudflare_{check}", 0)) for check in CHECKS} | {
-        "kept": len(failures),
-        "listed": [
+        "groups": [
             {
-                "date": _moment(datetime.fromtimestamp(date, timezone.utc)),
-                "service": "Default server" if service == "_" else service,
-                "ip": ip,
+                "service": _say("visits.default_server") if service == "_" else service,
                 "check": check,
-                "result": result,
-                "reason": reason,
+                "what": _say(f"visits.{check}"),
+                "denied": denied,
+                "result": _say("visits.denied" if denied else "visits.noted"),
+                "count": _say("visits.count", number=sum(count for count, _ in group["addresses"].values())),
+                "last": _say("visits.last", date=_date(group["last"])),
+                "reason": group["reason"],
+                "addresses": [
+                    {"ip": ip, "count": _say("visits.count", number=count), "last": _say("visits.last", date=_date(last))}
+                    for ip, (count, last) in sorted(group["addresses"].items(), key=lambda item: item[1][1], reverse=True)
+                    if ((service, check, denied), ip) in listed
+                ],
+                "partial": sum(((service, check, denied), ip) not in listed for ip in group["addresses"]),
             }
-            for date, service, ip, check, result, reason in sorted(
-                (row for check in CHECKS.values() for row in nlargest(LISTED, (row for row in failures if row[3] == check))), reverse=True
-            )
-        ],
+            for (service, check, denied), group in sorted(groups.items(), key=lambda item: item[1]["last"], reverse=True)
+        ]
     }
 
 
-def _cell(text, detail="", state="", date=None):
+def _date(timestamp):
+    return datetime.fromtimestamp(timestamp, timezone.utc)
+
+
+def _cell(text, *notes, state=""):
     """What to show at one place. The state is "attention", "unknown", or empty when there is nothing to point out."""
-    return {"text": text, "detail": detail, "state": state, "date": date}
+    return {"text": text, "notes": [note for note in notes if note], "state": state}
 
 
 # None of this applies to the connections of a stream service.
-HTTP_ONLY = _cell("Not applied", "HTTP services only")
+WEB_ONLY = _cell(_say("web_only"))
+UNKNOWN = _say("unknown")
 
 
 def _worst(states):
@@ -320,8 +306,9 @@ class Page:
         self.metrics = (
             self.read("the metrics", lambda: _metrics(instances.get_metrics("cloudflare", instances=reached, redis_client=None), self.up)) if reached else None
         )
-        self.config = self.read("the settings", lambda: db.get_config(filtered_settings=SETTINGS)) or {}
-        services = self.read("the services", lambda: _services(self.config)) if self.config else None
+        config = self.read("the settings", lambda: db.get_config(filtered_settings=SETTINGS, methods=True)) or {}
+        services = self.read("the services", lambda: _services(config)) if config else None
+        self.config = {name: entry["value"] for name, entry in config.items()}
         self.jobs = self.read("the job history", lambda: _jobs(db.get_jobs(), self.now))
         self.status = self.cached("cf-zone-status", "zone_status.json", _zone_status)
         self.certificates = self.cached("cf-manage-aop-certs", "aop_zones.json", _zone_certificates)
@@ -332,7 +319,7 @@ class Page:
 
         self.readable = services is not None
         self.services = {name: settings for name, settings in (services or {}).items() if settings["USE_CLOUDFLARE"] == "yes"}
-        self.others = len(services or {}) - len(self.services)
+        self.others = {name: settings for name, settings in (services or {}).items() if name not in self.services}
         # The zones whose certificate is required by a service, including those that its token no longer reads.
         self.own_zones = {
             zone
@@ -343,6 +330,8 @@ class Page:
         # Without them, the jobs give up and still succeed.
         self.off = [name for name in ("USE_CLOUDFLARE_EDGE_BAN_SYNC", "USE_REDIS") if self.config and self.config.get(name) != "yes"]
         self.no_account = bool(self.config) and not self.config.get("CLOUDFLARE_ACCOUNT_ID")
+        # What the rule needs first.
+        self.setup = self.off or self.no_account
 
     def read(self, what, source):
         """None for a source that is out of reach or unreadable: the rest of the page must not depend on it."""
@@ -356,9 +345,9 @@ class Page:
     def cached(self, job, file_name, parse, **service):
         return self.read(file_name, lambda: parse(self.db.get_job_cache_file(job, file_name, **service)))
 
-    def report(self, key, *subjects):
+    def report(self, key, *subjects, note=None):
         """Note a situation, or something that could not be checked, and return the state of the cell showing it."""
-        self.found.setdefault(key, {}).update(dict.fromkeys(subjects))
+        self.found.setdefault(key, {}).update(dict.fromkeys(subjects, note))
         return "attention" if key in SITUATIONS else "unknown"
 
     def zones(self, name):
@@ -384,106 +373,108 @@ class Page:
         return settings["SERVER_TYPE"] != "stream" and (self.scope(settings) == "zone" or settings["CLOUDFLARE_EDGE_BAN_RULE"] == "yes")
 
     def ending(self, end):
-        return f"{end:%Y-%m-%d}{', expired' if end <= self.now else ''}"
+        return _say("note.expired" if end <= self.now else "note.expires", date=end.date())
 
     def outcome(self, job):
         """Whether the last run of a job succeeded, None without any known run."""
         return (self.jobs or {}).get(job, {}).get("succeeded")
 
     def last_success(self, job):
-        """What to show of the last successful run of a job: a word, or a date."""
         if self.jobs is None:
-            return _cell("Unknown", state="unknown")
+            return UNKNOWN
         date = self.jobs.get(job, {}).get("success")
-        return _cell("" if date else "No recent success", date=date)
+        return _say("date", date=date) if date else _say("technical.never")
 
     def zone_cell(self, name, settings):
         zones, needed = self.zones(name), self.needs_zones(settings)
         if zones is None:
             # The service alone is named when it was added since the last reading.
-            return _cell("Unknown", state=self.report("status", *([] if self.status is None else [name])))
-        details, state = [], ""
+            return _cell(UNKNOWN, state=self.report("status", *([] if self.status is None else [name])))
+        notes, state = [], ""
         if error := self.status[name]["error"]:
-            state = self.report("unreadable" if needed else "zones", f"{name}: {error}")
-            details.append(error)
+            state = self.report("unreadable" if needed else "zones", name, note=error)
         if outside := self.status[name]["outside"]:
-            state = self.report("outside" if needed else "zones", name if outside == name else f"{name}: {outside}")
-            details.append(f"Outside your zones: {outside}")
-        for zone in zones.values():
-            if zone["paused"]:
-                state = self.report("paused", zone["name"])
-                details.append(f"{zone['name']} is paused")
-        return _cell(", ".join(zone["name"] for zone in zones.values()) or ("Unknown" if error else "None"), ". ".join(details), state)
+            state = self.report("outside" if needed else "zones", name, note=None if outside == name else outside)
+            notes.append(_say("zone.outside", names=outside))
+        if paused := [zone["name"] for zone in zones.values() if zone["paused"]]:
+            state = self.report("paused", *paused)
+            notes.append(_say("zone.paused", names=", ".join(paused)))
+        return _cell(", ".join(zone["name"] for zone in zones.values()) or (UNKNOWN if error else _say("zone.none")), *notes, state=state)
 
     def ssl_cell(self, name, settings, certified):
         zones = self.zones(name)
         if not zones:
-            return _cell("Unknown", state="unknown")
-        modes, states = [], set()
+            return _cell(UNKNOWN, state="unknown")
+        states, modes = set(), {zone["ssl"] for zone in zones.values()}
         for zone in zones.values():
-            modes.append(SSL_MODES.get(zone["ssl"], "Unknown"))
             if zone["ssl"] not in SSL_MODES:
                 states.add(self.report("ssl", zone["name"]))
             elif zone["ssl"] in ("off", "flexible"):
-                states.add(self.report("plain", f"{zone['name']} ({modes[-1]})"))
+                states.add(self.report("plain", zone["name"], note=SSL_MODES[zone["ssl"]]))
                 if self.enforced(settings):
                     self.report("refused", name)
             elif zone["ssl"] == "full" and certified:
                 states.add(self.report("full", zone["name"]))
-        return _cell(", ".join(dict.fromkeys(modes)), state=_worst(states))
+        # The weakest of its zones tells what a visit can expect.
+        text = (
+            _say("ssl.plain")
+            if modes & {"off", "flexible"}
+            else UNKNOWN if modes - SSL_MODES.keys() else _say("ssl.encrypted") if "full" in modes else _say("ssl.verified")
+        )
+        known = [label for mode, label in SSL_MODES.items() if mode in modes]
+        return _cell(text, _say("ssl.mode", mode=", ".join(known)) if known else None, state=_worst(states))
 
     def certificate_cell(self, name, settings):
         """The cell, and whether Cloudflare has a valid certificate to verify."""
         if settings["CLOUDFLARE_MANAGE_ORIGIN_CERTS"] != "yes":
-            return _cell("Not managed"), False
+            return _cell(_say("certificate.unmanaged")), False
         dates = self.cached("cf-manage-origin-certs", "origin_cert.pem", _origin_certificate, service_id=name)
         if dates is None:
-            return _cell("Unknown", state=self.report("stored_certificate", name)), False
+            return _cell(UNKNOWN, state=self.report("stored_certificate", name)), False
         if not dates:
             if self.jobs is not None and self.outcome("cf-manage-origin-certs") is None:
-                return _cell("Not created yet"), False
+                return _cell(_say("certificate.pending")), False
             if self.zones(name) is None:
                 # The service was just added: its certificate may be on its way, and nothing tells yet whether it has a token to get one.
-                return _cell("Unknown", state="unknown"), False
+                return _cell(UNKNOWN, state="unknown"), False
+            missing = _say("certificate.missing")
             if not self.status[name]["token"]:
-                return _cell("Missing", "The plugin needs CLOUDFLARE_API_TOKEN to create it"), False
-            return _cell("Missing", state=self.report("no_certificate", name)), False
+                return _cell(missing, _say("certificate.no_token")), False
+            return _cell(missing, state=self.report("no_certificate", name)), False
         end, overdue = dates
         valid = end > self.now
-        state = self.report("certificate", f"{name} ({self.ending(end)})") if overdue < self.now else ""
-        return _cell(f"{end:%Y-%m-%d}", "" if valid else "Expired", state), valid
+        state = self.report("certificate", name, note=self.ending(end)) if overdue < self.now else ""
+        return _cell(_say("certificate.valid" if valid else "certificate.expired", date=end.date()), state=state), valid
 
     def pulls_cell(self, name, settings):
         if settings["CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS"] != "yes":
-            return _cell("Off")
+            return _cell(_say("pulls.off"))
         if not self.scope(settings):
-            return _cell("Not applied", "USE_MTLS is yes, its own certificate authority is used instead")
-        mode, detected, states = "Enforced", "", {self.presented(name, settings)}
-        if not self.enforced(settings):
-            mode, detected = "Logged only", f"{DETECT}. " if settings["CLOUDFLARE_AOP_MODE"] == "enforce" else ""
+            return _cell(_say("pulls.replaced"))
+        states = {self.presented(name, settings)}
+        text = _say("pulls.required" if self.enforced(settings) else "pulls.noted")
+        detected = _say("clients.detect") if settings["CLOUDFLARE_AOP_MODE"] == "enforce" and not self.enforced(settings) else None
         if self.scope(settings) == "global":
-            shared = settings["CLOUDFLARE_AOP_CA_URL"] == SHARED_CA
-            origin = "shared by all Cloudflare customers" if shared else "signed by the authority of CLOUDFLARE_AOP_CA_URL"
-            return _cell(mode, f"{detected}Certificate {origin}", _worst(states))
+            return _cell(text, _say("pulls.shared" if settings["CLOUDFLARE_AOP_CA_URL"] == SHARED_CA else "pulls.custom"), detected, state=_worst(states))
         if self.certificates is None:
-            return _cell(mode, f"{detected}Zone certificate, progress unknown", _worst(states | {self.report("zone_certificates")}))
+            return _cell(text, _say("pulls.progress"), detected, state=_worst(states | {self.report("zone_certificates")}))
 
         service = self.certified(name)
-        zones, date = service["zones"].values(), None
+        zones = service["zones"].values()
         for zone in zones:
             if zone["end"] and zone["end"] - self.now < OVERDUE:
-                states.add(self.report("zone_certificate", f"{zone['name']} ({self.ending(zone['end'])})"))
+                states.add(self.report("zone_certificate", zone["name"], note=self.ending(zone["end"])))
         if service["only"]:
-            detail = "Zone certificate only"
+            progress = _say("pulls.own")
         elif self.status and self.status.get(name, {}).get("outside"):
-            detail = "Zone certificate, the shared one stays accepted because of the names outside your zones"
+            progress = _say("pulls.outside")
         elif not zones or not all(zone["since"] for zone in zones):
-            detail = "Zone certificate being set up, the shared one is accepted"
+            progress = _say("pulls.setup")
         elif (exclusive := max(zone["since"] for zone in zones) + EXCLUSIVE_AFTER) > self.now:
-            detail, date = "Zone certificate, the shared one is accepted until", _moment(exclusive)
+            progress = _say("pulls.until", date=exclusive)
         else:
-            detail = "Zone certificate, the shared one is accepted until the next run of cf-manage-aop-certs"
-        return _cell(mode, detected + detail, _worst(states), date)
+            progress = _say("pulls.soon")
+        return _cell(text, progress, detected, state=_worst(states))
 
     def presented(self, name, settings):
         """The state of a service that requires a client certificate, given the one that Cloudflare presents for each of its zones."""
@@ -492,20 +483,21 @@ class Page:
             # Per-hostname certificates, for instance, which need neither of the two levels.
             return self.report("authority", name)
         for zone_id, zone in (self.zones(name) or {}).items():
+            only = own and self.certified(name)["only"]
             if zone["pulls"]:
                 if zone_id not in self.own_zones:
-                    certificate = ""
+                    note = None
                     if self.certificates is not None:
                         end = self.certificates["zones"].get(zone_id, {}).get("end")
-                        certificate = f" (certificate ends on {self.ending(end)})" if end else " (unknown certificate)"
-                    states.add(self.report("zone_pulls", f"{zone['name']}{certificate}"))
+                        note = self.ending(end) if end else _say("note.unknown_certificate")
+                    states.add(self.report("zone_pulls", zone["name"], note=note))
             elif own and (zone["pulls"] is None or not enforced):
                 # cf-manage-aop-certs turns it on, and fails when it can't.
                 continue
             elif zone["pulls"] is None:
                 states.add(self.report("pulls", zone["name"]))
-            elif zone["shared"] == "off" or (own and self.certified(name)["only"]):
-                states.add(self.report("unpresented", zone["name"]))
+            elif zone["shared"] == "off" or only:
+                states.add(self.report("unpresented", zone["name"], note="Zone-level" if only else "Global"))
                 if enforced:
                     self.report("refused", name)
             elif zone["shared"] is None:
@@ -514,112 +506,187 @@ class Page:
 
     def rule_cell(self, name, settings):
         if settings["CLOUDFLARE_EDGE_BAN_RULE"] != "yes":
-            return _cell("Off")
+            return _cell(_say("rule.off"))
+        missing, unconfirmed = _say("rule.missing"), _say("rule.unconfirmed")
         zones = self.zones(name)
-        if self.off or self.no_account:
-            names = [zone["name"] for zone in (zones or {}).values()] or [name]
-            return _cell("Not in place", state=self.report("rule", *names))
+        if self.setup:
+            return _cell(missing, state=self.report("rule_setup", *([zone["name"] for zone in (zones or {}).values()] or [name])))
         succeeded = self.outcome("cf-edge-ban-rule")
         if zones is None or (zones and succeeded is None):
             # The entries about the zones and the jobs tell why.
-            return _cell("Unknown", state="unknown")
+            return _cell(UNKNOWN, state="unknown")
         if not zones:
             # The entry about its names or its unreadable zones tells why. A rule outlives the token that placed it.
-            return _cell("Not confirmed" if self.status[name]["error"] else "Not in place", state="attention")
+            return _cell(unconfirmed if self.status[name]["error"] else missing, state="attention")
         if self.rules is None:
-            return _cell("Unknown", state=self.report("rules"))
+            return _cell(UNKNOWN, state=self.report("rules"))
         if absent := [zone["name"] for zone_id, zone in zones.items() if zone_id not in self.rules]:
-            return _cell("Not in place", state=self.report("rule", *absent))
+            return _cell(missing, state=self.report("rule", *absent))
         # The job writes its registry before it creates the rule: only a successful run proves that the rule exists.
         if not succeeded:
-            return _cell("Not confirmed", state=self.report("rule", *(f"{zone['name']} (not confirmed)" for zone in zones.values())))
+            return _cell(unconfirmed, state=self.report("rule", *(zone["name"] for zone in zones.values()), note=_say("note.unconfirmed")))
         if suspended := [zone["name"] for zone_id, zone in zones.items() if not self.rules[zone_id][0]]:
-            return _cell("Suspended", f"Turned off at Cloudflare in {', '.join(suspended)}")
+            return _cell(_say("rule.suspended"), _say("rule.suspended_in", names=", ".join(suspended)))
         actions = sorted({self.rules[zone_id][1] for zone_id in zones} - {"block"})
-        return _cell("In place", f"Its action is {' or '.join(actions)}, not block" if actions else "")
+        return _cell(_say("rule.changed"), _say("rule.changed_to", actions=", ".join(actions))) if actions else _cell(_say("rule.on"))
 
     def clients_cell(self, settings):
         if settings["CLOUDFLARE_DENY_NON_TRUSTED_IPS"] != "yes":
-            return _cell("Accepted")
-        return _cell("Logged only", DETECT) if settings["SECURITY_MODE"] == "detect" else _cell("Refused")
+            return _cell(_say("clients.allowed"))
+        return _cell(_say("clients.noted"), _say("clients.detect")) if settings["SECURITY_MODE"] == "detect" else _cell(_say("clients.blocked"))
+
+    def standing(self, settings, cells):
+        """Where a service stands, in one word. Never better than what the page could check."""
+        if any(cell["state"] == "attention" for cell in cells.values()):
+            return "fix"
+        if not self.up or self.found.keys() & {"instances", "ranges"}:
+            return "unknown"
+        asked = settings["CLOUDFLARE_DENY_NON_TRUSTED_IPS"] == "yes"
+        scope = settings["SERVER_TYPE"] != "stream" and self.scope(settings)
+        if (asked and settings["SECURITY_MODE"] != "detect") or (scope and self.enforced(settings)):
+            return "closed"
+        return "watch" if asked or scope else "open"
+
+    def direct(self, name):
+        """What blocking the direct visits of a service would do."""
+        zones = self.zones(name)
+        if paused := [zone["name"] for zone in (zones or {}).values() if zone["paused"]]:
+            return "paused", True, {"names": ", ".join(paused)}
+        if zones is not None and (outside := self.status[name]["outside"]):
+            return "outside", True, {"names": outside}
+        return ("yes", False) if zones else ("unsure", True)
+
+    def required(self, name, settings):
+        """What requiring the client certificate would do."""
+        zones, own, certified = self.zones(name) or {}, settings["CLOUDFLARE_AOP_SCOPE"] == "zone", self.certified(name)
+        if plain := [zone["name"] for zone in zones.values() if zone["ssl"] in ("off", "flexible")]:
+            return "plain", True, {"names": ", ".join(plain)}
+        custom = not own and settings["CLOUDFLARE_AOP_CA_URL"] != SHARED_CA
+        only = own and certified["only"]
+        absent = [zone["name"] for zone in zones.values() if zone["pulls"] is False and (zone["shared"] == "off" or only)]
+        if absent and not custom:
+            return "unpresented", True, {"names": ", ".join(absent)}
+        watched = settings["CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS"] == "yes" and settings["CLOUDFLARE_AOP_MODE"] == "log"
+        groups = (self.metrics or {}).get("groups", ())
+        noted = sum(group["count"]["params"]["number"] for group in groups if (group["service"], group["check"], group["denied"]) == (name, "aop", False))
+        if watched and noted:
+            return "noted", True, {"number": noted}
+        # Whether each zone presents a certificate that the service accepts.
+        presented = [
+            zone["ssl"] in SSL_MODES and ((own and zone_id in certified["zones"]) if zone["pulls"] else zone["pulls"] is False and zone["shared"] == "on")
+            for zone_id, zone in zones.items()
+        ]
+        if custom or not presented or not all(presented) or (watched and self.metrics is None):
+            return "unsure", True
+        return ("clean" if watched else "unwatched"), False
+
+    def controls(self, name, settings, certified=False):
+        """What can be chosen for a service, with what each choice would do and whether it may turn visitors away."""
+        used, detect = settings["USE_CLOUDFLARE"] == "yes", settings["SECURITY_MODE"] == "detect"
+        token = self.zones(name) is None or self.status[name]["token"]
+        web = settings["SERVER_TYPE"] != "stream"
+        blocking = not detect and (settings["CLOUDFLARE_DENY_NON_TRUSTED_IPS"] == "yes" or (web and self.enforced(settings)))
+        effects = {"use": {"yes": ("blocking", True) if blocking else ("yes", False), "no": ("no", True)}}
+        if used:
+            effects = {
+                "clients": {"no": ("no", False), "yes": ("detect", False) if detect else self.direct(name)},
+                "certificate": {"yes": ("yes" if token else "no_token", False), "no": ("no", certified)},
+            } | effects
+        if used and web:
+            effects["rule"] = {"no": ("no", False), "yes": ("setup" if self.setup else "yes", False)}
+            # The core mTLS plugin leaves nothing to choose.
+            if settings["USE_MTLS"] != "yes":
+                effects["pulls"] = {"off": ("off", False), "log": ("log", False), "enforce": ("detect", False) if detect else self.required(name, settings)}
+                effects["scope"] = {"global": ("global", False), "zone": ("zone" if token else "no_token", False)}
+        return {
+            kind: {
+                "value": next((choice for choice, wanted in choices.items() if wanted.items() <= settings.items()), ""),
+                "locked": any(setting in settings["locked"] for wanted in choices.values() for setting in wanted),
+                "choices": [
+                    {"value": choice, "label": _say(f"{kind}.choice.{choice}"), "effect": _say(f"{kind}.effect.{key}", **dict(*params)), "risk": risk}
+                    for choice in choices
+                    for key, risk, *params in (effects[kind][choice],)
+                ],
+            }
+            for kind, choices in CHOICES.items()
+            if kind in effects
+        }
 
     def row(self, name, settings):
         certificate, certified = self.certificate_cell(name, settings)
         stream = settings["SERVER_TYPE"] == "stream"
         cells = {
-            "zone": self.zone_cell(name, settings),
-            "ssl": HTTP_ONLY if stream else self.ssl_cell(name, settings, certified),
-            "certificate": certificate,
-            "pulls": HTTP_ONLY if stream else self.pulls_cell(name, settings),
             "clients": self.clients_cell(settings),
-            "rule": HTTP_ONLY if stream else self.rule_cell(name, settings),
+            "pulls": WEB_ONLY if stream else self.pulls_cell(name, settings),
+            "ssl": WEB_ONLY if stream else self.ssl_cell(name, settings, certified),
+            "certificate": certificate,
+            "rule": WEB_ONLY if stream else self.rule_cell(name, settings),
+            "zone": self.zone_cell(name, settings),
         }
         zones = [zone["name"] for zone in (self.zones(name) or {}).values()]
-        return {"name": name, "zones": zones, "attention": any(cell["state"] == "attention" for cell in cells.values())} | cells
+        return {"name": name, "zones": zones, "state": self.standing(settings, cells), "cells": cells, "controls": self.controls(name, settings, certified)}
 
-    def plugin_cell(self):
+    def plugin(self):
+        """What each instance answers, noting those that don't, or that lack the ranges of Cloudflare."""
         if self.instances is None:
-            return _cell("Unknown", state=self.report("statuses"))
-        statuses = {name: instance.status for name, (instance, _) in self.instances.items() if name not in self.up}
-        silent = [name if status == "up" else f"{name} ({status})" for name, status in statuses.items()]
-        if not self.up:
-            if self.readable and not self.services:
-                # The instances answer that the plugin is off, which reads as a failure.
-                return _cell("Not used")
-            return _cell("Not answering", "No instance reports it as running", self.report("instances", *silent))
-        ranges = {name: found.groups() for name, message in self.up.items() if (found := search(r"(\d+) IPv4, (\d+) IPv6", message))}
-        details = ["{} IPv4 and {} IPv6 ranges loaded".format(*counts) for counts in ranges.values()][:1]
-        state = ""
-        if empty := [name for name, counts in ranges.items() if "0" in counts]:
-            state = self.report("ranges", *empty)
-        if silent:
-            details.append(f"Answers from {len(self.up)} of {len(self.instances)} instances")
-            state = self.report("instances", *silent)
-        return _cell("Up", ". ".join(details), state)
+            self.report("statuses")
+            return []
+        # Without any service, the instances answer that the plugin is off, which reads as a failure.
+        if self.up or self.services or not self.readable:
+            for name, (instance, _) in self.instances.items():
+                if name not in self.up:
+                    self.report("instances", name, note=None if instance.status == "up" else instance.status)
+        for name, message in self.up.items():
+            if (ranges := search(r"(\d+) IPv4, (\d+) IPv6", message)) and "0" in ranges.groups():
+                self.report("ranges", name)
+        return [{"name": name, "answer": str(ping.get("msg") or instance.status)} for name, (instance, ping) in self.instances.items()]
 
-    def counter(self, check, setting):
-        count = self.metrics and self.metrics[check]
-        if not count and self.readable and not any(settings[setting] == "yes" for settings in self.services.values()):
-            return _cell("Not checked", f"No service sets {setting} to yes")
-        if count is None:
-            return _cell("Unknown", state=self.report("metrics"))
-        return _cell(count, "HTTP services only")
+    def facts(self):
+        """The figures of the features in use: a zero for the others would read as good news."""
+        facts = {"services": len(self.services)} if self.services else {}
+        for check, setting in (("trust", "CLOUDFLARE_DENY_NON_TRUSTED_IPS"), ("aop", "CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS")):
+            count = self.metrics and self.metrics[check]
+            if count or not self.readable or any(settings[setting] == "yes" for settings in self.services.values()):
+                if count is None:
+                    self.report("metrics")
+                facts[check] = UNKNOWN if count is None else count
+        if self.config and not self.off:
+            if self.bans is None:
+                self.report("bans")
+            facts["bans"] = UNKNOWN if self.bans is None else _say("fact.updating") if self.bans["rows"] is None else len(self.bans["rows"])
+        return [{"label": _say(f"{'visits' if key in CHECKS else 'fact'}.{key}"), "value": value} for key, value in facts.items()]
 
-    def bans_cell(self):
-        if self.off:
-            return _cell("Not synced", f"{' and '.join(self.off)} must be yes")
-        if not self.config:
-            return _cell("Unknown", state="unknown")
-        if self.bans is None:
-            return _cell("Unknown", state=self.report("bans"))
-        if self.bans["count"] is None:
-            return _cell("Updating", "Cloudflare has not applied the last changes yet")
-        synced = self.last_success("cf-edge-ban-sync")
-        return _cell(self.bans["count"], "Last synced" if synced["date"] else f"Last synced: {synced['text'].lower()}", date=synced["date"])
-
-    def banner(self):
-        facts = {
-            "Plugin": self.plugin_cell(),
-            "Cloudflare ranges checked": self.last_success("cf-trusted-ips-download"),
-            "Requests from outside Cloudflare": self.counter("trust", "CLOUDFLARE_DENY_NON_TRUSTED_IPS"),
-            "Client certificate failures": self.counter("aop", "CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS"),
-            "Banned addresses at Cloudflare": self.bans_cell(),
+    def banned(self, rows):
+        """The addresses that the list holds at Cloudflare, and the services for which its rule blocks them."""
+        if not self.config or self.off:
+            return None
+        listed = self.bans and self.bans["rows"]
+        blocked = [{"name": row["name"]} for row in rows if row["cells"]["rule"]["text"]["key"] == "rule.on"]
+        return {
+            "rows": listed or [],
+            "note": "unchecked.bans" if self.bans is None else "bans.updating" if listed is None else "" if listed else "bans.none",
+            "services": blocked,
+            "last": self.last_success("cf-edge-ban-sync"),
         }
-        return [{"label": label} | cell for label, cell in facts.items()]
 
-    def attention(self):
-        entries = []
-        for key, (title, why, action) in SITUATIONS.items():
-            if key == "rule" and (self.off or self.no_account):
-                missing = [f"{name} to yes" for name in self.off] + ["CLOUDFLARE_ACCOUNT_ID to the ID of your Cloudflare account"] * self.no_account
-                action = f"Set {' and '.join(missing)}."
-            if key in self.found:
-                link = "jobs" if key in JOBS or key == "late" else "instances" if key == "instances" else ""
-                entries.append({"title": title, "why": why, "action": action, "subjects": list(self.found[key]), "link": link})
-        return entries
+    def entries(self, kinds):
+        """What was noted, in the order of its kind, with the exact names behind it."""
+        setup = {"setting": [f"{name} = yes" for name in self.off] + ["CLOUDFLARE_ACCOUNT_ID"] * self.no_account}
+        return [
+            {
+                "key": key,
+                "subjects": [{"name": name, "note": note} for name, note in self.found[key].items()],
+                "exact": setup if key == "rule_setup" else exact,
+                "link": {"instances": "instances", "late": "jobs"}.get(key, "jobs" if key in JOBS else ""),
+            }
+            for key, exact in kinds.items()
+            if key in self.found
+        ]
 
     def render(self):
+        answers = self.plugin()
         rows = list(starmap(self.row, self.services.items()))
+        facts = self.facts()
         if not self.readable:
             self.report("settings")
         if self.jobs is None:
@@ -628,25 +695,65 @@ class Page:
             if job["succeeded"] is None:
                 self.report("never", name)
             elif not job["succeeded"]:
-                self.report(name, f"last success on {job['success']['text']}" if job["success"] else "no recent success")
+                self.report(name, "", note=_say("note.last_success", date=job["success"]) if job["success"] else _say("note.no_success"))
             if job["late"]:
-                self.report("late", f"{name} (last run on {job['late']['text']})")
-        # A failure is filtered like the service it concerns, which may be gone.
-        known, gone = {row["name"]: row for row in rows}, {"zones": [], "attention": False}
+                self.report("late", name, note=_say("note.last_run", date=job["late"]))
+        attention = [entry | {part: _say(f"fix.{entry['key']}.{part}") for part in ("title", "why", "action")} for entry in self.entries(SITUATIONS)]
+        unknown = [entry | {"title": _say(f"unchecked.{entry['key']}")} for entry in self.entries(UNKNOWNS)]
+        others = [{"name": name, "zones": [], "state": "off", "cells": {}, "controls": self.controls(name, settings)} for name, settings in self.others.items()]
+        verdict = "fix" if attention else "unused" if self.readable and not rows else "unsure" if unknown else "ok"
+        # Names may hold characters that an ID cannot.
+        for index, row in enumerate(rows + others):
+            row["id"] = index
+        states = [state for state in ENGLISH["state"] if any(row["state"] == state for row in rows + others)]
+        # Visits are searched like the service they concern, which may be gone.
+        known = {row["name"]: row for row in rows}
+        for group in (groups := self.metrics["groups"] if self.metrics else []):
+            row = known.get(group["service"] if isinstance(group["service"], str) else "", {"zones": [], "state": ""})
+            group |= {"zones": row["zones"], "state": row["state"]}
+        watched = any(settings["CLOUDFLARE_DENY_NON_TRUSTED_IPS"] == "yes" or self.scope(settings) for settings in self.services.values())
         return {
             "ping_status": {"value": "up" if self.up else "error"},
-            "info_banner": self.banner(),
-            "list_attention": self.attention(),
-            "list_unknown": [{"title": title, "subjects": list(self.found[key])} for key, title in UNKNOWNS.items() if key in self.found],
-            "info_services": {"unreadable": not self.readable, "others": self.others, "zones": self.last_success("cf-zone-status")},
-            "list_zones": sorted({zone for row in rows for zone in row["zones"]}),
-            "list_services": rows,
-            "info_failures": {"kept": self.metrics["kept"] if self.metrics else 0, "most": LISTED},
-            "list_failures": self.metrics and [failure | {key: known.get(failure["service"], gone)[key] for key in gone} for failure in self.metrics["listed"]],
+            "info_texts": ENGLISH,
+            "info_verdict": {"kind": verdict} | {part: _say(f"verdict.{verdict}.{part}") for part in ("title", "text")},
+            "list_facts": facts,
+            "list_attention": attention,
+            "list_unknown": unknown,
+            "list_states": states,
+            "list_services": sorted(rows, key=lambda row: list(ENGLISH["state"]).index(row["state"])),
+            "list_others": others,
+            "info_services": {
+                "unreadable": not self.readable,
+                "others": _say("services.others", number=len(others)),
+                "multisite": self.config.get("MULTISITE") == "yes",
+            },
+            "list_visits": groups,
+            "info_visits": {"unknown": self.metrics is None, "unwatched": self.readable and not watched},
+            "info_bans": self.banned(rows),
+            "info_technical": {
+                "instances": answers,
+                "dates": [
+                    {"label": _say(f"technical.{key}"), "value": self.last_success(job)}
+                    for key, job in (("addresses", "cf-trusted-ips-download"), ("domains", "cf-zone-status"), ("bans", "cf-edge-ban-sync"))
+                    if key != "bans" or not self.off
+                ],
+            },
         }
 
 
+def _translate(language):
+    """Answer with the texts of a language instead of the page: the UI asks for them by itself, at the address that the page gives it."""
+    # Only the UI has it.
+    from flask import after_this_request, jsonify
+
+    texts = loads(LOCALES.get(language, LOCALES["en"]).read_text(encoding="utf-8"))
+    after_this_request(lambda _: jsonify(cloudflare_page=texts))
+    return {}
+
+
 def pre_render(**kwargs):
+    if language := (kwargs.get("args") or {}).get("language"):
+        return _translate(language)
     page = Page(kwargs.get("db"), kwargs.get("bw_instances_utils"))
     ret = page.render()
     if page.instances is None:
@@ -654,5 +761,33 @@ def pre_render(**kwargs):
     return ret
 
 
+def _save(db, service, choices):
+    """Save what was chosen for a service. BunkerWeb deletes what it is not given back: all the rest goes with it, unchanged."""
+    if not isinstance(service, str) or not isinstance(choices, dict) or not choices:
+        return "invalid"
+    wanted = {}
+    for kind, choice in choices.items():
+        if not isinstance(choice, str) or choice not in CHOICES.get(kind, {}):
+            return "invalid"
+        wanted |= CHOICES[kind][choice]
+    config = db.get_config(filtered_settings=SETTINGS, methods=True)
+    services = _services(config)
+    if service not in services:
+        return "gone"
+    if services[service]["locked"] & wanted.keys():
+        return "locked"
+    prefix = f"{service}_" if config["MULTISITE"]["value"] == "yes" else ""
+    stored = db.get_non_default_settings(methods=False, with_drafts=True)
+    # The IDs of the plugins whose settings changed, or an error.
+    changed = db.save_config(stored | {f"{prefix}{setting}": value for setting, value in wanted.items()}, "ui", changed=True)
+    if isinstance(changed, str):
+        getLogger("UI").error(f"BunkerWeb refused to save the Cloudflare settings of {service}")
+        return "failed"
+    return "saved" if "cloudflare" in changed else "unchanged"
+
+
 def cloudflare(**kwargs):
-    pass
+    """What the page sends, from an administrator only: BunkerWeb checks it, and the token of the form, before it comes here."""
+    data = kwargs.get("data")
+    if isinstance(data, dict) and data:
+        return {"result": _save(kwargs["db"], data.get("service"), data.get("choices"))}

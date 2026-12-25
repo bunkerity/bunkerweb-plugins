@@ -1,4 +1,6 @@
-"""Tests for the Cloudflare status page: what ``cloudflare/ui/actions.py`` works out and what ``template.html`` shows of it.
+"""Tests for the Cloudflare page of the web UI: what ``cloudflare/ui/actions.py`` works out and saves, and what ``template.html`` shows of it.
+
+They name the texts by their keys: their wording is free to change.
 
 The template is rendered with Jinja, as the web UI does. Where Jinja is not installed, only the tests that need it are skipped.
 """
@@ -8,9 +10,10 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from json import dumps, loads
 from pathlib import Path
-from re import sub
+from re import findall
 from shutil import which
 from subprocess import run
+from sys import modules
 from threading import Barrier
 from types import SimpleNamespace
 
@@ -71,6 +74,10 @@ def failure(minutes, ip="203.0.113.7", server_name=WWW, denied=True, reason="203
     return {"date": NOW.timestamp() - minutes * 60, "ip": ip, "server_name": server_name, "denied": denied, "reason": reason}
 
 
+def ban(reason="bad behavior", service=WWW, since=1798142455, until=1798228854):
+    return {"reason": reason, "service": service, "since": since, "until": until}
+
+
 class Sources:
     """Stands in for the database and the instances. One service in good order, which each test breaks where it needs to."""
 
@@ -106,7 +113,7 @@ class Sources:
                 "services": {WWW: {"zones": [ZONE], "only": True}},
             },
             RULES: {ZONE: {"zone": "example.com", "ref": "bunkerweb_bans", "enabled": True, "action": "block"}},
-            BANS: {"list": "bunkerweb_bans", "count": 118},
+            BANS: {"list": "bunkerweb_bans", "bans": {"203.0.113.7": ban(), "203.0.113.8": ban(reason="antibot", until=0)}},
             CERTIFICATE: certificate(5000),
             ("cf-manage-origin-certs", "private.key", WWW): b"-----BEGIN PRIVATE KEY-----",
         }
@@ -120,6 +127,11 @@ class Sources:
         self.asked = []
         self.metrics = {"counter_failed_cloudflare_trust": 3, "counter_failed_cloudflare_aop": 2}
         self.read = []
+        # Where each setting comes from, by its name in the configuration, when it is not from the UI.
+        self.methods = {}
+        self.stored = {"SERVER_NAME": WWW, "CLOUDFLARE_API_TOKEN": TOKEN}
+        self.outcome = {"cloudflare"}
+        self.saved = None
 
     @property
     def service(self):
@@ -134,18 +146,32 @@ class Sources:
             raise value
         return value
 
-    def get_config(self, *, filtered_settings):
+    def get_config(self, *, filtered_settings, methods):
         """Only the requested settings, once more per service with multisite, as BunkerWeb does."""
+        assert methods
         self.read.extend(filtered_settings)
         settings = self._answer(self.settings)
         multisite = settings["MULTISITE"] == "yes"
-        names = " ".join(self.services)
-        config = {name: settings[name] for name in (*filtered_settings, "MULTISITE", "USE_TEMPLATE")} | {"SERVER_NAME": names}
-        if not multisite:
-            return config | {name: value for name, value in next(iter(self.services.values()), {}).items() if name in filtered_settings}
-        for service, own in self.services.items():
-            config |= {f"{service}_{name}": own.get(name, settings[name]) for name in filtered_settings} | {f"{service}_SERVER_NAME": service}
+        own = {} if multisite else next(iter(self.services.values()), {})
+        config = {name: self._entry(name, own.get(name, settings[name])) for name in (*filtered_settings, "MULTISITE", "USE_TEMPLATE")}
+        config["SERVER_NAME"] = self._entry("SERVER_NAME", " ".join(self.services))
+        for service, own in self.services.items() if multisite else ():
+            for name in filtered_settings:
+                config[f"{service}_{name}"] = self._entry(f"{service}_{name}", own[name], False) if name in own else config[name]
         return config
+
+    def _entry(self, name, value, everywhere=True):
+        return {"value": value, "global": everywhere, "method": self.methods.get(name, "ui"), "default": "", "template": ""}
+
+    def get_non_default_settings(self, *, methods, with_drafts):
+        assert not methods and with_drafts
+        return dict(self.stored)
+
+    def save_config(self, config, method, *, changed):
+        assert changed
+        self.saved = {name: value for name, value in config.items() if self.stored.get(name) != value}
+        assert method == "ui" and self.stored.items() <= config.items() | self.saved.items()
+        return self.outcome
 
     def get_job_cache_file(self, job_name, file_name, *, service_id=""):
         self.read.append(file_name)
@@ -188,19 +214,43 @@ def page(sources):
     return actions.pre_render(db=sources, bw_instances_utils=sources)
 
 
-def titles(sources):
-    return [entry["title"] for entry in page(sources)["list_attention"]]
+def key(text):
+    """The key of a text, or the text itself when it is not one of the locales."""
+    return text["key"] if isinstance(text, dict) else text
+
+
+def noted(sources, kind="list_attention"):
+    """What the page points out, by key: the subjects of each, with their note in English."""
+    return {
+        entry["key"]: {subject["name"]: subject["note"]["text"] if isinstance(subject["note"], dict) else subject["note"] for subject in entry["subjects"]}
+        for entry in page(sources)[kind]
+    }
+
+
+def unknown(sources):
+    return noted(sources, "list_unknown")
 
 
 def row(sources, name=WWW):
-    """The cells of a service, by column."""
-    (service,) = (service for service in page(sources)["list_services"] if service["name"] == name)
+    data = page(sources)
+    (service,) = (service for service in data["list_services"] + data["list_others"] if service["name"] == name)
     return service
 
 
-def fact(sources, label):
-    (found,) = (fact for fact in page(sources)["info_banner"] if fact["label"] == label)
-    return found
+def cell(sources, kind, name=WWW):
+    """The text of a cell, then its notes."""
+    found = row(sources, name)["cells"][kind]
+    return [key(found["text"]), *map(key, found["notes"])]
+
+
+def facts(sources):
+    return {key(fact["label"]): key(fact["value"]) for fact in page(sources)["list_facts"]}
+
+
+def effect(sources, kind, choice, name=WWW):
+    """What a choice says that it would do, and whether it asks for a confirmation."""
+    (found,) = (found for found in row(sources, name)["controls"][kind]["choices"] if found["value"] == choice)
+    return found["effect"]["key"].removeprefix(f"{kind}.effect."), found["risk"]
 
 
 def add_service(sources, name, zones, **settings):
@@ -209,7 +259,7 @@ def add_service(sources, name, zones, **settings):
     sources.caches[("cf-manage-origin-certs", "origin_cert.pem", name)] = certificate(5000)
 
 
-# --- Needs attention
+# --- To fix
 
 
 def last_run_failed(sources):
@@ -334,48 +384,62 @@ def rule_without_account(sources):
     sources.settings["CLOUDFLARE_ACCOUNT_ID"] = ""
 
 
+LAST_SUCCESS = f"Last success: {NOW - timedelta(hours=2):%Y-%m-%d %H:%M} UTC"
+
+
 @pytest.mark.parametrize(
-    "situation, title, subject, action",
+    "situation, kind, subjects",
     [
-        (last_run_failed, "cf-trusted-ips-download failed on its last run", f"last success on {NOW - timedelta(hours=2):%Y-%m-%d %H:%M} UTC", "scheduler log"),
-        (no_certificate, "No origin certificate", WWW, "CLOUDFLARE_MANAGE_ORIGIN_CERTS"),
-        (certificate_ending, "Origin certificate about to expire", f"{WWW} ({day(13)})", "SSL and Certificates:Edit"),
-        (certificate_ended, "Origin certificate about to expire", f"{WWW} ({day(-1)}, expired)", "SSL and Certificates:Edit"),
-        (zone_certificate_ending, "Zone certificate about to expire", f"example.com ({day(13)})", "cf-manage-aop-certs"),
-        (zone_certificate_ended, "Zone certificate about to expire", f"example.com ({day(-1)}, expired)", "cf-manage-aop-certs"),
-        (zone_flexible, "Cloudflare reaches BunkerWeb over plain HTTP", "example.com (Flexible)", "Full (strict)"),
-        (zone_off, "Cloudflare reaches BunkerWeb over plain HTTP", "example.com (Off)", "Full (strict)"),
-        (no_client_certificate, "Cloudflare does not present the required certificate", "example.com", "turn on Global, or Zone-level"),
-        (instance_down, "Instances missing from this page", "bunkerweb-2 (down)", "Instances page"),
-        (instance_on_its_former_configuration, "Instances missing from this page", "bunkerweb-2 (failover)", "Instances page"),
-        (plugin_missing, "Instances missing from this page", "bunkerweb", "Instances page"),
-        (instance_silent, "Instances missing from this page", "bunkerweb-2", "Instances page"),
-        (instance_without_ranges, "No list of Cloudflare addresses", "bunkerweb-2", "data directory"),
-        (no_ipv6_range, "No list of Cloudflare addresses", "bunkerweb", "data directory"),
-        (zone_full, "Cloudflare does not verify the origin certificate", "example.com", "Full (strict)"),
-        (scope_back_to_global, "Zone-level Authenticated Origin Pulls still on", f"example.com (certificate ends on {day(600)})", "CLOUDFLARE_AOP_SCOPE"),
-        (unknown_zone_certificate, "Zone-level Authenticated Origin Pulls still on", "example.com (unknown certificate)", "CLOUDFLARE_AOP_SCOPE"),
-        (zone_paused, "Cloudflare is paused", "example.com", "Overview"),
-        (name_outside, "Names outside your Cloudflare zones", f"{WWW}: www.example.net", "Zone:Read"),
-        (no_zone, "Names outside your Cloudflare zones", WWW, "Zone:Read"),
-        (no_token, "Zones could not be read", f"{WWW}: No Cloudflare API token configured.", "CLOUDFLARE_API_TOKEN"),
-        (no_permission, "Zones could not be read", f"{WWW}: Cloudflare does not let the token list the zones.", "Zone:Read"),
-        (rule_not_created, "Banned addresses are not blocked at Cloudflare", "example.com", "Zone WAF:Edit"),
-        (rule_without_redis, "Banned addresses are not blocked at Cloudflare", "example.com", "USE_REDIS"),
-        (rule_without_sync, "Banned addresses are not blocked at Cloudflare", "example.com", "USE_CLOUDFLARE_EDGE_BAN_SYNC"),
-        (rule_without_account, "Banned addresses are not blocked at Cloudflare", "example.com", "CLOUDFLARE_ACCOUNT_ID"),
+        (last_run_failed, "cf-trusted-ips-download", {"": LAST_SUCCESS}),
+        (no_certificate, "no_certificate", {WWW: None}),
+        (certificate_ending, "certificate", {WWW: f"expires on {day(13)}"}),
+        (certificate_ended, "certificate", {WWW: f"expired on {day(-1)}"}),
+        (zone_certificate_ending, "zone_certificate", {"example.com": f"expires on {day(13)}"}),
+        (zone_certificate_ended, "zone_certificate", {"example.com": f"expired on {day(-1)}"}),
+        (zone_flexible, "plain", {"example.com": "Flexible"}),
+        (zone_off, "plain", {"example.com": "Off"}),
+        (no_client_certificate, "unpresented", {"example.com": "Global"}),
+        (instance_down, "instances", {"bunkerweb-2": "down"}),
+        (instance_on_its_former_configuration, "instances", {"bunkerweb-2": "failover"}),
+        (plugin_missing, "instances", {"bunkerweb": None}),
+        (instance_silent, "instances", {"bunkerweb-2": None}),
+        (instance_without_ranges, "ranges", {"bunkerweb-2": None}),
+        (no_ipv6_range, "ranges", {"bunkerweb": None}),
+        (zone_full, "full", {"example.com": None}),
+        (scope_back_to_global, "zone_pulls", {"example.com": f"expires on {day(600)}"}),
+        (unknown_zone_certificate, "zone_pulls", {"example.com": "unknown certificate"}),
+        (zone_paused, "paused", {"example.com": None}),
+        (name_outside, "outside", {WWW: "www.example.net"}),
+        (no_zone, "outside", {WWW: None}),
+        (no_token, "unreadable", {WWW: "No Cloudflare API token configured."}),
+        (no_permission, "unreadable", {WWW: "Cloudflare does not let the token list the zones."}),
+        (rule_not_created, "rule", {"example.com": None}),
+        (rule_without_redis, "rule_setup", {"example.com": None}),
+        (rule_without_sync, "rule_setup", {"example.com": None}),
+        (rule_without_account, "rule_setup", {"example.com": None}),
     ],
 )
-def test_a_situation_is_listed_until_it_is_settled(sources, situation, title, subject, action):
-    assert page(sources)["list_attention"] == []
+def test_a_situation_is_listed_until_it_is_settled(sources, situation, kind, subjects):
+    assert noted(sources) == {}
+    assert page(sources)["info_verdict"]["kind"] == "ok"
 
     situation(sources)
 
-    (entry,) = page(sources)["list_attention"]
-    assert entry["title"] == title
-    assert entry["subjects"] == [subject]
-    assert entry["why"]
-    assert action in entry["action"]
+    assert noted(sources) == {kind: subjects}
+    assert page(sources)["info_verdict"]["kind"] == "fix"
+
+
+@pytest.mark.parametrize(
+    "situation, settings",
+    [
+        (rule_without_redis, ["USE_REDIS = yes"]),
+        (rule_without_sync, ["USE_CLOUDFLARE_EDGE_BAN_SYNC = yes"]),
+        (rule_without_account, ["CLOUDFLARE_ACCOUNT_ID"]),
+    ],
+)
+def test_only_the_settings_that_the_rule_still_lacks_are_named(sources, situation, settings):
+    situation(sources)
+    assert page(sources)["list_attention"][0]["exact"] == {"setting": settings}
 
 
 @pytest.mark.parametrize(
@@ -394,38 +458,32 @@ def test_a_situation_is_listed_until_it_is_settled(sources, situation, title, su
         rule_not_created,
     ],
 )
-def test_the_row_of_the_service_is_marked_too(sources, situation):
-    assert not row(sources)["attention"]
+def test_the_service_is_marked_too(sources, situation):
+    assert row(sources)["state"] == "closed"
     situation(sources)
-    assert row(sources)["attention"]
+    assert row(sources)["state"] == "fix"
 
 
 @pytest.mark.parametrize("life, healthy, overdue", [(7, 1.33, 1.1), (30, 9, 4.9), (90, 14.1, 13.9)])
 def test_a_short_certificate_is_only_overdue_after_its_renewal(sources, life, healthy, overdue):
     # The daily job renews it at a third of its life, and 30 days before it expires when it lives longer than 90.
     sources.caches[CERTIFICATE] = certificate(healthy, life)
-    assert titles(sources) == []
+    assert noted(sources) == {}
 
     sources.caches[CERTIFICATE] = certificate(overdue, life)
-    assert titles(sources) == ["Origin certificate about to expire"]
+    assert list(noted(sources)) == ["certificate"]
 
 
 @pytest.mark.parametrize("scope", ["zone", "global"])
-@pytest.mark.parametrize(
-    "zone, cause, subject",
-    [
-        ({"ssl": "flexible"}, "Cloudflare reaches BunkerWeb over plain HTTP", "example.com (Flexible)"),
-        ({"tls_client_auth": "off", "aop": False}, "Cloudflare does not present the required certificate", "example.com"),
-    ],
-)
-def test_no_request_gets_through_without_the_enforced_certificate(sources, scope, zone, cause, subject):
+@pytest.mark.parametrize("zone, cause", [({"ssl": "flexible"}, "plain"), ({"tls_client_auth": "off", "aop": False}, "unpresented")])
+def test_no_request_gets_through_without_the_enforced_certificate(sources, scope, zone, cause):
     sources.service["CLOUDFLARE_AOP_SCOPE"] = scope
     sources.zone.update({"aop": scope == "zone"} | zone)
 
-    refused, why = page(sources)["list_attention"]
+    found = noted(sources)
 
-    assert (refused["title"], refused["subjects"]) == ("No request gets through", [WWW])
-    assert (why["title"], why["subjects"]) == (cause, [subject])
+    assert list(found) == ["refused", cause]
+    assert (list(found["refused"]), list(found[cause])) == ([WWW], ["example.com"])
 
 
 @pytest.mark.parametrize(
@@ -442,55 +500,54 @@ def test_no_request_gets_through_without_the_enforced_certificate(sources, scope
 def test_requests_get_through_when_no_certificate_is_enforced(sources, settings):
     sources.service.update(settings)
     sources.zone.update(ssl="flexible", tls_client_auth="off", aop=False)
-    assert "No request gets through" not in titles(sources)
+    assert "refused" not in noted(sources)
 
 
 @pytest.mark.parametrize("shared", ["on", None])
 def test_the_shared_certificate_does_not_replace_the_one_of_the_zone(sources, shared):
     sources.zone.update(tls_client_auth=shared, aop=False)
-    assert titles(sources)[:2] == ["No request gets through", "Cloudflare does not present the required certificate"]
+    assert list(noted(sources))[:2] == ["refused", "unpresented"]
 
     # It does for a service that went back to the global scope, even before the job knows, and until the other one is the only one accepted.
     sources.service["CLOUDFLARE_AOP_SCOPE"] = "global"
-    assert titles(sources) == []
+    assert noted(sources) == {}
     sources.service["CLOUDFLARE_AOP_SCOPE"] = "zone"
     sources.caches[AOP]["services"][WWW]["only"] = False
-    assert titles(sources) == []
+    assert noted(sources) == {}
 
 
 def test_a_certificate_authority_of_ones_own_leaves_the_page_without_an_answer(sources):
     """Per-hostname certificates need neither the shared one nor the one of the zone."""
     assert actions.SHARED_CA == DEFAULTS["CLOUDFLARE_AOP_CA_URL"]
     sources.service["CLOUDFLARE_AOP_SCOPE"] = "global"
-    assert row(sources)["pulls"]["detail"] == "Certificate shared by all Cloudflare customers"
+    assert cell(sources, "pulls") == ["pulls.required", "pulls.shared"]
     sources.settings["CLOUDFLARE_AOP_CA_URL"] = "https://ca.example.com/ca.pem"
-    assert row(sources)["pulls"]["detail"] == "Certificate signed by the authority of CLOUDFLARE_AOP_CA_URL"
+    assert cell(sources, "pulls") == ["pulls.required", "pulls.custom"]
     for pulls in (False, True):
         sources.zone.update(tls_client_auth="off", aop=pulls)
-        (unknown,) = page(sources)["list_unknown"]
-        assert "CLOUDFLARE_AOP_CA_URL" in unknown["title"]
-        assert unknown["subjects"] == [WWW]
-        assert titles(sources) == []
+        assert unknown(sources) == {"authority": {WWW: None}}
+        assert noted(sources) == {}
 
     # The zone scope does not depend on it.
     sources.service["CLOUDFLARE_AOP_SCOPE"] = "zone"
-    assert page(sources)["list_unknown"] == []
+    assert unknown(sources) == {}
 
 
 def test_a_zone_certificate_being_set_up_needs_no_attention(sources):
     # cf-manage-aop-certs turns the zone level on by itself.
     sources.service["CLOUDFLARE_AOP_MODE"] = "log"
     sources.zone.update(tls_client_auth="off", aop=False)
-    assert titles(sources) == []
+    sources.caches[AOP]["services"][WWW]["only"] = False
+    assert noted(sources) == {}
 
 
 def test_a_zone_certificate_that_another_service_requires_is_wanted(sources):
     add_service(sources, "app.example.com", [ZONE], CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS="yes")
-    assert titles(sources) == []
+    assert noted(sources) == {}
 
     # Even once its own token is revoked: turning the zone level off would leave it without any visitor.
     no_permission(sources)
-    assert titles(sources) == ["Zones could not be read"]
+    assert list(noted(sources)) == ["unreadable"]
 
 
 def test_both_zones_of_a_service_are_named(sources):
@@ -501,34 +558,33 @@ def test_both_zones_of_a_service_are_named(sources):
 
     for zone in zones:
         zone["paused"] = True
-    assert page(sources)["list_attention"][0]["subjects"] == ["example.com", "example.org"]
-    assert row(sources)["zone"]["detail"] == "example.com is paused. example.org is paused"
+    assert list(noted(sources)["paused"]) == ["example.com", "example.org"]
+    assert row(sources)["cells"]["zone"]["notes"][0]["params"] == {"names": "example.com, example.org"}
 
     for zone in zones:
         zone.update(paused=False, ssl=None)
-    assert page(sources)["list_unknown"][0]["subjects"] == ["example.com", "example.org"]
+    assert list(unknown(sources)["ssl"]) == ["example.com", "example.org"]
 
     # What needs attention hides neither what is unknown, nor the other way round.
     sources.zone["ssl"] = "flexible"
-    data = page(sources)
-    assert data["list_attention"][-1]["subjects"] == ["example.com (Flexible)"]
-    assert data["list_unknown"][0]["subjects"] == ["example.org"]
-    assert row(sources)["ssl"]["state"] == "attention"
+    assert noted(sources)["plain"] == {"example.com": "Flexible"}
+    assert unknown(sources)["ssl"] == {"example.org": None}
+    assert row(sources)["cells"]["ssl"]["state"] == "attention"
 
 
 def test_a_stopped_scheduler_does_not_read_as_good_news(sources):
     sources.stopped = timedelta(hours=1)
     # The minute job is late first, the daily ones may still be on time.
-    assert page(sources)["list_attention"][0]["subjects"] == [f"cf-edge-ban-sync (last run on {NOW - timedelta(hours=2):%Y-%m-%d %H:%M} UTC)"]
+    assert noted(sources)["late"] == {"cf-edge-ban-sync": f"last run: {NOW - timedelta(hours=2):%Y-%m-%d %H:%M} UTC"}
 
     sources.stopped = timedelta(days=40)
-    (late,) = page(sources)["list_attention"]
-    assert late["title"] == "Jobs that no longer run"
-    assert len(late["subjects"]) == len(PERIODS)
-    assert late["link"] == "jobs"
+    assert noted(sources)["late"].keys() == PERIODS.keys()
+    assert page(sources)["list_attention"][0]["link"] == "jobs"
 
 
-def test_a_period_is_known_for_each_job():
+def test_each_job_of_the_plugin_is_known():
+    # The failure of a job missing there would go unnoticed.
+    assert set(PERIODS) == set(actions.JOBS) <= set(actions.SITUATIONS)
     assert set(PERIODS.values()) <= set(actions.PERIODS)
 
 
@@ -537,31 +593,25 @@ def test_jobs_that_have_not_run_yet_are_no_failure(sources):
     sources.runs = dict.fromkeys(sources.runs, ())
     sources.caches = {}
 
-    data = page(sources)
-
-    assert data["list_attention"] == []
-    assert next(entry["subjects"] for entry in data["list_unknown"] if "no record of a run" in entry["title"]) == list(PERIODS)
-    assert row(sources)["certificate"]["text"] == "Not created yet"
-    assert row(sources)["rule"]["text"] == "Unknown"
+    assert noted(sources) == {}
+    assert unknown(sources)["never"].keys() == PERIODS.keys()
+    assert cell(sources, "certificate") == ["certificate.pending"]
+    assert cell(sources, "rule") == ["unknown"]
 
 
 def test_a_rule_outlives_the_token_that_placed_it(sources):
     no_permission(sources)
-    assert (row(sources)["rule"]["text"], row(sources)["rule"]["state"]) == ("Not confirmed", "attention")
+    assert cell(sources, "rule") == ["rule.unconfirmed"]
 
     no_zone(sources)
-    assert row(sources)["rule"]["text"] == "Not in place"
+    assert cell(sources, "rule") == ["rule.missing"]
 
 
 def test_a_rule_is_not_confirmed_by_a_failed_run(sources):
     # The job writes its registry before it creates the rule.
     sources.runs["cf-edge-ban-rule"] = [False, True]
-
-    failed, rule = page(sources)["list_attention"]
-
-    assert failed["title"] == "cf-edge-ban-rule failed on its last run"
-    assert rule["subjects"] == ["example.com (not confirmed)"]
-    assert row(sources)["rule"]["text"] == "Not confirmed"
+    assert noted(sources) == {"cf-edge-ban-rule": {"": LAST_SUCCESS}, "rule": {"example.com": "not confirmed"}}
+    assert cell(sources, "rule") == ["rule.unconfirmed"]
 
 
 def test_a_situation_shared_by_many_services_is_one_entry(sources):
@@ -571,32 +621,23 @@ def test_a_situation_shared_by_many_services_is_one_entry(sources):
     sources.caches[STATUS]["services"]["app7.example.com"]["outside"] = ["example.net"]
     sources.caches[STATUS]["services"]["app9.example.com"]["outside"] = ["example.net", "example.org"]
 
-    paused, outside = page(sources)["list_attention"]
+    assert noted(sources) == {
+        "paused": {"example.com": None},
+        "outside": {"app7.example.com": "example.net", "app9.example.com": "example.net, example.org"},
+    }
 
-    assert paused["subjects"] == ["example.com"]
-    assert outside["subjects"] == ["app7.example.com: example.net", "app9.example.com: example.net, example.org"]
 
-
-@pytest.mark.parametrize(
-    "situation, subject",
-    [
-        (no_token, f"{WWW}: No Cloudflare API token configured."),
-        (no_permission, f"{WWW}: Cloudflare does not let the token list the zones."),
-        (no_zone, WWW),
-        (name_outside, f"{WWW}: www.example.net"),
-    ],
-)
-def test_zones_that_nothing_depends_on_are_only_unknown(sources, situation, subject):
+@pytest.mark.parametrize("situation", [no_token, no_permission, no_zone, name_outside])
+def test_zones_that_nothing_depends_on_are_only_unknown(sources, situation):
     """The README asks for neither a token nor Zone:Read to those who only want the rest."""
     nothing_needs_the_zones(sources)
     situation(sources)
 
-    (unknown,) = page(sources)["list_unknown"]
-
-    assert "Zone:Read" in unknown["title"]
-    assert unknown["subjects"] == [subject]
-    assert row(sources)["zone"]["state"] == "unknown"
-    assert titles(sources) == [] and not row(sources)["attention"]
+    assert noted(sources) == {}
+    assert list(unknown(sources)["zones"]) == [WWW]
+    assert row(sources)["cells"]["zone"]["state"] == "unknown"
+    assert row(sources)["state"] != "fix"
+    assert page(sources)["info_verdict"]["kind"] == "unsure"
 
 
 @pytest.mark.parametrize("needed", [{"CLOUDFLARE_AOP_SCOPE": "zone"}, {"CLOUDFLARE_EDGE_BAN_RULE": "yes"}])
@@ -604,7 +645,7 @@ def test_either_feature_depends_on_the_zones(sources, needed):
     nothing_needs_the_zones(sources)
     sources.service.update(needed)
     no_permission(sources)
-    assert titles(sources) == ["Zones could not be read"]
+    assert list(noted(sources)) == ["unreadable"]
 
 
 def test_only_a_missing_token_explains_a_missing_certificate(sources):
@@ -612,34 +653,28 @@ def test_only_a_missing_token_explains_a_missing_certificate(sources):
     no_certificate(sources)
 
     no_token(sources)
-    assert titles(sources) == []
-    assert "CLOUDFLARE_API_TOKEN" in row(sources)["certificate"]["detail"]
+    assert noted(sources) == {}
+    assert cell(sources, "certificate") == ["certificate.missing", "certificate.no_token"]
 
     no_permission(sources)
-    assert titles(sources) == ["No origin certificate"]
+    assert list(noted(sources)) == ["no_certificate"]
 
 
 def test_the_certificate_that_a_missing_token_explains_is_not_listed_twice(sources):
     no_token(sources)
     no_certificate(sources)
-
-    (entry,) = page(sources)["list_attention"]
-
-    assert entry["title"] == "Zones could not be read"
-    assert "origin certificate" in entry["why"]
-    assert row(sources)["certificate"]["text"] == "Missing"
+    assert list(noted(sources)) == ["unreadable"]
 
     # The origin certificates do not need the zones.
     no_zone(sources)
-    assert titles(sources) == ["No origin certificate", "Names outside your Cloudflare zones"]
+    assert list(noted(sources)) == ["no_certificate", "outside"]
 
 
 def test_no_zone_is_not_the_same_as_an_unknown_zone(sources):
     no_zone(sources)
-    assert (row(sources)["zone"]["text"], row(sources)["zone"]["detail"]) == ("None", f"Outside your zones: {WWW}")
-
+    assert cell(sources, "zone") == ["zone.none", "zone.outside"]
     no_token(sources)
-    assert (row(sources)["zone"]["text"], row(sources)["zone"]["detail"]) == ("Unknown", "No Cloudflare API token configured.")
+    assert cell(sources, "zone") == ["unknown"]
 
 
 @pytest.mark.parametrize(
@@ -663,67 +698,67 @@ def test_what_is_as_asked_needs_no_attention(sources, settings, cache):
             sources.zone[value[0]] = value[1]
         else:
             sources.caches[source] = value
-
-    assert titles(sources) == []
-
-
-def test_each_job_of_the_plugin_has_its_consequence():
-    # The failure of a job missing there would go unnoticed.
-    assert {job["name"] for job in PLUGIN["jobs"]} <= set(actions.JOBS)
+    assert noted(sources) == {}
 
 
 # --- Services
 
 
 def test_a_service_in_good_order(sources):
-    service = row(sources)
-
-    assert service["zone"]["text"] == "example.com"
-    assert service["ssl"]["text"] == "Full (strict)"
-    assert service["certificate"]["text"] == day(5000)
-    assert service["pulls"]["text"] == "Enforced"
-    assert service["pulls"]["detail"] == "Zone certificate only"
-    assert service["clients"]["text"] == "Refused"
-    assert service["rule"]["text"] == "In place"
-
-
-def test_a_service_that_only_filters(sources):
-    sources.services[WWW] = {"USE_CLOUDFLARE": "yes", "CLOUDFLARE_MANAGE_ORIGIN_CERTS": "no"}
-
-    service = row(sources)
-
-    assert service["certificate"]["text"] == "Not managed"
-    assert service["pulls"]["text"] == service["rule"]["text"] == "Off"
-    assert service["clients"]["text"] == "Accepted"
+    assert {kind: cell(sources, kind) for kind in row(sources)["cells"]} == {
+        "clients": ["clients.blocked"],
+        "pulls": ["pulls.required", "pulls.own"],
+        "ssl": ["ssl.verified", "ssl.mode"],
+        "certificate": ["certificate.valid"],
+        "rule": ["rule.on"],
+        "zone": ["example.com"],
+    }
 
 
 @pytest.mark.parametrize(
-    "zone, service, detail, has_date",
+    "settings, state",
     [
-        ({"since": ago(hours=5), "only": False}, {"only": False}, "Zone certificate, the shared one is accepted until", True),
+        ({}, "closed"),
+        ({"CLOUDFLARE_DENY_NON_TRUSTED_IPS": "no"}, "closed"),
+        ({"CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS": "no"}, "closed"),
+        ({"CLOUDFLARE_DENY_NON_TRUSTED_IPS": "no", "CLOUDFLARE_AOP_MODE": "log"}, "watch"),
+        ({"SECURITY_MODE": "detect"}, "watch"),
+        ({"CLOUDFLARE_DENY_NON_TRUSTED_IPS": "no", "CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS": "no"}, "open"),
+        # The certificate is not checked there.
+        ({"CLOUDFLARE_DENY_NON_TRUSTED_IPS": "no", "SERVER_TYPE": "stream"}, "open"),
+        ({"USE_CLOUDFLARE": "no"}, "off"),
+    ],
+)
+def test_the_state_of_a_service_says_who_gets_in(sources, settings, state):
+    sources.service.update(settings)
+    assert row(sources)["state"] == state
+
+
+@pytest.mark.parametrize("situation", [plugin_missing, instance_silent, no_ipv6_range])
+def test_a_service_is_not_said_to_be_closed_without_any_proof(sources, situation):
+    situation(sources)
+    assert row(sources)["state"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    "zone, detail",
+    [
+        ({"since": ago(hours=5)}, "pulls.until"),
         # The scope becomes exclusive when the job runs, not at the very minute.
-        (
-            {"since": ago(hours=26), "only": False},
-            {"only": False},
-            "Zone certificate, the shared one is accepted until the next run of cf-manage-aop-certs",
-            False,
-        ),
-        ({"since": None, "only": False}, {"only": False}, "Zone certificate being set up, the shared one is accepted", False),
+        ({"since": ago(hours=26)}, "pulls.soon"),
+        ({"since": None}, "pulls.setup"),
     ],
     ids=["dated", "due", "not active yet"],
 )
-def test_a_zone_scope_being_set_up_is_dated_and_needs_no_attention(sources, zone, service, detail, has_date):
+def test_a_zone_scope_being_set_up_is_dated_and_needs_no_attention(sources, zone, detail):
     state = sources.caches[AOP]
-    state["zones"][ZONE] = {name: value for name, value in (state["zones"][ZONE] | zone).items() if value is not None}
-    state["services"][WWW] |= service
+    state["zones"][ZONE] = {name: value for name, value in (state["zones"][ZONE] | zone | {"only": False}).items() if value is not None}
+    state["services"][WWW]["only"] = False
 
-    pulls = row(sources)["pulls"]
-
-    assert pulls["detail"] == detail
-    assert bool(pulls["date"]) is has_date
-    if has_date:
-        assert datetime.fromisoformat(pulls["date"]["iso"]) == datetime.fromisoformat(zone["since"]) + timedelta(hours=25)
-    assert titles(sources) == []
+    assert cell(sources, "pulls") == ["pulls.required", detail]
+    dates = row(sources)["cells"]["pulls"]["notes"][0]["dates"]
+    assert dates == ({"date": (NOW - timedelta(hours=5) + timedelta(hours=25)).isoformat()} if detail == "pulls.until" else {})
+    assert noted(sources) == {}
 
 
 def test_a_zone_scope_waits_for_the_last_of_its_zones(sources):
@@ -733,41 +768,30 @@ def test_a_zone_scope_waits_for_the_last_of_its_zones(sources):
     sources.caches[AOP]["zones"][OTHER_ZONE] = {"name": "example.org", "certificates": [PIN], "end": end(700), "since": ago(hours=1), "only": False}
     sources.caches[AOP]["services"][WWW] = {"zones": [ZONE, OTHER_ZONE], "only": False}
 
-    service = row(sources)
-
-    assert service["zone"]["text"] == "example.com, example.org"
-    assert datetime.fromisoformat(service["pulls"]["date"]["iso"]) > NOW + timedelta(hours=23)
+    assert cell(sources, "zone") == ["example.com, example.org"]
+    until = row(sources)["cells"]["pulls"]["notes"][0]["dates"]["date"]
+    assert datetime.fromisoformat(until) > NOW + timedelta(hours=23)
 
 
 def test_a_zone_scope_never_becomes_exclusive_with_a_name_outside(sources):
     name_outside(sources)
     sources.caches[AOP]["services"][WWW]["only"] = False
-
-    assert row(sources)["pulls"]["detail"] == "Zone certificate, the shared one stays accepted because of the names outside your zones"
+    assert cell(sources, "pulls") == ["pulls.required", "pulls.outside"]
 
 
 def test_a_certificate_that_is_not_uploaded_yet_has_no_end(sources):
     del sources.caches[AOP]["zones"][ZONE]["end"]
-    assert titles(sources) == []
-
-
-def test_an_expired_certificate_says_so(sources):
-    certificate_ended(sources)
-    assert (row(sources)["certificate"]["text"], row(sources)["certificate"]["detail"]) == (day(-1), "Expired")
+    assert noted(sources) == {}
 
 
 def test_nothing_is_refused_in_detect_mode(sources):
     sources.service["SECURITY_MODE"] = "detect"
-
-    service = row(sources)
-
-    assert service["pulls"]["text"] == service["clients"]["text"] == "Logged only"
-    assert service["pulls"]["detail"] == "SECURITY_MODE is detect. Zone certificate only"
-    assert service["clients"]["detail"] == "SECURITY_MODE is detect"
+    assert cell(sources, "clients") == ["clients.noted", "clients.detect"]
+    assert cell(sources, "pulls") == ["pulls.noted", "pulls.own", "clients.detect"]
 
     # The mode of the plugin is enough to explain it.
     sources.service["CLOUDFLARE_AOP_MODE"] = "log"
-    assert row(sources)["pulls"]["detail"] == "Zone certificate only"
+    assert cell(sources, "pulls") == ["pulls.noted", "pulls.own"]
 
 
 def test_a_stream_service_is_only_shown_what_applies_to_it(sources):
@@ -775,120 +799,285 @@ def test_a_stream_service_is_only_shown_what_applies_to_it(sources):
     sources.service["SERVER_TYPE"] = "stream"
     no_permission(sources)
 
-    service = row(sources)
-
-    for column in ("ssl", "pulls", "rule"):
-        assert (service[column]["text"], service[column]["detail"]) == ("Not applied", "HTTP services only")
-    assert service["certificate"]["text"] == day(5000)
-    assert service["clients"]["text"] == "Refused"
-    assert titles(sources) == []
-
-
-def test_a_rule_that_its_owner_turned_off_blocks_nothing(sources):
-    sources.caches[RULES][ZONE]["enabled"] = False
-    rule = row(sources)["rule"]
-    assert (rule["text"], rule["detail"]) == ("Suspended", "Turned off at Cloudflare in example.com")
-    assert titles(sources) == []
+    for kind in ("ssl", "pulls", "rule"):
+        assert cell(sources, kind) == ["web_only"]
+    assert cell(sources, "certificate") == ["certificate.valid"]
+    assert cell(sources, "clients") == ["clients.blocked"]
+    assert row(sources)["controls"].keys() == {"use", "clients", "certificate"}
+    assert noted(sources) == {}
 
 
 def test_a_rule_that_its_owner_changed_says_what_it_does(sources):
-    assert row(sources)["rule"]["detail"] == ""
     sources.caches[RULES][ZONE]["action"] = "log"
-    rule = row(sources)["rule"]
-    assert (rule["text"], rule["detail"]) == ("In place", "Its action is log, not block")
-    assert titles(sources) == []
+    assert cell(sources, "rule") == ["rule.changed", "rule.changed_to"]
+    sources.caches[RULES][ZONE]["enabled"] = False
+    assert cell(sources, "rule") == ["rule.suspended", "rule.suspended_in"]
+    assert noted(sources) == {}
 
 
 def test_the_core_mtls_plugin_takes_over(sources):
     sources.service["USE_MTLS"] = "yes"
-    assert row(sources)["pulls"] | {"text": "Not applied"} == row(sources)["pulls"]
-    assert "USE_MTLS" in row(sources)["pulls"]["detail"]
+    assert cell(sources, "pulls") == ["pulls.replaced"]
+    assert not {"pulls", "scope"} & row(sources)["controls"].keys()
 
 
-def test_only_the_services_using_the_plugin_are_listed_in_order(sources):
+def test_what_needs_an_action_comes_first(sources):
     add_service(sources, "zoo.example.com", [ZONE])
     add_service(sources, "app.example.com", [ZONE])
     sources.services["internal.example.com"] = {}
+    sources.caches[STATUS]["services"][WWW]["outside"] = ["www.example.net"]
 
     data = page(sources)
 
-    assert [service["name"] for service in data["list_services"]] == ["app.example.com", WWW, "zoo.example.com"]
-    assert data["info_services"]["others"] == 1
+    assert [(service["name"], service["state"]) for service in data["list_services"]] == [
+        (WWW, "fix"),
+        ("app.example.com", "open"),
+        ("zoo.example.com", "open"),
+    ]
+    assert [service["name"] for service in data["list_others"]] == ["internal.example.com"]
+    assert data["info_services"]["others"]["params"] == {"number": 1}
+    assert data["list_states"] == ["fix", "open", "off"]
+    assert len({service["id"] for service in data["list_services"] + data["list_others"]}) == 4
 
 
 def test_without_multisite_the_settings_have_no_prefix(sources):
-    with_multisite = page(sources)
+    with_multisite = page(sources)["list_services"]
     sources.settings["MULTISITE"] = "no"
     # Only the first name is a service, the others are its aliases.
     sources.services["example.com"] = {}
 
-    without_multisite = page(sources)
+    data = page(sources)
 
-    assert without_multisite["list_services"] == with_multisite["list_services"]
-    assert without_multisite["info_services"]["others"] == 0
+    assert data["list_services"] == with_multisite
+    assert data["list_others"] == []
 
 
 def test_no_service(sources):
     sources.services = {}
     data = page(sources)
     assert data["list_services"] == data["list_attention"] == data["list_unknown"] == []
+    assert data["info_verdict"]["kind"] == "unused"
 
 
-# --- Banner
+# --- Choices
 
 
-def test_the_banner_of_a_plugin_in_good_order(sources):
+def test_the_choices_of_a_service_start_from_its_settings(sources):
+    def chosen(name=WWW):
+        return {kind: control["value"] for kind, control in row(sources, name)["controls"].items()}
+
+    assert chosen() == {"clients": "yes", "pulls": "enforce", "scope": "zone", "certificate": "yes", "rule": "yes", "use": "yes"}
+    sources.service["CLOUDFLARE_AOP_MODE"] = "log"
+    assert chosen()["pulls"] == "log"
+    sources.service["CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS"] = "no"
+    assert chosen()["pulls"] == "off"
+
+    # Nothing else applies to a service that does not use the plugin.
+    sources.services["internal.example.com"] = {}
+    assert chosen("internal.example.com") == {"use": "no"}
+
+
+@pytest.mark.parametrize(
+    "situation, expected",
+    [
+        (None, ("yes", False)),
+        (zone_paused, ("paused", True)),
+        (name_outside, ("outside", True)),
+        (no_zone, ("outside", True)),
+        (no_permission, ("unsure", True)),
+        (lambda sources: sources.caches.update({STATUS: None}), ("unsure", True)),
+        (lambda sources: sources.service.update(SECURITY_MODE="detect"), ("detect", False)),
+    ],
+)
+def test_blocking_direct_visits_warns_of_what_it_would_refuse(sources, situation, expected):
+    sources.service["CLOUDFLARE_DENY_NON_TRUSTED_IPS"] = "no"
+    if situation:
+        situation(sources)
+    assert effect(sources, "clients", "yes") == expected
+
+
+def visitors_without_certificate(sources):
+    sources.metrics["table_failed_cloudflare_aop"] = [failure(1, denied=False), failure(2, denied=False), failure(3, server_name="other.example")]
+
+
+@pytest.mark.parametrize(
+    "situation, expected",
+    [
+        (None, ("clean", False)),
+        (visitors_without_certificate, ("noted", True)),
+        (zone_flexible, ("plain", True)),
+        (lambda sources: sources.zone.update(aop=False), ("unpresented", True)),
+        (no_client_certificate, ("unpresented", True)),
+        # Neither a zone nor its certificate can be read, or nobody counted the visits.
+        (no_permission, ("unsure", True)),
+        (lambda sources: sources.zone.update(ssl=None), ("unsure", True)),
+        (lambda sources: sources.zone.update(aop=None), ("unsure", True)),
+        (lambda sources: sources.caches.update({AOP: None}), ("unsure", True)),
+        (lambda sources: setattr(sources, "metrics", None), ("unsure", True)),
+        (lambda sources: sources.settings.update(CLOUDFLARE_AOP_CA_URL="https://ca.example.com") or scope_back_to_global(sources), ("unsure", True)),
+        (lambda sources: sources.service.update(CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS="no"), ("unwatched", False)),
+        (lambda sources: sources.service.update(SECURITY_MODE="detect"), ("detect", False)),
+    ],
+)
+def test_requiring_the_certificate_warns_of_what_it_would_refuse(sources, situation, expected):
+    sources.service["CLOUDFLARE_AOP_MODE"] = "log"
+    if situation:
+        situation(sources)
+    assert effect(sources, "pulls", "enforce") == expected
+
+
+def test_the_visits_that_would_have_been_refused_are_counted(sources):
+    sources.service["CLOUDFLARE_AOP_MODE"] = "log"
+    visitors_without_certificate(sources)
+    enforce = row(sources)["controls"]["pulls"]["choices"][-1]
+    assert enforce["effect"]["params"] == {"number": 2}
+
+
+def test_the_other_choices_warn_too(sources):
+    assert effect(sources, "certificate", "no") == ("no", True)
+    # Nothing is lost with a certificate that Cloudflare does not get.
+    certificate_ended(sources)
+    assert effect(sources, "certificate", "no") == ("no", False)
+
+    assert effect(sources, "use", "no") == ("no", True)
+    # What it was set to before applies at once.
+    sources.service["USE_CLOUDFLARE"] = "no"
+    assert effect(sources, "use", "yes") == ("blocking", True)
+    sources.service.update(CLOUDFLARE_DENY_NON_TRUSTED_IPS="no", CLOUDFLARE_AOP_MODE="log")
+    assert effect(sources, "use", "yes") == ("yes", False)
+
+
+def test_the_choices_that_lack_something_say_so(sources):
+    assert effect(sources, "rule", "yes") == ("yes", False)
+    rule_without_redis(sources)
+    assert effect(sources, "rule", "yes") == ("setup", False)
+
+    assert effect(sources, "scope", "zone") == ("zone", False)
+    no_token(sources)
+    assert effect(sources, "scope", "zone") == effect(sources, "certificate", "yes") == ("no_token", False)
+
+
+def test_a_setting_that_comes_from_elsewhere_is_locked(sources):
+    def locked():
+        return {kind for kind, control in row(sources)["controls"].items() if control["locked"]}
+
+    assert locked() == set()
+    sources.methods[f"{WWW}_CLOUDFLARE_AOP_MODE"] = "scheduler"
+    assert locked() == {"pulls"}
+
+    # A service may depart from a global value, but not from its own when there is no other.
+    sources.methods = {"CLOUDFLARE_MANAGE_ORIGIN_CERTS": "scheduler"}
+    assert locked() == set()
+    sources.settings["MULTISITE"] = "no"
+    assert locked() == {"certificate"}
+
+
+def save(sources, service=WWW, **choices):
+    return actions.cloudflare(app=None, args={}, data={"service": service, "choices": choices}, db=sources)["result"]
+
+
+def test_only_what_was_chosen_is_saved(sources):
+    assert save(sources, pulls="log", rule="no") == "saved"
+    assert sources.saved == {
+        f"{WWW}_CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS": "yes",
+        f"{WWW}_CLOUDFLARE_AOP_MODE": "log",
+        f"{WWW}_CLOUDFLARE_EDGE_BAN_RULE": "no",
+    }
+
+    sources.settings["MULTISITE"] = "no"
+    assert save(sources, use="no") == "saved"
+    assert sources.saved == {"USE_CLOUDFLARE": "no"}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"service": WWW},
+        {"service": WWW, "choices": {}},
+        {"service": WWW, "choices": ["use"]},
+        {"service": [WWW], "choices": {"use": "no"}},
+        {"service": WWW, "choices": {"use": "maybe"}},
+        {"service": WWW, "choices": {"use": ["no"]}},
+        {"service": WWW, "choices": {"CLOUDFLARE_API_TOKEN": "stolen"}},
+        {"service": WWW, "choices": {"use": "no", "USE_CLOUDFLARE": "no"}},
+    ],
+)
+def test_nothing_but_the_choices_of_the_page_is_saved(sources, data):
+    assert actions.cloudflare(data=data, db=sources) == {"result": "invalid"}
+    assert sources.saved is None
+
+
+def test_a_service_that_is_gone_or_locked_is_left_alone(sources):
+    assert save(sources, service="gone.example.com", use="no") == "gone"
+    # The page may have been opened before the setting was.
+    sources.methods[f"{WWW}_USE_CLOUDFLARE"] = "autoconf"
+    assert save(sources, use="no", clients="no") == "locked"
+    assert sources.saved is None
+
+
+@pytest.mark.parametrize("outcome, result", [(set(), "unchanged"), ({"headers"}, "unchanged"), ("hunter2: the database is read-only", "failed")])
+def test_a_save_without_any_effect_is_not_a_success(sources, caplog, outcome, result):
+    sources.outcome = outcome
+    assert save(sources, use="no") == result
+    assert "hunter2" not in caplog.text
+
+
+def test_opening_the_page_saves_nothing(sources):
+    assert actions.cloudflare(app=None, args={}, data={}, db=sources) is None
+    page(sources)
+    assert sources.saved is None
+
+
+# --- Figures and instances
+
+
+def test_the_figures_of_a_plugin_in_good_order(sources):
     assert page(sources)["ping_status"]["value"] == "up"
-    assert fact(sources, "Plugin") | {"text": "Up", "detail": "15 IPv4 and 7 IPv6 ranges loaded"} == fact(sources, "Plugin")
-    assert datetime.fromisoformat(fact(sources, "Cloudflare ranges checked")["date"]["iso"]) == datetime.fromisoformat(ago(hours=1))
-    assert fact(sources, "Requests from outside Cloudflare")["text"] == 3
-    assert fact(sources, "Client certificate failures")["text"] == 2
-    bans = fact(sources, "Banned addresses at Cloudflare")
-    assert (bans["text"], bans["detail"]) == (118, "Last synced")
-    assert datetime.fromisoformat(bans["date"]["iso"]) == datetime.fromisoformat(ago(hours=1))
+    assert facts(sources) == {"fact.services": 1, "visits.trust": 3, "visits.aop": 2, "fact.bans": 2}
 
 
-def test_the_last_successful_run_is_the_one_shown(sources):
-    sources.runs["cf-trusted-ips-download"] = [False, False, True]
-    assert datetime.fromisoformat(fact(sources, "Cloudflare ranges checked")["date"]["iso"]) == datetime.fromisoformat(ago(hours=3))
+def test_a_check_that_nobody_turned_on_does_not_read_as_zero(sources):
+    sources.metrics = {}
+    assert facts(sources)["visits.trust"] == facts(sources)["visits.aop"] == 0
+
+    sources.services[WWW] = {"USE_CLOUDFLARE": "yes"}
+
+    assert not {"visits.trust", "visits.aop"} & facts(sources).keys()
+    assert page(sources)["info_visits"] == {"unknown": False, "unwatched": True}
+    # What was refused before is still worth showing.
+    sources.metrics = {"counter_failed_cloudflare_trust": 3}
+    assert facts(sources)["visits.trust"] == 3
 
 
-@pytest.mark.parametrize("runs", [[], [False] * 10])
-def test_a_job_without_any_success_says_so(sources, runs):
-    sources.runs["cf-trusted-ips-download"] = runs
-    checked = fact(sources, "Cloudflare ranges checked")
-    assert (checked["text"], checked["date"]) == ("No recent success", None)
+def test_the_dates_are_those_of_the_last_success(sources):
+    sources.runs |= {"cf-trusted-ips-download": [False, False, True], "cf-zone-status": [False] * 10}
+    addresses, domains, bans = page(sources)["info_technical"]["dates"]
+    assert datetime.fromisoformat(addresses["value"]["dates"]["date"]) == datetime.fromisoformat(ago(hours=3))
     # BunkerWeb only gives the last ten of them: there may be a success before.
-    assert [entry["subjects"] for entry in page(sources)["list_attention"]] == ([["no recent success"]] if runs else [])
+    assert (key(domains["value"]), key(bans["value"])) == ("technical.never", "date")
+    assert noted(sources)["cf-zone-status"] == {"": "No recent success"}
 
 
-def test_the_banner_counts_the_instances_it_speaks_for(sources):
+def test_what_each_instance_answers_is_kept(sources):
     instance_down(sources)
-    plugin = fact(sources, "Plugin")
-    assert (plugin["text"], plugin["detail"]) == ("Up", "15 IPv4 and 7 IPv6 ranges loaded. Answers from 1 of 2 instances")
-    assert plugin["state"] == "attention"
-
-
-def test_the_banner_points_out_missing_ranges(sources):
-    no_ipv6_range(sources)
-    plugin = fact(sources, "Plugin")
-    assert (plugin["detail"], plugin["state"]) == ("15 IPv4 and 0 IPv6 ranges loaded", "attention")
+    assert page(sources)["info_technical"]["instances"] == [{"name": "bunkerweb", "answer": sources.ping["msg"]}, {"name": "bunkerweb-2", "answer": "down"}]
 
 
 def test_a_plugin_that_nobody_uses_is_not_down(sources):
     # The instances answer 503 then.
     plugin_missing(sources)
     sources.services[WWW] = {"USE_CLOUDFLARE": "no"}
-    assert fact(sources, "Plugin")["text"] == "Not used"
-    assert titles(sources) == []
+    assert noted(sources) == {}
+    assert page(sources)["info_verdict"]["kind"] == "unused"
 
 
 def test_instances_that_cannot_be_read_are_not_good_news(sources):
     sources.instances = RuntimeError("hunter2")
     data = page(sources)
     assert data["error"] == "Could not retrieve the plugin status"
-    assert fact(sources, "Plugin")["text"] == fact(sources, "Requests from outside Cloudflare")["text"] == "Unknown"
-    assert [entry["title"].partition(":")[0] for entry in data["list_unknown"]] == ["Instances", "Failures"]
+    assert facts(sources)["visits.trust"] == "unknown"
+    assert list(unknown(sources)) == ["statuses", "metrics"]
+    assert row(sources)["state"] == "unknown"
 
 
 def test_an_instance_that_gave_no_answer_is_not_asked_twice(sources):
@@ -903,7 +1092,7 @@ def test_an_instance_that_gave_no_answer_is_not_asked_twice(sources):
     plugin_missing(sources)
     del sources.pings["bunkerweb-3"]
     sources.asked = []
-    assert page(sources)["list_failures"] is None
+    assert page(sources)["info_visits"]["unknown"]
     assert sources.asked == []
 
 
@@ -912,105 +1101,98 @@ def test_the_instances_are_asked_at_the_same_time(sources):
     together = Barrier(3, timeout=5)
     ping = sources.get_ping
     sources.get_ping = lambda plugin, *, instances: together.wait() * 0 or ping(plugin, instances=instances)
-    assert fact(sources, "Plugin")["text"] == "Up"
+    assert noted(sources) == unknown(sources) == {}
 
 
-def test_a_check_that_nobody_turned_on_does_not_read_as_zero_failure(sources):
-    sources.metrics = {}
-    assert fact(sources, "Requests from outside Cloudflare")["text"] == fact(sources, "Client certificate failures")["text"] == 0
-
-    sources.services[WWW] = {"USE_CLOUDFLARE": "yes"}
-
-    outside, certificates = fact(sources, "Requests from outside Cloudflare"), fact(sources, "Client certificate failures")
-    assert outside["text"] == certificates["text"] == "Not checked"
-    assert "CLOUDFLARE_DENY_NON_TRUSTED_IPS" in outside["detail"]
-    assert "CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS" in certificates["detail"]
+# --- Suspicious visits
 
 
-@pytest.mark.parametrize("setting", ["USE_CLOUDFLARE_EDGE_BAN_SYNC", "USE_REDIS"])
-def test_a_sync_that_does_nothing_does_not_read_as_a_success(sources, setting):
-    # The job exits successfully every minute all the same.
-    sources.settings[setting] = "no"
-    bans = fact(sources, "Banned addresses at Cloudflare")
-    assert (bans["text"], bans["date"]) == ("Not synced", None)
-    assert setting in bans["detail"]
+def visits(sources):
+    return [
+        (key(visit["service"]), visit["check"], visit["denied"], [(address["ip"], address["count"]["params"]["number"]) for address in visit["addresses"]])
+        for visit in page(sources)["list_visits"]
+    ]
 
 
-def test_a_sync_that_left_no_count_is_not_dated(sources):
-    # The job also succeeds while the sync is off: its last success proves nothing.
-    sources.caches[BANS] = None
-    bans = fact(sources, "Banned addresses at Cloudflare")
-    assert (bans["text"], bans["detail"], bans["date"]) == ("Unknown", "", None)
-    assert "cf-edge-ban-sync" in page(sources)["list_unknown"][0]["title"]
-
-
-def test_a_change_that_cloudflare_is_still_applying_has_no_count(sources):
-    sources.caches[BANS]["count"] = None
-    bans = fact(sources, "Banned addresses at Cloudflare")
-    assert (bans["text"], bans["date"]) == ("Updating", None)
-    assert page(sources)["list_unknown"] == []
-
-    sources.caches[BANS]["count"] = 0
-    assert fact(sources, "Banned addresses at Cloudflare")["text"] == 0
-
-
-# --- Recent failures
-
-
-def test_failures_of_both_checks_are_listed_from_the_most_recent(sources):
+def test_visits_are_grouped_from_the_most_recent(sources):
     sources.metrics |= {
-        "table_failed_cloudflare_trust": [failure(30), failure(10, ip="203.0.113.9")],
+        "table_failed_cloudflare_trust": [failure(30), failure(10, ip="203.0.113.9", reason="the last one"), failure(40)],
         # BunkerWeb may add the name of an instance to the one of a table.
-        "table_failed_cloudflare_aop_bunkerweb-1": [failure(20, ip="2001:db8::1", denied=False, reason="no certificate")],
+        "table_failed_cloudflare_aop_bunkerweb-1": [failure(5, ip="2001:db8::1", denied=False), failure(50, server_name="_")],
         "table_failed_something_else": [failure(1)],
     }
 
-    failures = page(sources)["list_failures"]
-
-    assert [(row["ip"], row["check"], row["result"]) for row in failures] == [
-        ("203.0.113.9", "Origin address", "Refused"),
-        ("2001:db8::1", "Client certificate", "Logged only"),
-        ("203.0.113.7", "Origin address", "Refused"),
+    assert visits(sources) == [
+        (WWW, "aop", False, [("2001:db8::1", 1)]),
+        (WWW, "trust", True, [("203.0.113.9", 1), ("203.0.113.7", 2)]),
+        ("visits.default_server", "aop", True, [("203.0.113.7", 1)]),
     ]
-    assert failures[1]["reason"] == "no certificate"
-    assert failures[1]["service"] == WWW
-    assert datetime.fromisoformat(failures[1]["date"]["iso"]).timestamp() == pytest.approx(NOW.timestamp() - 1200, abs=1)
+    trust = page(sources)["list_visits"][1]
+    assert trust["reason"] == "the last one"
+    assert trust["count"]["params"] == {"number": 3}
+    assert datetime.fromisoformat(trust["last"]["dates"]["date"]).timestamp() == pytest.approx(NOW.timestamp() - 600, abs=1)
+    # They are searched and filtered like their service.
+    assert (trust["zones"], trust["state"]) == (["example.com"], "closed")
 
 
 def test_redis_is_not_added_to_the_instances(sources):
     # Two of them are equal: requests may come at the same time.
     sources.metrics["table_failed_cloudflare_trust"] = [failure(30), failure(30), failure(31)]
-    assert fact(sources, "Requests from outside Cloudflare")["text"] == len(page(sources)["list_failures"]) == 3
+    assert facts(sources)["visits.trust"] == 3
+    assert visits(sources) == [(WWW, "trust", True, [("203.0.113.7", 3)])]
 
 
-def test_stream_services_are_said_to_be_missing(sources):
-    # BunkerWeb collects no metrics for them: a zero would read as good news.
-    assert fact(sources, "Requests from outside Cloudflare")["detail"] == "HTTP services only"
-    for metrics in ({}, {"table_failed_cloudflare_trust": [failure(1)]}, None):
-        sources.metrics = metrics
-        html = show(sources)
-        assert "BunkerWeb does not collect metrics for stream services, whose denials are in the logs" in html
-        assert "nor for services that set USE_METRICS to no" in html
-
-
-def test_only_the_most_recent_failures_of_each_check_are_listed(sources):
+def test_only_the_most_recent_addresses_of_each_check_are_listed(sources):
     # An attack leaves tens of thousands of them, which take a browser half a minute to display.
-    sources.metrics["table_failed_cloudflare_trust"] = [failure(minutes) for minutes in range(actions.LISTED)]
-    assert "most recent of" not in show(sources)
+    flood = [failure(minutes, ip=f"198.51.{minutes // 256}.{minutes % 256}") for minutes in range(1, actions.LISTED + 3)]
+    # Those of the other check, which tell whether "Require" would refuse visitors, are not hidden by them.
+    sources.metrics |= {"table_failed_cloudflare_trust": flood, "table_failed_cloudflare_aop": [failure(6000, ip="173.245.48.2")]}
 
-    # Those of the other check, which tell whether "enforce" would deny visitors, are not hidden by them.
-    sources.metrics["table_failed_cloudflare_trust"] += [failure(-1, ip="203.0.113.9"), failure(5000, ip="203.0.113.10")]
-    sources.metrics["table_failed_cloudflare_aop"] = [failure(6000, ip="173.245.48.2")]
+    trust, aop = page(sources)["list_visits"]
 
-    addresses = [failure["ip"] for failure in page(sources)["list_failures"]]
-    assert len(addresses) == actions.LISTED + 1
-    assert addresses[0] == "203.0.113.9" and addresses[-1] == "173.245.48.2" and "203.0.113.10" not in addresses
-    assert "This table only lists the 500 most recent of each check, out of the 503 that the instances keep." in show(sources)
+    assert [address["ip"] for address in trust["addresses"]] == [visit["ip"] for visit in flood[: actions.LISTED]]
+    assert trust["partial"] == 2
+    assert trust["count"]["params"] == {"number": len(flood)}
+    assert (len(aop["addresses"]), aop["partial"]) == (1, 0)
 
 
-def test_the_default_server_is_named(sources):
-    sources.metrics["table_failed_cloudflare_trust"] = [failure(1, server_name="_")]
-    assert page(sources)["list_failures"][0]["service"] == "Default server"
+# --- Banned addresses
+
+
+def test_the_addresses_banned_at_cloudflare_are_listed(sources):
+    bans = page(sources)["info_bans"]
+    assert bans["rows"] == [{"ip": "203.0.113.7"} | ban(), {"ip": "203.0.113.8"} | ban(reason="antibot", until=0)]
+    assert (bans["note"], bans["services"]) == ("", [{"name": WWW}])
+    assert datetime.fromisoformat(bans["last"]["dates"]["date"]) == datetime.fromisoformat(ago(hours=1))
+
+
+@pytest.mark.parametrize("change", [{"enabled": False}, {"action": "log"}, None])
+def test_a_list_that_no_rule_uses_is_not_said_to_block(sources, change):
+    if change:
+        sources.caches[RULES][ZONE] |= change
+    else:
+        sources.service["CLOUDFLARE_EDGE_BAN_RULE"] = "no"
+    assert page(sources)["info_bans"]["services"] == []
+
+
+@pytest.mark.parametrize(
+    "stored, note, count", [({"bans": {}}, "bans.none", 0), ({"bans": None}, "bans.updating", "fact.updating"), (None, "unchecked.bans", "unknown")]
+)
+def test_a_list_without_any_address_says_why(sources, stored, note, count):
+    sources.caches[BANS] = stored
+    assert page(sources)["info_bans"] | {"rows": [], "note": note} == page(sources)["info_bans"]
+    assert facts(sources)["fact.bans"] == count
+    assert list(unknown(sources)) == (["bans"] if stored is None else [])
+
+
+@pytest.mark.parametrize("setting", ["USE_CLOUDFLARE_EDGE_BAN_SYNC", "USE_REDIS"])
+def test_a_sync_that_does_nothing_does_not_read_as_a_success(sources, setting):
+    # The job exits successfully every minute all the same, and its last list stays in the database.
+    sources.settings[setting] = "no"
+    data = page(sources)
+    assert data["info_bans"] is None
+    assert "fact.bans" not in facts(sources)
+    assert "technical.bans" not in [key(date["label"]) for date in data["info_technical"]["dates"]]
 
 
 # --- Missing or unreadable sources
@@ -1025,98 +1207,73 @@ def test_a_broken_cache_leaves_the_rest_of_the_page_usable(sources, source, brok
 
     assert "hunter2" not in dumps(data, default=str)
     assert [service["name"] for service in data["list_services"]] == [WWW]
-    assert fact(sources, "Plugin")["text"] == "Up"
-    assert row(sources)["clients"]["text"] == "Refused"
+    assert cell(sources, "clients") == ["clients.blocked"]
+    assert show(sources)
 
 
 @pytest.mark.parametrize("broken", [b"{", b"[]", RuntimeError("hunter2")])
 @pytest.mark.parametrize(
-    "source, columns",
-    [(STATUS, ("zone", "ssl", "rule")), (AOP, ("pulls",)), (RULES, ("rule",)), (CERTIFICATE, ("certificate",))],
+    "source, kinds, reported",
+    [
+        (STATUS, ("zone", "ssl", "rule"), "status"),
+        (AOP, ("pulls",), "zone_certificates"),
+        (RULES, ("rule",), "rules"),
+        (CERTIFICATE, ("certificate",), "stored_certificate"),
+    ],
 )
-def test_what_cannot_be_read_is_unknown_and_never_good_news(sources, source, columns, broken):
+def test_what_cannot_be_read_is_unknown_and_never_good_news(sources, source, kinds, reported, broken):
     sources.caches[source] = broken
-
-    data, service = page(sources), row(sources)
-
-    for column in columns:
-        assert "unknown" in (service[column]["text"] + service[column]["detail"]).lower()
-        assert service[column]["state"] == "unknown"
-    assert data["list_attention"] == []
-    assert data["list_unknown"]
-
-
-def test_a_zone_status_never_stored_is_unknown(sources):
-    sources.caches[STATUS] = None
-    assert row(sources)["ssl"]["text"] == "Unknown"
-    assert "cf-zone-status" in page(sources)["list_unknown"][0]["title"]
+    for kind in kinds:
+        assert row(sources)["cells"][kind]["state"] == "unknown"
+    assert noted(sources) == {}
+    assert reported in unknown(sources)
+    assert page(sources)["info_verdict"]["kind"] == "unsure"
 
 
 def test_a_service_added_since_the_last_reading_is_unknown(sources):
     del sources.caches[STATUS]["services"][WWW]
     # Its certificate may be on its way, and nothing tells yet whether it has a token to get one.
     no_certificate(sources)
-
-    (unknown,) = page(sources)["list_unknown"]
-
-    assert "cf-zone-status" in unknown["title"]
-    assert unknown["subjects"] == [WWW]
-    service = row(sources)
-    assert service["zone"]["text"] == service["ssl"]["text"] == service["certificate"]["text"] == service["rule"]["text"] == "Unknown"
-    assert titles(sources) == []
+    assert unknown(sources) == {"status": {WWW: None}}
+    for kind in ("zone", "ssl", "certificate", "rule"):
+        assert cell(sources, kind) == ["unknown"]
+    assert noted(sources) == {}
 
 
-def test_a_permission_that_the_token_lacks_is_named(sources):
-    sources.zone["ssl"] = None
-
-    (unknown,) = page(sources)["list_unknown"]
-
-    assert row(sources)["ssl"]["text"] == "Unknown"
-    assert "Zone Settings:Read" in unknown["title"]
-    assert unknown["subjects"] == ["example.com"]
-    assert titles(sources) == []
-
-
-def test_an_unreadable_zone_aop_only_matters_to_a_service_that_checks_certificates(sources):
-    sources.zone["aop"] = None
-    assert page(sources)["list_unknown"] == []
-
-    sources.service["CLOUDFLARE_AOP_SCOPE"] = "global"
-
-    (unknown,) = page(sources)["list_unknown"]
-    assert "SSL and Certificates" in unknown["title"]
-    assert unknown["subjects"] == ["example.com"]
-
-
-def test_an_unreadable_shared_certificate_is_unknown(sources):
-    sources.service["CLOUDFLARE_AOP_SCOPE"] = "global"
-    sources.zone.update(tls_client_auth=None, aop=False)
-    (unknown,) = page(sources)["list_unknown"]
-    assert "shared client certificate" in unknown["title"]
-    assert unknown["subjects"] == ["example.com"]
-    assert row(sources)["pulls"]["state"] == "unknown"
+@pytest.mark.parametrize(
+    "zone, scope, reported",
+    [
+        ({"ssl": None}, "zone", {"ssl": {"example.com": None}}),
+        # It only matters to a service that checks the shared certificate.
+        ({"aop": None}, "zone", {}),
+        ({"aop": None}, "global", {"pulls": {"example.com": None}}),
+        ({"tls_client_auth": None, "aop": False}, "global", {"ssl": {"example.com": None}}),
+    ],
+)
+def test_a_permission_that_the_token_lacks_is_reported_where_it_matters(sources, zone, scope, reported):
+    sources.service["CLOUDFLARE_AOP_SCOPE"] = scope
+    sources.zone.update(zone)
+    assert unknown(sources) == reported
+    assert noted(sources) == {}
 
 
 def test_a_zone_scope_without_any_record_is_being_set_up(sources):
     # cf-manage-aop-certs writes nothing before it has read a zone.
     sources.caches[AOP] = None
-    assert row(sources)["pulls"]["detail"] == "Zone certificate being set up, the shared one is accepted"
+    assert cell(sources, "pulls") == ["pulls.required", "pulls.setup"]
 
 
 def test_an_unreadable_job_history_confirms_nothing(sources):
     sources.runs = RuntimeError("hunter2")
-
-    data = page(sources)
-
-    assert fact(sources, "Cloudflare ranges checked")["text"] == "Unknown"
-    assert fact(sources, "Banned addresses at Cloudflare")["text"] == 118
-    assert row(sources)["rule"]["text"] == "Unknown"
-    assert data["list_attention"] == []
-    assert data["list_unknown"]
+    assert key(page(sources)["info_bans"]["last"]) == "unknown"
+    assert facts(sources)["fact.bans"] == 2
+    assert cell(sources, "rule") == ["unknown"]
+    assert noted(sources) == {}
+    assert "jobs" in unknown(sources)
 
     # A missing certificate may have been looked for already.
     no_certificate(sources)
-    assert titles(sources) == ["No origin certificate"]
+    assert list(noted(sources)) == ["no_certificate"]
 
 
 def test_unreadable_settings_do_not_hide_the_rest(sources):
@@ -1127,48 +1284,28 @@ def test_unreadable_settings_do_not_hide_the_rest(sources):
 
     assert data["list_services"] == []
     assert data["info_services"]["unreadable"]
-    assert [entry["title"] for entry in data["list_attention"]] == ["cf-trusted-ips-download failed on its last run"]
-    assert data["list_unknown"]
-    # The count stays in the database once the sync is off.
-    assert fact(sources, "Banned addresses at Cloudflare")["text"] == "Unknown"
+    assert list(noted(sources)) == ["cf-trusted-ips-download"]
+    assert "settings" in unknown(sources)
+    # The list stays in the database once the sync is off.
+    assert data["info_bans"] is None and "fact.bans" not in facts(sources)
 
 
 @pytest.mark.parametrize("broken", [RuntimeError("hunter2"), None, [], {"counter_failed_cloudflare_trust": "nil"}, {"table_failed_cloudflare_aop": ["nil"]}])
 def test_unreadable_metrics_are_not_zero(sources, broken):
     sources.metrics = broken
-
-    data = page(sources)
-
-    assert fact(sources, "Requests from outside Cloudflare")["text"] == "Unknown"
-    assert fact(sources, "Client certificate failures")["text"] == "Unknown"
-    assert data["list_failures"] is None
-    assert [entry["title"] for entry in data["list_unknown"]] == ["Failures: no instance gave its metrics."]
-    assert row(sources)["zone"]["text"] == "example.com"
+    assert facts(sources)["visits.trust"] == facts(sources)["visits.aop"] == "unknown"
+    assert page(sources)["info_visits"]["unknown"]
+    assert unknown(sources) == {"metrics": {}}
 
 
 @pytest.mark.parametrize("ping", [{"status": "error", "msg": ""}, {"status": "error", "msg": "can't check USE_CLOUDFLARE (hunter2)"}])
 def test_metrics_are_unknown_when_no_instance_answers(sources, ping):
     # get_metrics() answers {} in that case too.
     sources.ping, sources.metrics = ping, {}
-
-    data = page(sources)
-
-    assert fact(sources, "Plugin") | {"text": "Not answering", "detail": "No instance reports it as running"} == fact(sources, "Plugin")
-    assert fact(sources, "Requests from outside Cloudflare")["text"] == "Unknown"
-    assert data["list_failures"] is None
-    assert data["list_attention"] and data["list_unknown"]
-    assert "hunter2" not in dumps(data, default=str)
-    assert row(sources)["certificate"]["text"] == day(5000)
-
-
-# --- Documentation
-
-
-def test_the_readme_explains_every_situation_in_the_same_order():
-    section = UI_PATH.with_name("README.md").read_text(encoding="utf-8").partition("## Needs attention\n")[2].partition("\n## ")[0]
-    explained = [line.split("`")[1] for line in section.splitlines() if line.startswith("| `")]
-    # One entry stands for all the jobs.
-    assert explained == list(dict.fromkeys(sub(r"^cf-\S+", "cf-…", title) for title, *_ in actions.SITUATIONS.values()))
+    assert page(sources)["ping_status"]["value"] == "error"
+    assert facts(sources)["visits.trust"] == "unknown"
+    assert page(sources)["info_visits"]["unknown"]
+    assert list(noted(sources)) == ["instances"]
 
 
 # --- Secrets
@@ -1176,6 +1313,7 @@ def test_the_readme_explains_every_situation_in_the_same_order():
 
 def test_no_token_and_no_private_key_is_ever_read(sources):
     page(sources)
+    save(sources, use="no")
     assert CERTIFICATE[1] in sources.read
     assert "private.key" not in sources.read
     assert not [name for name in sources.read if "TOKEN" in name]
@@ -1187,6 +1325,54 @@ def test_a_failure_is_logged_without_its_message(sources, caplog):
         page(sources)
     assert "zone_status.json" in caplog.text
     assert "hunter2" not in caplog.text
+
+
+# --- Texts
+
+
+def leaves(texts, prefix=""):
+    for name, text in texts.items():
+        if isinstance(text, dict):
+            yield from leaves(text, f"{prefix}{name}.")
+        else:
+            yield f"{prefix}{name}", text
+
+
+ENGLISH = dict(leaves(actions.ENGLISH))
+
+
+@pytest.mark.parametrize("language", sorted(actions.LOCALES))
+def test_every_language_has_all_the_texts_and_their_variables(language):
+    texts = dict(leaves(loads(actions.LOCALES[language].read_text(encoding="utf-8"))))
+    assert texts.keys() == ENGLISH.keys()
+    for name, text in texts.items():
+        assert text.strip() == text != ""
+        assert sorted(findall(r"{{.*?}}", text)) == sorted(findall(r"{{.*?}}", ENGLISH[name])), name
+
+
+@pytest.mark.parametrize("asked, given", [("fr", "fr"), ("en", "en"), ("xx", "en"), ("../../plugin", "en")])
+def test_the_ui_gets_the_texts_of_the_language_that_it_asks_for(monkeypatch, asked, given):
+    """In place of the page, for which nothing is read."""
+    after = []
+    monkeypatch.setitem(modules, "flask", SimpleNamespace(after_this_request=after.append, jsonify=lambda **answer: answer))
+    assert actions.pre_render(args={"language": asked}) == {}
+    (replace,) = after
+    assert replace("the page") == {"cloudflare_page": loads(UI_PATH.joinpath("locales", f"{given}.json").read_text(encoding="utf-8"))}
+
+
+def test_every_situation_is_explained():
+    for kind in actions.SITUATIONS:
+        assert {f"fix.{kind}.{part}" for part in ("title", "why", "action")} <= ENGLISH.keys()
+    for kind in actions.UNKNOWNS:
+        assert f"unchecked.{kind}" in ENGLISH
+
+
+def test_the_readme_explains_every_situation_in_the_same_order():
+    section = UI_PATH.with_name("README.md").read_text(encoding="utf-8").partition("\n## To fix\n")[2].partition("\n## ")[0]
+    explained = [line.split("|")[1].strip() for line in section.splitlines() if line.startswith("| ")][2:]
+    # One row stands for all the jobs.
+    titles = ("A task failed" if kind in actions.JOBS else ENGLISH[f"fix.{kind}.title"] for kind in actions.SITUATIONS)
+    assert explained == list(dict.fromkeys(titles))
 
 
 # --- Template
@@ -1223,20 +1409,21 @@ class Html(HTMLParser):
         ]
 
 
-def render(pre_render):
+def render(pre_render, **user):
     """The page as the UI builds it, with the same escaping and variables, less its line breaks."""
     jinja2 = pytest.importorskip("jinja2")
     environment = jinja2.Environment(autoescape=jinja2.select_autoescape(["html"]))
     template = environment.from_string((UI_PATH / "template.html").read_text())
-    return " ".join(template.render(pre_render=pre_render, script_nonce="a-nonce", style_nonce="a-nonce").split())
+    user = {"user_admin": True, "is_readonly": False} | user
+    return " ".join(template.render(pre_render=pre_render, script_nonce="a-nonce", style_nonce="a-nonce", csrf_token=lambda: "a-token", **user).split())
 
 
-def show(sources):
-    return render({"status": "ok", "code": 200, "data": page(sources)})
+def show(sources, **user):
+    return render({"status": "ok", "code": 200, "data": page(sources)}, **user)
 
 
 # Without any space, which would make several names of it in SERVER_NAME.
-HOSTILE = "\"'><img/src=x.png/onerror=alert(1)><script>alert(1)</script>{{7*7}}</td>"
+HOSTILE = "\"'><img/src=x.png/onerror=alert(1)></script><script>alert(1)</script>{{7*7}}</td>"
 
 
 def fill(sources, value):
@@ -1246,18 +1433,19 @@ def fill(sources, value):
     sources.caches[AOP]["zones"][ZONE]["end"] = end(1)
     sources.instances[value] = value
     sources.caches[STATUS]["services"][WWW] |= {"outside": [value], "error": value}
-    for index in range(4):
-        add_service(sources, f"app{index}.example.com", [ZONE])
+    for index in range(6):
+        add_service(sources, f"app{index}.example.com", [ZONE], CLOUDFLARE_EDGE_BAN_RULE="yes")
         sources.caches[STATUS]["services"][f"app{index}.example.com"]["outside"] = [value]
     sources.services[value] = {"USE_CLOUDFLARE": "yes"}
     sources.ping["msg"] = value
     sources.metrics |= {"table_failed_cloudflare_aop": [failure(1, ip=value, server_name=value, reason=value), failure(2)], value: 1}
+    sources.caches[BANS]["bans"][value] = ban(reason=value, service=value)
 
 
 def test_a_hostile_value_is_shown_as_text(sources):
     fill(sources, HOSTILE)
     hostile, harmless = show(sources), Sources()
-    # Sorted before the other services and made of two labels, like the hostile one.
+    # Sorted before the other services, like the hostile one.
     fill(harmless, "0.example")
 
     def structure(source):
@@ -1280,177 +1468,152 @@ def test_no_token_and_no_key_in_the_page(sources):
 def test_a_page_without_data_is_an_error_and_not_good_news(pre_render):
     html = render(pre_render)
     assert Html(html).find(role="alert")
-    assert "attention" not in html
+    assert ENGLISH["broken"] in html
+    assert "cloudflare_page" not in html
     assert "hunter2" not in html
 
 
-def test_nothing_to_do_is_said_plainly(sources):
-    html = show(sources)
-    assert "Nothing needs attention" in html
-    # What Cloudflare said may be an hour old.
-    assert f'Zones and SSL modes read from Cloudflare: <span class="date-field" data-date-iso="{ago(hours=1)}" >' in html
+def translated(html):
+    """The keys of the texts that the UI translates."""
+    return {element[1]["data-i18n"].removeprefix("cloudflare_page.") for element in Html(html).elements if "data-i18n" in element[1]}
 
-    sources.zone["ssl"] = None
 
-    html = show(sources)
-    assert "Nothing needs attention" not in html
-    assert "Zone Settings:Read" in html
+def test_every_text_of_the_page_is_in_the_locales(sources):
+    pages = [show(sources), show(sources, user_admin=False)]
+    fill(sources, "harmless")
+    pages.append(show(sources))
+    sources.services, sources.metrics, sources.runs = {"internal.example.com": {}}, None, RuntimeError()
+    pages.append(show(sources))
+    for html in pages:
+        assert translated(html) and translated(html) <= ENGLISH.keys()
+        # The English texts are there without waiting for the script.
+        assert not [element for element in Html(html).find("span") if "data-i18n" in element[1] and not "".join(element[2]).strip()]
 
 
 def test_a_situation_is_shown_with_its_subjects_consequence_and_action(sources):
-    sources.zone["paused"] = True
-    (entry,) = page(sources)["list_attention"]
-    html = show(sources)
-    for text in (entry["title"], entry["why"], entry["action"], *entry["subjects"]):
-        assert text.replace(">", "&gt;") in html
-    assert "Open Jobs" not in html
+    assert not Html(show(sources)).find(id="cloudflare-attention")
+    zone_paused(sources)
+    assert {"fix.paused.title", "fix.paused.why", "fix.paused.action"} <= translated(show(sources))
+    assert "Overview &gt; Advanced Actions" in show(sources)
 
     last_run_failed(sources)
     instance_down(sources)
-    links = {attributes["href"] for tag, attributes, _ in Html(show(sources)).elements if tag == "a"}
-    assert links == {"../jobs", "../instances"}
+    links = {element[1]["href"] for element in Html(show(sources)).find("a")}
+    assert {"../jobs", "../instances", f"../services/{WWW}?mode=advanced#cloudflare"} <= links
 
 
-def test_tables_are_what_the_ui_expects(sources):
-    # Its script gives up on the whole page when the number of rows of a table is missing.
-    add_service(sources, "app.example.com", [ZONE])
-    sources.metrics["table_failed_cloudflare_trust"] = [failure(1), failure(2), failure(3)]
-
+def test_a_service_offers_its_choices(sources):
+    sources.service["CLOUDFLARE_AOP_MODE"] = "log"
+    zone_flexible(sources)
     html = Html(show(sources))
+    radios = [attributes for _, attributes, _ in html.find("input", type="radio")]
+    assert {(radio["name"], radio["value"]) for radio in radios} == {(kind, choice) for kind, choices in actions.CHOICES.items() for choice in choices}
+    assert {radio["name"]: radio["value"] for radio in radios if "checked" in radio} == {
+        kind: control["value"] for kind, control in row(sources)["controls"].items()
+    }
+    assert {(radio["name"], radio["value"]) for radio in radios if "data-risk" in radio and "checked" not in radio} == {
+        ("pulls", "enforce"),
+        ("certificate", "no"),
+        ("use", "no"),
+    }
+    # Each of the others has its effect to show once it is chosen.
+    effects = [element[1]["data-effect"] for element in html.find("p") if "data-effect" in element[1]]
+    assert sorted(effects) == sorted(f"{radio['name']}-{radio['value']}" for radio in radios if "checked" not in radio)
+    for radio in radios:
+        assert html.find("label", for_=radio["id"])
+        assert "disabled" not in radio
+    assert html.find("button", type="submit")
 
-    assert [table[1]["id"] for table in html.find("table", class_="table")] == ["cloudflare-services", "cloudflare-failures"]
-    for table, rows, order in (("cloudflare-services", 2, {"column": 0, "dir": "asc"}), ("cloudflare-failures", 3, {"column": 0, "dir": "desc"})):
-        assert html.find("input", id=f"{table}-length")[0][1]["value"] == str(rows)
-        assert loads("".join(html.find(id=f"{table}-order")[0][2])) == order
-        # Dates would otherwise be recognized in some languages only, and aligned differently.
-        assert set(loads("".join(html.find(id=f"{table}-types")[0][2])).values()) == {"string"}
+
+@pytest.mark.parametrize("user", [{"user_admin": False}, {"is_readonly": True}])
+def test_a_reader_can_change_nothing(sources, user):
+    html = Html(show(sources, **user))
+    assert all("disabled" in attributes for _, attributes, _ in html.find("input", type="radio"))
+    assert not html.find("button")
+    assert "save.reader" in translated(show(sources, **user))
 
 
-def test_services_are_sorted_by_name(sources):
-    # DataTables would otherwise sort by the text of the cell, which starts with "Needs attention" for some of them.
-    zone_paused(sources)
-    cells = [attributes for tag, attributes, _ in Html(show(sources)).elements if tag == "td" and "data-order" in attributes]
-    assert [cell["data-order"] for cell in cells] == [WWW]
+def test_a_locked_choice_says_where_it_comes_from(sources):
+    sources.methods[f"{WWW}_CLOUDFLARE_DENY_NON_TRUSTED_IPS"] = "scheduler"
+    html = Html(show(sources))
+    assert {attributes["name"] for _, attributes, _ in html.find("input", type="radio") if "disabled" in attributes} == {"clients"}
+    # Once there, and once among what the page can answer to a save.
+    assert len([element for element in html.find("span") if element[1].get("data-i18n") == "cloudflare_page.save.locked"]) == 2
 
 
 def test_rows_carry_what_the_filter_needs(sources):
-    sources.caches[STATUS]["zones"][OTHER_ZONE] = sources.zone | {"name": "example.org", "paused": True}
-    add_service(sources, "app.example.org", [ZONE, OTHER_ZONE])
-    sources.metrics["table_failed_cloudflare_trust"] = [failure(1), failure(2, server_name="app.example.org"), failure(3, server_name="gone.example.com")]
+    add_service(sources, "app.example.org", [])
+    sources.services["internal.example.com"] = {}
+    sources.metrics["table_failed_cloudflare_trust"] = [failure(1), failure(2, server_name="gone.example.com")]
 
     html = Html(show(sources))
-    rows = [
-        {name: value for name, value in attributes.items() if name.startswith("data-")} for tag, attributes, _ in html.elements if "data-zones" in attributes
+
+    assert [(" ".join(element[1]["data-text"].split()), element[1]["data-state"]) for element in html.find("details", class_="cloudflare-line")] == [
+        (f"{WWW} example.com", "closed"),
+        ("app.example.org", "open"),
+        ("internal.example.com", "off"),
+        (f"{WWW} example.com 203.0.113.7", "closed"),
+        ("gone.example.com 203.0.113.7", ""),
     ]
-
-    app = {"data-zones": "example.com example.org", "data-attention": "1"}
-    www = {"data-zones": "example.com", "data-attention": "0"}
-    assert rows == [
-        {"data-text": "app.example.org"} | app,
-        {"data-text": WWW} | www,
-        {"data-text": f"{WWW} 203.0.113.7"} | www,
-        {"data-text": "app.example.org 203.0.113.7"} | app,
-        {"data-text": "gone.example.com 203.0.113.7", "data-zones": "", "data-attention": "0"},
-    ]
-    assert [option[1]["value"] for option in html.find("option")] == ["", "example.com", "example.org"]
+    assert [option[1]["value"] for option in html.find("option")] == ["", "closed", "open", "off"]
 
 
-def browse(sources, *steps):
-    """What the page shows once loaded, then after each step, its script being run by Node.js in a fake browser."""
-    if not (node := which("node")):
-        pytest.skip("node is not installed")
-    # The table of another page must not be filtered.
-    tables = {"reports": [{"text": "report"}]}
-    for tag, attributes, _ in Html(show(sources)).elements:
-        if tag == "table":
-            rows = tables.setdefault(attributes["id"], [])
-        elif "data-text" in attributes:
-            rows.append({name.removeprefix("data-"): value for name, value in attributes.items()})
-    script = (UI_PATH / "template.html").read_text().partition("<script")[2].partition(">")[2].partition("</script>")[0]
-    browser = run(
-        [node, Path(__file__).with_name("fake_browser.js")],
-        input=dumps({"script": script, "tables": tables, "steps": steps}),
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert browser.returncode == 0, browser.stderr
-    return loads(browser.stdout)
-
-
-def test_the_filter_acts_on_both_tables_and_on_nothing_else(sources):
-    sources.caches[STATUS]["zones"][OTHER_ZONE] = sources.zone | {"name": "example.org", "paused": True}
-    add_service(sources, "app.example.org", [ZONE, OTHER_ZONE])
-    sources.metrics["table_failed_cloudflare_trust"] = [
-        failure(1),
-        failure(2, server_name="app.example.org", ip="2001:db8::a"),
-        failure(3, server_name="GONE.example.com"),
-    ]
-    app, www = "app.example.org", WWW
-    app_failure, www_failure, gone_failure = f"{app} 2001:db8::a", f"{www} 203.0.113.7", "GONE.example.com 203.0.113.7"
-    everything = ([app, www], [www_failure, app_failure, gone_failure])
-    steps = [
-        # A field at a time: neither the case nor the spaces around a text matter.
-        ({"text": {"value": " APP.example "}}, ([app], [app_failure])),
-        ({"text": {"value": "gone"}}, ([], [gone_failure])),
-        ({"text": {"value": "203.0.113.7"}}, ([], [www_failure, gone_failure])),
-        ({"text": {"value": "example.org"}}, ([app], [app_failure])),
-        ({"text": {"value": ""}, "zone": {"value": "example.com"}}, ([app, www], [www_failure, app_failure])),
-        ({"zone": {"value": "example.org"}}, ([app], [app_failure])),
-        ({"zone": {"value": ""}, "only": {"checked": True}}, ([app], [app_failure])),
-        # Then all of them together.
-        ({"text": {"value": "www"}}, ([], [])),
-        ("reset", everything),
-    ]
-
-    shown = browse(sources, *(step for step, _ in steps))
-
-    for page_shown, (services, failures) in zip(shown, [everything, *(expected for _, expected in steps)], strict=True):
-        assert page_shown == {
-            "shown": True,
-            "counts": {"cloudflare-services": len(services), "cloudflare-failures": len(failures)},
-            "rows": {"reports": ["report"], "cloudflare-services": services, "cloudflare-failures": failures},
-        }
-
-
-def test_a_long_name_breaks_between_its_labels(sources):
-    # A narrow column would otherwise cut it anywhere, down to its last letter.
-    sources.metrics["table_failed_cloudflare_trust"] = [failure(1)]
-    assert show(sources).count("www.<wbr />example.<wbr />com") == 2
-
-
-def test_fields_have_a_label_and_the_count_is_announced(sources):
+def test_the_banned_addresses_are_given_to_their_table(sources):
     html = Html(show(sources))
-    fields = [element for element in html.elements if element[0] in ("input", "select") and element[1].get("type") != "hidden"]
-    assert len(fields) == 3
+    (table,) = html.find("table")
+    # The UI would set up a second time those with its own class.
+    assert "table" not in table[1]["class"].split()
+    assert loads("".join(html.find(id="cloudflare-bans-rows")[0][2])) == page(sources)["info_bans"]["rows"]
+    assert {"../bans"} <= {element[1]["href"] for element in html.find("a")}
+
+    sources.caches[BANS]["bans"] = {}
+    assert not Html(show(sources)).find("table")
+    rule_without_sync(sources)
+    assert not Html(show(sources)).find(id="cloudflare-bans")
+
+
+def test_fields_have_a_label_and_the_results_are_announced(sources):
+    html = Html(show(sources))
+    fields = [element for element in html.elements if element[0] in ("input", "select")]
+    assert len(fields) > 3
     for _, attributes, _ in fields:
         assert html.find("label", for_=attributes["id"])
-    assert html.find(aria_live="polite")
-    assert html.find("button", type="reset")
+    for _, attributes, _ in html.find(role="radiogroup") + html.find("section") + html.find("table"):
+        assert html.find(id=attributes["aria-labelledby"])
+    assert html.find(role="status")
+    identifiers = [attributes["id"] for _, attributes, _ in html.elements if "id" in attributes]
+    assert len(identifiers) == len(set(identifiers))
 
 
 def test_the_security_policy_of_the_ui_is_respected(sources):
     fill(sources, "harmless")
-    html = Html(show(sources))
-    for tag, attributes, _ in html.elements:
+    for tag, attributes, _ in Html(show(sources)).elements:
         assert tag not in ("link", "img", "iframe")
         assert not [name for name in attributes if name.startswith("on") or name in ("style", "src")]
         if tag in ("script", "style"):
-            assert attributes == {"nonce": "a-nonce"}
+            assert attributes.get("nonce") == "a-nonce" or attributes["type"] == "application/json"
     assert "|safe" not in (UI_PATH / "template.html").read_text().replace(" ", "")
+
+
+def test_the_script_can_be_parsed(sources, tmp_path):
+    # What it does was tried in the web UI itself.
+    if not (node := which("node")):
+        pytest.skip("node is not installed")
+    (script,) = (element for element in Html(show(sources)).find("script") if "nonce" in element[1])
+    source = (UI_PATH / "template.html").read_text().partition('<script nonce="{{ script_nonce }}">')[2].partition("</script>")[0]
+    assert "".join(script[2]).split()[-1] == source.split()[-1]
+    file = tmp_path / "page.js"
+    file.write_text(source.replace('{{ "{{lng}}" }}', "{{lng}}"))
+    checked = run([node, "--check", file], capture_output=True, text=True, timeout=30)
+    assert checked.returncode == 0, checked.stderr
 
 
 def test_missing_rows_are_explained(sources):
     sources.services = {"internal.example.com": {}}
-    html = show(sources)
-    assert "No service uses the plugin" in html
-    assert "No recent failure" in html
-    assert not Html(html).find("table")
-    assert not Html(html).find("form")
+    assert {"services.none", "visits.unwatched"} <= translated(show(sources))
 
     sources.settings, sources.metrics = RuntimeError(), RuntimeError()
+    assert {"services.unreadable", "visits.unknown"} <= translated(show(sources))
 
-    html = show(sources)
-    assert "No service uses the plugin" not in html
-    assert "No recent failure" not in html
-    assert html.lower().count("unknown") >= 2
+    healthy = Sources()
+    assert "visits.none" in translated(show(healthy))

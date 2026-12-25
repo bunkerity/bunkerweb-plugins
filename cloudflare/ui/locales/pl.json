@@ -1,0 +1,400 @@
+{
+  "broken": "Nie udało się zbudować tej strony. Przyczynę znajdziesz w logu interfejsu webowego.",
+  "unknown": "Nieznane",
+  "date": "{{date}}",
+  "more": "Jeszcze {{number}}",
+  "verdict": {
+    "fix": {
+      "title": "Coś wymaga naprawy",
+      "text": "Zacznij od pierwszego punktu poniżej: jest najpilniejszy."
+    },
+    "unsure": {
+      "title": "Nie ma nic do naprawy, ale części kontroli nie udało się wykonać",
+      "text": "Lista poniżej pokazuje, których."
+    },
+    "ok": {
+      "title": "Wszystko w porządku",
+      "text": "Wtyczka działa i robi to, o co proszą Twoje ustawienia."
+    },
+    "unused": {
+      "title": "Żadna usługa nie korzysta jeszcze z Cloudflare",
+      "text": "Otwórz usługę, wybierz wtyczkę Cloudflare i włącz ją."
+    }
+  },
+  "fact": {
+    "services": "Usługi korzystające z tej wtyczki",
+    "bans": "Adresy z blokadą w Cloudflare",
+    "updating": "Trwa aktualizacja"
+  },
+  "fix": {
+    "heading": "Do naprawy",
+    "todo": "Co zrobić",
+    "instances": {
+      "title": "Niektóre instancje BunkerWeb nie odpowiadają",
+      "why": "Ta strona nic o nich nie wie i być może nie chronią one Twoich usług.",
+      "action": "Sprawdź ich stan na stronie Instancje, a potem przeczytaj ich log."
+    },
+    "ranges": {
+      "title": "Nie można blokować wizyt bezpośrednich",
+      "why": "Te instancje nie mają listy adresów Cloudflare. Nie potrafią odróżnić Cloudflare od innych, więc wpuszczają wszystkich.",
+      "action": "Uruchom te instancje ponownie. Jeśli to nie pomoże, zainstaluj wtyczkę od nowa."
+    },
+    "refused": {
+      "title": "Te usługi odrzucają wszystkich odwiedzających",
+      "why": "Wymagają certyfikatu Cloudflare, a Cloudflare go nie przedstawia.",
+      "action": "Aby od razu wpuścić odwiedzających, w każdej z tych usług wybierz „Obserwuj” dla certyfikatu Cloudflare. Potem napraw punkt dotyczący ich domeny, niżej."
+    },
+    "plain": {
+      "title": "Cloudflare nie szyfruje połączenia z BunkerWeb",
+      "why": "Twoi odwiedzający mogą zobaczyć błąd (zbyt wiele przekierowań) albo ktoś może po drodze odczytać to, co wysyłają.",
+      "action": "W Cloudflare wybierz tryb szyfrowania Full (strict), gdy każda witryna w domenie ma już ważny certyfikat."
+    },
+    "unpresented": {
+      "title": "Cloudflare nie przedstawia certyfikatu, którego wymagają Twoje usługi",
+      "why": "Usługi, które go wymagają, odrzucają wszystkich odwiedzających. Pozostałe tylko to odnotowują.",
+      "action": "W Cloudflare włącz Authenticated Origin Pulls na poziomie podanym obok domeny."
+    },
+    "paused": {
+      "title": "Cloudflare jest wstrzymany dla tej domeny",
+      "why": "Odwiedzający trafiają prosto na Twój serwer. Usługi, które przyjmują tylko Cloudflare, odrzucają ich, pozostałe tracą jego ochronę, a przeglądarki mogą ostrzegać o certyfikacie.",
+      "action": "W Cloudflare zakończ wstrzymanie."
+    },
+    "late": {
+      "title": "Zadania automatyczne przestały się uruchamiać",
+      "why": "Certyfikaty nie są już odnawiane, a ta strona może być nieaktualna.",
+      "action": "Sprawdź, czy scheduler działa, a potem przeczytaj jego log."
+    },
+    "no_certificate": {
+      "title": "Brakuje certyfikatu HTTPS",
+      "why": "Cloudflare nie może połączyć się z tymi usługami przez HTTPS, chyba że mają certyfikat z innego źródła.",
+      "action": "Sprawdź, czy token Cloudflare ma prawo tworzyć certyfikaty. Jeśli te usługi mają własny certyfikat, w każdej z nich wybierz „Ja się tym zajmuję”."
+    },
+    "certificate": {
+      "title": "Certyfikat HTTPS wkrótce wygaśnie",
+      "why": "Powinien już być odnowiony. Gdy wygaśnie, Twoi odwiedzający mogą zobaczyć błąd.",
+      "action": "Sprawdź, czy token Cloudflare ma prawo tworzyć certyfikaty, a potem przeczytaj log zadania."
+    },
+    "zone_certificate": {
+      "title": "Certyfikat, który Cloudflare przedstawia BunkerWeb, wkrótce wygaśnie",
+      "why": "Gdy wygaśnie, wszyscy odwiedzający domenę zostaną odrzuceni, nawet przez usługi, które tylko odnotowują jego brak.",
+      "action": "Wtyczka powinna była go odnowić: przeczytaj log zadania. Jeśli ten certyfikat dodany został przez Ciebie w Cloudflare, dodaj tam nowy."
+    },
+    "zone_pulls": {
+      "title": "Cloudflare nadal przedstawia certyfikat, którego nie wymaga żadna usługa",
+      "why": "Twoje usługi mogą go odrzucać, a gdy wygaśnie, wszyscy odwiedzający domenę zostaną odrzuceni.",
+      "action": "W Cloudflare wyłącz Authenticated Origin Pulls na poziomie domeny (Zone-level) albo ustaw usługi tej domeny tak, by wymagały tego certyfikatu."
+    },
+    "cf-trusted-ips-download": {
+      "title": "Nie udało się zaktualizować listy adresów Cloudflare",
+      "why": "Nadal używana jest ostatnia znana lista. Jeśli od tego czasu Cloudflare dodał adresy, odwiedzający przychodzący przez nie mogą być odrzucani.",
+      "action": "Otwórz stronę Zadania, przeczytaj log tego zadania i uruchom je ponownie."
+    },
+    "cf-manage-origin-certs": {
+      "title": "Nie udało się sprawdzić certyfikatów HTTPS",
+      "why": "Mogą nie zostać utworzone lub odnowione.",
+      "action": "Otwórz stronę Zadania, przeczytaj log tego zadania i uruchom je ponownie."
+    },
+    "cf-aop-ca-download": {
+      "title": "Nie udało się zaktualizować wzorca, po którym rozpoznawany jest Cloudflare",
+      "why": "Nadal używany jest ostatni znany. Jeśli od tego czasu się zmienił, certyfikat Cloudflare może nie być już rozpoznawany.",
+      "action": "Otwórz stronę Zadania, przeczytaj log tego zadania i uruchom je ponownie."
+    },
+    "cf-manage-aop-certs": {
+      "title": "Nie udało się sprawdzić certyfikatów Twoich domen",
+      "why": "Mogą nie zostać utworzone lub odnowione, a Twoje usługi mogą nadal przyjmować certyfikat wspólny dla wszystkich klientów Cloudflare.",
+      "action": "Otwórz stronę Zadania, przeczytaj log tego zadania i uruchom je ponownie."
+    },
+    "cf-edge-ban-sync": {
+      "title": "Nie udało się wysłać blokad do Cloudflare",
+      "why": "Może tam brakować nowych blokad, a adresy zwolnione od tego czasu mogą być nadal blokowane.",
+      "action": "Otwórz stronę Zadania, przeczytaj log tego zadania i uruchom je ponownie."
+    },
+    "cf-edge-ban-rule": {
+      "title": "Nie udało się sprawdzić reguły blokującej adresy z blokadą",
+      "why": "W Cloudflare może jej brakować albo może być nieaktualna.",
+      "action": "Otwórz stronę Zadania, przeczytaj log tego zadania i uruchom je ponownie."
+    },
+    "cf-zone-status": {
+      "title": "Nie udało się odczytać z Cloudflare stanu Twoich domen",
+      "why": "To, co ta strona mówi o Twoich domenach, może być nieaktualne.",
+      "action": "Otwórz stronę Zadania, przeczytaj log tego zadania i uruchom je ponownie."
+    },
+    "unreadable": {
+      "title": "Wtyczka nie ma dostępu do Twoich domen w Cloudflare",
+      "why": "Nie może zarządzać ani certyfikatem Twoich domen, ani regułą blokującą adresy z blokadą. Bez ważnego tokenu nie może też tworzyć certyfikatów HTTPS.",
+      "action": "Sprawdź token Cloudflare tych usług: musi być ważny i mieć prawo odczytu Twoich domen."
+    },
+    "outside": {
+      "title": "Niektóre nazwy nie należą do żadnej z Twoich domen w Cloudflare",
+      "why": "Nie obejmuje ich ani certyfikat Twoich domen, ani reguła blokująca adresy z blokadą.",
+      "action": "Pozwól tokenowi Cloudflare odczytywać ich domenę albo usuń te nazwy z usługi."
+    },
+    "rule_setup": {
+      "title": "Adresy z blokadą nie są blokowane w Cloudflare",
+      "why": "Włączono tę opcję, ale BunkerWeb nie wysyła jeszcze swoich blokad do Cloudflare.",
+      "action": "Uzupełnij ustawienia poniżej."
+    },
+    "rule": {
+      "title": "Adresy z blokadą mogą nie być blokowane w Cloudflare",
+      "why": "Włączono tę opcję, ale reguły, która je blokuje, brakuje albo nie udało się jej potwierdzić.",
+      "action": "Sprawdź, czy token Cloudflare ma prawo zarządzać regułami zapory, a potem przeczytaj log zadania."
+    },
+    "full": {
+      "title": "Cloudflare nie weryfikuje certyfikatu Twojego serwera",
+      "why": "Przyjąłby każdy serwer podszywający się pod Twój.",
+      "action": "W Cloudflare wybierz tryb szyfrowania Full (strict), gdy każda witryna w domenie ma już ważny certyfikat."
+    }
+  },
+  "unchecked": {
+    "heading": "Nie udało się sprawdzić",
+    "settings": "Nie udało się odczytać ustawień Twoich usług.",
+    "statuses": "Nie udało się odczytać instancji: nic nie potwierdza, że wtyczka działa.",
+    "metrics": "Żadna instancja nie podała swoich danych: nie wiadomo, czy jakieś wizyty zostały zablokowane.",
+    "jobs": "Nie udało się odczytać historii zadań automatycznych.",
+    "never": "Te zadania automatyczne nie były jeszcze uruchamiane.",
+    "bans": "Liczba adresów z blokadą w Cloudflare nie jest jeszcze znana.",
+    "status": "Stan Twoich domen w Cloudflare nie jest jeszcze znany. Jest odczytywany co godzinę.",
+    "zones": "Wtyczka nie może odczytać Twoich domen w Cloudflare. Podaj jej ważny token, który ma do tego prawo.",
+    "ssl": "Nie udało się odczytać trybu szyfrowania wybranego w Cloudflare. Token może nie mieć do tego prawa.",
+    "pulls": "Nie wiadomo, czy Cloudflare przedstawia swój certyfikat dla tych domen. Token może nie mieć prawa tego odczytać.",
+    "authority": "Wybrany został Twój własny urząd certyfikacji: strona nie może stwierdzić, czy Cloudflare przedstawia właściwy certyfikat.",
+    "stored_certificate": "Nie udało się odczytać certyfikatu HTTPS tych usług.",
+    "zone_certificates": "Nie udało się odczytać certyfikatów Twoich domen.",
+    "rules": "Nie udało się odczytać stanu reguły blokującej adresy z blokadą."
+  },
+  "technical": {
+    "heading": "Szczegóły techniczne",
+    "where": "W Cloudflare",
+    "setting": "Ustawienie",
+    "permission": "Uprawnienie tokenu",
+    "job": "Zadanie",
+    "instance": "Instancja",
+    "addresses": "Aktualizacja listy adresów Cloudflare",
+    "domains": "Odczyt domen z Cloudflare",
+    "bans": "Wysyłanie blokad do Cloudflare",
+    "never": "Brak niedawnego powodzenia"
+  },
+  "note": {
+    "expires": "wygasa {{date}}",
+    "expired": "wygasł {{date}}",
+    "last_run": "ostatnie uruchomienie: {{date}}",
+    "last_success": "Ostatnie powodzenie: {{date}}",
+    "no_success": "Brak niedawnego powodzenia",
+    "unknown_certificate": "nieznany certyfikat",
+    "unconfirmed": "niepotwierdzone"
+  },
+  "services": {
+    "heading": "Twoje usługi",
+    "others": "Usługi, które nie korzystają z Cloudflare: {{number}}",
+    "none": "Żadna usługa nie korzysta z tej wtyczki.",
+    "unreadable": "Nie udało się odczytać ustawień Twoich usług.",
+    "settings": "Token Cloudflare i opcje zaawansowane",
+    "search": "Szukaj",
+    "search_hint": "Usługa, domena lub adres",
+    "show": "Pokaż",
+    "all": "Wszystko",
+    "no_match": "Nic nie pasuje do wyszukiwania."
+  },
+  "state": {
+    "fix": {
+      "title": "Do naprawy",
+      "text": "Lista na górze strony mówi, co zrobić."
+    },
+    "unknown": {
+      "title": "Niepotwierdzone",
+      "text": "Nic nie potwierdza, że wtyczka filtruje wizyty w tej usłudze."
+    },
+    "closed": {
+      "title": "Tylko Cloudflare",
+      "text": "Wchodzą tylko wizyty przechodzące przez Cloudflare."
+    },
+    "watch": {
+      "title": "Obserwacja bez blokady",
+      "text": "Wizyty omijające Cloudflare są odnotowywane, ale wchodzą."
+    },
+    "open": {
+      "title": "Otwarta na wizyty bezpośrednie",
+      "text": "Każdy, kto zna adres Twojego serwera, może ominąć Cloudflare."
+    },
+    "off": {
+      "title": "Nie korzysta z Cloudflare",
+      "text": "BunkerWeb nie robi dla tej usługi nic szczególnego."
+    }
+  },
+  "web_only": "Tylko usługi webowe",
+  "zone": {
+    "label": "Domena w Cloudflare",
+    "help": "Domena z Twojego konta Cloudflare, do której należy ta usługa.",
+    "none": "Brak",
+    "paused": "Wstrzymane w Cloudflare: {{names}}",
+    "outside": "Poza Twoimi domenami: {{names}}"
+  },
+  "clients": {
+    "label": "Wizyty bezpośrednie",
+    "help": "Te, które docierają do Twojego serwera z pominięciem Cloudflare.",
+    "blocked": "Blokowane",
+    "noted": "Odnotowywane, nieblokowane",
+    "allowed": "Dozwolone",
+    "detect": "Dla tej usługi BunkerWeb działa w trybie wykrywania: niczego nie blokuje.",
+    "choice": {
+      "no": "Wpuszczaj",
+      "yes": "Blokuj"
+    },
+    "effect": {
+      "no": "Każdy, kto zna adres Twojego serwera, będzie mógł ominąć Cloudflare.",
+      "yes": "Wejdą tylko wizyty przechodzące przez Cloudflare. Nawet Twoje zostaną odrzucone, jeśli połączysz się prosto z serwerem. Najpierw upewnij się, że na stronie DNS w Cloudflare ta usługa ma stan Proxied (pomarańczowa chmurka).",
+      "detect": "Dla tej usługi BunkerWeb działa w trybie wykrywania: te wizyty będą tylko odnotowywane.",
+      "paused": "Cloudflare jest wstrzymany dla {{names}}: odwiedzający trafiają prosto na Twój serwer i wszyscy zostaną odrzuceni.",
+      "outside": "Te nazwy nie należą do żadnej z Twoich domen w Cloudflare: {{names}}. Ich odwiedzający trafiają prosto na Twój serwer i wszyscy zostaną odrzuceni.",
+      "unsure": "Ta strona nie może sprawdzić, czy ta usługa przechodzi przez Cloudflare. Jeśli nie, wszyscy jej odwiedzający zostaną odrzuceni."
+    }
+  },
+  "pulls": {
+    "label": "Certyfikat Cloudflare",
+    "help": "Przy każdej wizycie Cloudflare może potwierdzić, kim jest, pokazując certyfikat, jak dowód osobisty.",
+    "required": "Wymagany",
+    "noted": "Sprawdzany, ale nic nie jest blokowane",
+    "off": "Nie jest wymagany",
+    "replaced": "Zastąpiony ustawieniami wtyczki mTLS",
+    "shared": "Ten wspólny dla wszystkich klientów Cloudflare.",
+    "custom": "Podpisany przez wybrany przez Ciebie urząd.",
+    "own": "Tylko ten Twojej domeny.",
+    "setup": "Ten Twojej domeny, w trakcie konfiguracji. Na razie przyjmowany jest też ten wspólny dla wszystkich klientów Cloudflare.",
+    "until": "Ten Twojej domeny. Ten wspólny dla wszystkich klientów Cloudflare też jest przyjmowany, do {{date}}.",
+    "soon": "Ten Twojej domeny. Ten wspólny dla wszystkich klientów Cloudflare też jest przyjmowany, do następnego uruchomienia wtyczki.",
+    "outside": "Ten Twojej domeny, a dla nazw spoza Twoich domen ten wspólny dla wszystkich klientów Cloudflare.",
+    "progress": "Ten Twojej domeny. Postęp konfiguracji jest nieznany.",
+    "choice": {
+      "off": "Nie wymagaj",
+      "log": "Obserwuj",
+      "enforce": "Wymagaj"
+    },
+    "effect": {
+      "off": "BunkerWeb nie będzie już sprawdzać tego certyfikatu.",
+      "log": "Wizyty bez tego certyfikatu będą wchodzić i pojawią się na tej stronie.",
+      "clean": "Żadna niedawna wizyta nie zostałaby odrzucona.",
+      "noted": "Niedawne wizyty, które zostałyby odrzucone: {{number}}. Najpierw sprawdź, skąd pochodzą, w podejrzanych wizytach poniżej.",
+      "unwatched": "Wizyty bez tego certyfikatu będą odrzucane. Aby najpierw zobaczyć które, wybierz na kilka dni „Obserwuj”.",
+      "detect": "Dla tej usługi BunkerWeb działa w trybie wykrywania: wizyty bez tego certyfikatu będą tylko odnotowywane.",
+      "plain": "Cloudflare nie szyfruje połączenia z BunkerWeb dla {{names}}, więc nie może przedstawić swojego certyfikatu: wszyscy odwiedzający zostaną odrzuceni.",
+      "unpresented": "Cloudflare nie przedstawia tego certyfikatu dla {{names}}: wszyscy odwiedzający zostaną odrzuceni. Najpierw włącz w Cloudflare Authenticated Origin Pulls.",
+      "unsure": "Ta strona nie może sprawdzić, czy Cloudflare przedstawia ten certyfikat. Jeśli nie, wszyscy odwiedzający zostaną odrzuceni."
+    }
+  },
+  "ssl": {
+    "label": "Połączenie Cloudflare z Twoim serwerem",
+    "help": "Druga połowa drogi, gdy wizyta dotarła już do Cloudflare.",
+    "verified": "Szyfrowane i weryfikowane",
+    "encrypted": "Szyfrowane, nieweryfikowane",
+    "plain": "Nieszyfrowane",
+    "mode": "Tryb wybrany w Cloudflare: {{mode}}"
+  },
+  "certificate": {
+    "label": "Certyfikat HTTPS",
+    "help": "Ten, który Twój serwer przedstawia Cloudflare. Wtyczka go tworzy i odnawia.",
+    "valid": "Ważny do {{date}}",
+    "expired": "Wygasł {{date}}",
+    "unmanaged": "Wtyczka nim nie zarządza",
+    "pending": "Jeszcze nieutworzony",
+    "missing": "Brak",
+    "no_token": "Aby go utworzyć, wtyczka potrzebuje tokenu Cloudflare.",
+    "choice": {
+      "yes": "Zajmuje się tym wtyczka",
+      "no": "Ja się tym zajmuję"
+    },
+    "effect": {
+      "yes": "Wtyczka utworzy certyfikat i będzie go odnawiać. Uznaje go tylko Cloudflare: przeglądarki łączące się prosto z serwerem pokażą ostrzeżenie.",
+      "no": "Wtyczka nie będzie już dostarczać certyfikatu tej usłudze. Bez innego certyfikatu Twoi odwiedzający zobaczą błąd.",
+      "no_token": "Aby go utworzyć, wtyczka potrzebuje tokenu Cloudflare: dodaj go w opcjach zaawansowanych."
+    }
+  },
+  "rule": {
+    "label": "Adresy z blokadą odrzucane w Cloudflare",
+    "help": "Adresy zablokowane przez BunkerWeb są zatrzymywane, zanim dotrą do Twojego serwera.",
+    "on": "Tak",
+    "off": "Nie",
+    "missing": "Nie ustawiono",
+    "unconfirmed": "Niepotwierdzone",
+    "suspended": "Zawieszona",
+    "suspended_in": "Ktoś wyłączył regułę w Cloudflare: {{names}}",
+    "changed": "Robi coś innego",
+    "changed_to": "Ktoś zmienił działanie reguły w Cloudflare: {{actions}}",
+    "choice": {
+      "no": "Nie",
+      "yes": "Tak"
+    },
+    "effect": {
+      "no": "Cloudflare będzie przepuszczać adresy z blokadą. BunkerWeb nadal będzie je blokować.",
+      "yes": "Wtyczka doda regułę zapory do Twojej domeny w Cloudflare. Darmowy plan pozwala na pięć takich reguł.",
+      "setup": "W Cloudflare nic nie będzie blokowane, dopóki BunkerWeb nie zacznie wysyłać tam swoich blokad. Po zapisaniu ta strona pokaże ustawienia do uzupełnienia."
+    }
+  },
+  "visits": {
+    "heading": "Podejrzane wizyty",
+    "text": "Nie przeszły przez Cloudflare albo przyszły bez jego certyfikatu. BunkerWeb przechowuje tylko najnowsze.",
+    "limits": "Nie są tu liczone: usługi TCP i UDP, których zablokowane wizyty widać tylko w logach, oraz usługi z wyłączonymi metrykami.",
+    "none": "Ostatnio nie było podejrzanych wizyt.",
+    "unknown": "Nieznane: żadna instancja nie podała swoich danych.",
+    "unwatched": "Żadna z Twoich usług nie sprawdza, skąd pochodzą wizyty.",
+    "default_server": "Nazwa nienależąca do żadnej usługi",
+    "trust": "Wizyty bezpośrednie, bez Cloudflare",
+    "aop": "Wizyty bez certyfikatu Cloudflare",
+    "denied": "Zablokowane",
+    "noted": "Wpuszczone",
+    "count": "Wizyty: {{number}}",
+    "last": "Ostatnia: {{date}}",
+    "addresses": "Skąd pochodzą",
+    "partial": "Starsze adresy, których tu nie ma: {{number}}",
+    "message": "Ostatni komunikat w logu"
+  },
+  "bans": {
+    "heading": "Adresy z blokadą w Cloudflare",
+    "blocked": "BunkerWeb zablokował te adresy i wysłał je do Cloudflare, który blokuje je dla:",
+    "listed": "BunkerWeb zablokował te adresy i wysłał je do Cloudflare, ale ten nie blokuje ich jeszcze dla żadnej usługi. Aby to włączyć, otwórz usługę i odpowiedz „Tak” w polu „Adresy z blokadą odrzucane w Cloudflare”.",
+    "none": "Obecnie żaden adres nie ma blokady.",
+    "updating": "Cloudflare wprowadza zmianę. Lista wróci w ciągu minuty.",
+    "last": "Ostatnia udana aktualizacja:",
+    "manage": "Zobacz lub zdejmij blokady w BunkerWeb"
+  },
+  "scope": {
+    "label": "Który certyfikat przyjmować",
+    "choice": {
+      "global": "Wspólny dla klientów Cloudflare",
+      "zone": "Ten mojej domeny"
+    },
+    "effect": {
+      "global": "Inny klient Cloudflare będzie mógł się pod Ciebie podszyć. Następnie wyłącz w Cloudflare Authenticated Origin Pulls dla domeny (Zone-level): gdy jej certyfikat wygaśnie, wszyscy odwiedzający zostaliby odrzuceni.",
+      "zone": "Wtyczka utworzy w Cloudflare certyfikat dla Twojej domeny, a potem nie przyjmie już żadnego innego. Token Cloudflare potrzebuje uprawnień Zone:Read i SSL and Certificates:Edit.",
+      "no_token": "Aby utworzyć ten certyfikat, wtyczka potrzebuje tokenu Cloudflare. Do tego czasu przyjmuje ten wspólny dla wszystkich klientów Cloudflare."
+    }
+  },
+  "use": {
+    "label": "Używaj Cloudflare dla tej usługi",
+    "help": "BunkerWeb ustala prawdziwy adres odwiedzających stojących za Cloudflare, a wybory z tej strony zaczynają obowiązywać.",
+    "choice": {
+      "yes": "Tak",
+      "no": "Nie"
+    },
+    "effect": {
+      "yes": "Wybierz to, jeśli odwiedzający tę usługę przechodzą przez Cloudflare. Żadna wizyta nie zostanie zablokowana. Jeśli ustawiony jest token Cloudflare, wtyczka utworzy też certyfikat HTTPS, który uznaje tylko Cloudflare.",
+      "blocking": "Inne wybory tej usługi już blokują wizyty i zaczną działać od razu: wszyscy odwiedzający, którzy nie przechodzą przez Cloudflare, zostaną odrzuceni.",
+      "no": "BunkerWeb będzie brać adresy Cloudflare za adresy odwiedzających i może je zablokować. Wizyty bezpośrednie będą wchodzić, a certyfikat HTTPS wtyczki nie będzie już używany."
+    }
+  },
+  "save": {
+    "submit": "Zapisz",
+    "cancel": "Anuluj",
+    "confirm": "Rozumiem, że odwiedzający mogą zostać odrzuceni lub zobaczyć błąd.",
+    "saving": "Zapisywanie…",
+    "saved": "Zapisano. BunkerWeb zastosuje to wobec odwiedzających w ciągu około minuty.",
+    "unchanged": "BunkerWeb zachował poprzednią wartość: to ustawienie jest szkicem albo pochodzi z innego miejsca.",
+    "locked": "Ustawione poza tym interfejsem (zmienne środowiskowe, etykiety Docker…): zmień je tam.",
+    "gone": "Ta usługa już nie istnieje. Odśwież stronę.",
+    "failed": "Nic nie zapisano. Odśwież stronę i spróbuj ponownie.",
+    "reader": "Te wybory może zmienić tylko administrator."
+  },
+  "link": {
+    "jobs": "Zadania",
+    "instances": "Instancje"
+  }
+}
