@@ -40,9 +40,14 @@
       "action": "I-restart ang mga instance na ito. Kung hindi pa sapat, i-install muli ang plugin."
     },
     "refused": {
-      "title": "Tinatanggihan ng mga serbisyong ito ang lahat ng bisita nila",
-      "why": "Hinihingi nila ang certificate ng Cloudflare, pero hindi ito ipinapakita ng Cloudflare.",
+      "title": "May tinatanggihang bisita ang mga serbisyong ito",
+      "why": "Hinihingi nila ang certificate ng Cloudflare, pero hindi ito ipinapakita ng Cloudflare para sa mga domain na nakasaad sa tabi nila: tinatanggihan ang lahat ng bisita ng mga domain na ito.",
       "action": "Para makapasok agad ang mga bisita, piliin ang “Bantayan” para sa certificate ng Cloudflare sa bawat isa sa mga serbisyong ito. Pagkatapos, ayusin ang item sa ibaba tungkol sa domain nila."
+    },
+    "self_signed": {
+      "title": "Tinatanggihan ng Cloudflare ang certificate ng iyong server",
+      "why": "Self-signed na certificate ang ipinapakita rito ng BunkerWeb, at hindi iyon tinatanggap ng mode na pinili sa Cloudflare. Error ang nakikita ng mga bisita ng mga domain na nakasaad sa tabi ng mga serbisyong ito.",
+      "action": "Tiyaking “Plugin ang bahala” ang napili para sa certificate ng HTTPS ng mga serbisyong ito, saka i-off ang setting sa ibaba."
     },
     "plain": {
       "title": "Hindi ine-encrypt ng Cloudflare ang koneksyon nito sa BunkerWeb",
@@ -51,7 +56,7 @@
     },
     "unpresented": {
       "title": "Hindi ipinapakita ng Cloudflare ang certificate na hinihingi ng iyong mga serbisyo",
-      "why": "Tinatanggihan ng mga serbisyong nag-oobliga nito ang lahat ng bisita nila. Itinatala lang ito ng iba.",
+      "why": "Tinatanggihan ng mga serbisyong nag-oobliga nito ang lahat ng bisita ng domain. Itinatala lang ito ng iba.",
       "action": "Sa Cloudflare, i-on ang Authenticated Origin Pulls, sa antas na nakasaad sa tabi ng domain."
     },
     "paused": {
@@ -82,7 +87,7 @@
     "zone_pulls": {
       "title": "Nagpapakita pa rin ang Cloudflare ng certificate na walang serbisyong humihingi",
       "why": "Maaaring tanggihan ito ng iyong mga serbisyo, at kapag nag-expire ito ay tatanggihan ang lahat ng bisita ng domain.",
-      "action": "Sa Cloudflare, i-off ang Authenticated Origin Pulls sa antas ng domain (Zone-level), o ipahingi ang certificate na ito sa mga serbisyo ng domain."
+      "action": "Sa Cloudflare, tiyakin munang naka-on ang Authenticated Origin Pulls sa antas na Global, o piliin ang “Bantayan” sa mga serbisyong nag-oobliga ng certificate. Pagkatapos, i-off ito sa antas ng domain (Zone-level). O kaya, ipahingi ang certificate na ito sa mga serbisyo ng domain."
     },
     "cf-trusted-ips-download": {
       "title": "Hindi na-update ang listahan ng mga address ng Cloudflare",
@@ -138,6 +143,11 @@
       "title": "Maaaring hindi naba-block sa Cloudflare ang mga naka-ban na address",
       "why": "Hiniling mo ito, pero wala o hindi makumpirma ang rule na nagba-block sa kanila.",
       "action": "Tiyaking pinapayagan ang Cloudflare token na pamahalaan ang mga firewall rule, pagkatapos ay basahin ang log ng trabaho."
+    },
+    "lost_rule": {
+      "title": "May naiwang rule na pang-block sa Cloudflare",
+      "why": "Wala nang token na nakakabasa sa domain na ito, kaya hindi maa-update o maaalis ng plugin ang rule. Maaaring patuloy nitong i-block ang mga address na pinakawalan na ng BunkerWeb mula noon.",
+      "action": "Bigyan ulit ng access sa domain na ito ang isang Cloudflare token: ia-update ng plugin ang rule, o aalisin ito. Kung hindi, ikaw na ang mag-delete ng rule sa Cloudflare."
     },
     "full": {
       "title": "Hindi bine-verify ng Cloudflare ang certificate ng iyong server",
@@ -284,9 +294,10 @@
       "noted": "Mga pagbisita kamakailan na tatanggihan sana: {{number}}. Tingnan muna kung saan sila galing, sa mga kahina-hinalang pagbisita sa ibaba.",
       "unwatched": "Tatanggihan ang mga pagbisitang walang certificate na ito. Para malaman muna kung alin ang mga iyon, piliin ang “Bantayan” nang ilang araw.",
       "detect": "Nasa detection mode ang BunkerWeb para sa serbisyong ito: itatala lang ang mga pagbisitang walang certificate na ito.",
-      "plain": "Hindi ine-encrypt ng Cloudflare ang koneksyon nito sa BunkerWeb para sa {{names}}, kaya hindi nito maipapakita ang certificate: tatanggihan ang lahat ng bisita.",
-      "unpresented": "Hindi ipinapakita ng Cloudflare ang certificate na ito para sa {{names}}: tatanggihan ang lahat ng bisita. I-on muna ang Authenticated Origin Pulls sa Cloudflare.",
-      "unsure": "Hindi matiyak ng pahinang ito na ipinapakita ng Cloudflare ang certificate na ito. Kung hindi, tatanggihan ang lahat ng bisita."
+      "plain": "Tatanggihan ang lahat ng bisita ng {{names}}: hindi ine-encrypt doon ng Cloudflare ang koneksyon nito sa BunkerWeb, kaya hindi nito maipapakita ang certificate nito.",
+      "unpresented": "Tatanggihan ang lahat ng bisita ng {{names}}: hindi ipinapakita roon ng Cloudflare ang certificate na ito. I-on muna ang Authenticated Origin Pulls sa Cloudflare.",
+      "unsure": "Hindi matiyak ng pahinang ito na ipinapakita ng Cloudflare ang certificate na ito para sa bawat pangalan ng serbisyong ito. Kung saan hindi, tatanggihan ang lahat ng bisita.",
+      "unseen": "Hindi pa masabi ng pahinang ito kung sino ang tatanggihan. Panatilihin ang “Bantayan” nang ilang araw, habang tumatakbo ang lahat ng instance at naka-on ang metrics ng serbisyong ito."
     }
   },
   "ssl": {
@@ -295,6 +306,7 @@
     "verified": "Naka-encrypt at na-verify",
     "encrypted": "Naka-encrypt, hindi na-verify",
     "plain": "Hindi naka-encrypt",
+    "refused": "Tinatanggihan ng Cloudflare",
     "mode": "Mode na pinili sa Cloudflare: {{mode}}"
   },
   "certificate": {
@@ -302,6 +314,7 @@
     "help": "Ang ipinapakita ng iyong server sa Cloudflare. Ang plugin ang gumagawa at nagre-renew nito.",
     "valid": "Valid hanggang {{date}}",
     "expired": "Nag-expire noong {{date}}",
+    "other": "Ibang certificate ang unang ginagamit ng BunkerWeb, dahil sa setting na {{setting}}. Magagamit lang ang sa plugin kung wala iyon.",
     "unmanaged": "Hindi pinamamahalaan ng plugin",
     "pending": "Hindi pa nagagawa",
     "missing": "Wala",
@@ -333,9 +346,17 @@
     },
     "effect": {
       "no": "Palalampasin ng Cloudflare ang mga naka-ban na address. Bina-block pa rin sila ng BunkerWeb.",
-      "yes": "Magdadagdag ang plugin ng firewall rule sa iyong domain sa Cloudflare. Lima ang pinapayagan sa libreng plan.",
-      "setup": "Walang iba-block sa Cloudflare hangga't hindi ipinapadala roon ng BunkerWeb ang mga ban nito. Pagka-save, ililista ng pahinang ito ang mga setting na pupunan."
+      "yes": "Ipapadala ng plugin ang mga ban ng BunkerWeb sa iyong account sa Cloudflare, sa isang listahan ng mga address, at magdaragdag ito ng firewall rule sa iyong domain. Kasama ang mga ban ng lahat ng iyong serbisyo, kahit nasa detection mode ang serbisyong ito o nasa whitelist nito ang address. Pinapayagan ng libreng plan ang isang listahan bawat account at limang rule bawat domain.",
+      "setup": "Walang iba-block sa Cloudflare hangga't hindi ipinapadala roon ng BunkerWeb ang mga ban nito. Pagka-save, ililista ng pahinang ito ang mga setting na pupunan. Mula noon, kasama ang mga ban ng lahat ng iyong serbisyo, kahit nasa detection mode ang serbisyong ito o nasa whitelist nito ang address."
     }
+  },
+  "token": {
+    "label": "Token ng Cloudflare",
+    "help": "Ang susi na nagpapahintulot sa plugin na kumilos sa Cloudflare. Maaaring saklawin ng isang token ang maraming domain, kahit sa ilang account sa Cloudflare.",
+    "saved": "May naka-save na token. Hindi ito kailanman ipinapakita: mag-type ng iba para palitan ito.",
+    "none": "Wala pang token.",
+    "permissions": "Ibigay lang ang mga pahintulot para sa ginagamit mo. Para sa mga sertipiko: Zone:Read, SSL and Certificates:Edit. Para sa mga naka-ban na address: Zone:Read, Zone WAF:Edit, Account Filter Lists:Edit.",
+    "create": "Gumawa ng token sa Cloudflare"
   },
   "visits": {
     "heading": "Mga kahina-hinalang pagbisita",
@@ -363,6 +384,7 @@
     "listed": "Bin-an ng BunkerWeb ang mga address na ito at ipinadala sa Cloudflare, pero hindi pa sila bina-block nito para sa anumang serbisyo. Para gawin iyon, magbukas ng serbisyo at sagutin ng “Oo” ang “Mga naka-ban na address, bina-block sa Cloudflare”.",
     "none": "Walang naka-ban na address sa ngayon.",
     "updating": "Nag-a-apply ng pagbabago ang Cloudflare. Babalik ang listahan sa loob ng isang minuto.",
+    "known": "Hindi naipadala ng BunkerWeb sa Cloudflare ang mga pinakabagong ban nito. Ito ang huling listahang alam, mula {{date}}: maaaring iba ang bina-block ng Cloudflare.",
     "last": "Huling matagumpay na update:",
     "manage": "Tingnan o alisin ang mga ban sa BunkerWeb"
   },
@@ -373,7 +395,7 @@
       "zone": "Ang sa domain ko"
     },
     "effect": {
-      "global": "Maaaring magpanggap na ikaw ang ibang customer ng Cloudflare. Pagkatapos, i-off ang Authenticated Origin Pulls para sa domain (Zone-level) sa Cloudflare: kapag nag-expire ang certificate nito, tatanggihan ang lahat ng bisita.",
+      "global": "Maaaring magpanggap na ikaw ang ibang customer ng Cloudflare. Sa Cloudflare, tiyakin munang naka-on ang Authenticated Origin Pulls sa antas na Global, o piliin dito ang “Bantayan”: kung hindi, maaaring tanggihan ang lahat ng bisita. Pagkatapos, i-off ito sa antas ng domain (Zone-level), bago mag-expire ang certificate nito.",
       "zone": "Gagawa ang plugin ng certificate para sa iyong domain sa Cloudflare, at wala nang ibang tatanggapin pagkatapos. Kailangan ng Cloudflare token ang mga pahintulot na Zone:Read at SSL and Certificates:Edit.",
       "no_token": "Kailangan ng plugin ng Cloudflare token para magawa ang certificate na ito. Hanggang wala pa, tinatanggap nito ang sa lahat ng customer ng Cloudflare."
     }

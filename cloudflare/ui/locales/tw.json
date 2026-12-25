@@ -40,9 +40,14 @@
       "action": "重新啟動這些執行個體。如果仍然不行，請重新安裝外掛程式。"
     },
     "refused": {
-      "title": "這些服務正在拒絕所有訪客",
-      "why": "它們要求 Cloudflare 的憑證，但 Cloudflare 沒有出示。",
+      "title": "這些服務正在拒絕訪客",
+      "why": "它們要求 Cloudflare 的憑證，但 Cloudflare 沒有為旁邊列出的網域出示憑證：這些網域的所有訪客都會被拒絕。",
       "action": "若要立即讓訪客進入，請在這些服務中將「Cloudflare 的憑證」設為「觀察」。然後處理下方與其網域有關的項目。"
+    },
+    "self_signed": {
+      "title": "Cloudflare 拒絕您伺服器的憑證",
+      "why": "BunkerWeb 向它出示的是自我簽署憑證，而在 Cloudflare 選擇的模式不接受這種憑證。這些服務旁邊列出的網域，其訪客會看到錯誤。",
+      "action": "請確認這些服務的 HTTPS 憑證選擇了「由外掛程式管理」，然後關閉下方的設定。"
     },
     "plain": {
       "title": "Cloudflare 連到 BunkerWeb 的連線沒有加密",
@@ -51,7 +56,7 @@
     },
     "unpresented": {
       "title": "Cloudflare 沒有出示您的服務要求的憑證",
-      "why": "要求此憑證的服務會拒絕所有訪客。其他服務只做記錄。",
+      "why": "要求此憑證的服務會拒絕該網域的所有訪客。其他服務只做記錄。",
       "action": "在 Cloudflare 依網域旁標示的層級開啟 Authenticated Origin Pulls。"
     },
     "paused": {
@@ -82,7 +87,7 @@
     "zone_pulls": {
       "title": "Cloudflare 仍在出示沒有服務要求的憑證",
       "why": "您的服務可能會拒絕它，而且一旦它到期，該網域的所有訪客都會被拒絕。",
-      "action": "在 Cloudflare 關閉網域層級（Zone-level）的 Authenticated Origin Pulls，或讓該網域的服務要求此憑證。"
+      "action": "請先在 Cloudflare 確認 Authenticated Origin Pulls 已在 Global 層級開啟，或在要求此憑證的服務中選擇「觀察」。然後在網域層級（Zone-level）將其關閉。或者讓該網域的服務要求此憑證。"
     },
     "cf-trusted-ips-download": {
       "title": "無法更新 Cloudflare 的位址清單",
@@ -138,6 +143,11 @@
       "title": "被封鎖的位址可能沒有在 Cloudflare 上被擋下",
       "why": "您要求封鎖，但用來擋下它們的規則不存在或無法確認。",
       "action": "確認 Cloudflare 權杖有權管理防火牆規則，然後查看該任務的日誌。"
+    },
+    "lost_rule": {
+      "title": "Cloudflare 上遺留了一條封鎖規則",
+      "why": "已經沒有權杖能讀取此網域，因此外掛程式既無法更新這條規則，也無法移除它。它可能仍在封鎖 BunkerWeb 之後已解除的位址。",
+      "action": "讓某個 Cloudflare 權杖重新可以存取此網域：外掛程式會更新或移除這條規則。如果做不到，請自行在 Cloudflare 刪除該規則。"
     },
     "full": {
       "title": "Cloudflare 沒有驗證您伺服器的憑證",
@@ -284,9 +294,10 @@
       "noted": "近期原本會被拒絕的造訪次數：{{number}}。請先在下方的可疑造訪中查看它們的來源。",
       "unwatched": "沒有出示此憑證的造訪將被拒絕。若想先知道是哪些造訪，請選擇「觀察」幾天。",
       "detect": "此服務的 BunkerWeb 處於偵測模式：沒有此憑證的造訪只會被記錄。",
-      "plain": "對於 {{names}}，Cloudflare 連到 BunkerWeb 的連線沒有加密，因此無法出示憑證：所有訪客都將被拒絕。",
-      "unpresented": "Cloudflare 沒有為 {{names}} 出示此憑證：所有訪客都將被拒絕。請先在 Cloudflare 開啟 Authenticated Origin Pulls。",
-      "unsure": "本頁面無法確認 Cloudflare 是否出示此憑證。如果沒有出示，所有訪客都將被拒絕。"
+      "plain": "{{names}} 的所有訪客都將被拒絕：Cloudflare 連到 BunkerWeb 的連線在那裡沒有加密，因此無法出示憑證。",
+      "unpresented": "{{names}} 的所有訪客都將被拒絕：Cloudflare 沒有在那裡出示此憑證。請先在 Cloudflare 開啟 Authenticated Origin Pulls。",
+      "unsure": "本頁面無法確認 Cloudflare 是否為此服務的每個名稱都出示此憑證。沒有出示的名稱，其所有訪客都將被拒絕。",
+      "unseen": "本頁面還無法判斷誰會被拒絕。請維持「觀察」幾天，期間所有執行個體都要在運作，此服務的指標統計也要開啟。"
     }
   },
   "ssl": {
@@ -295,6 +306,7 @@
     "verified": "已加密並驗證",
     "encrypted": "已加密，未驗證",
     "plain": "未加密",
+    "refused": "被 Cloudflare 拒絕",
     "mode": "在 Cloudflare 選擇的模式：{{mode}}"
   },
   "certificate": {
@@ -302,6 +314,7 @@
     "help": "您的伺服器向 Cloudflare 出示的憑證。由外掛程式建立並續期。",
     "valid": "有效期限至 {{date}}",
     "expired": "已於 {{date}} 到期",
+    "other": "由於設定 {{setting}}，BunkerWeb 會優先使用另一個憑證。只有在沒有那個憑證時，才會用到外掛程式的憑證。",
     "unmanaged": "不由外掛程式管理",
     "pending": "尚未建立",
     "missing": "缺少",
@@ -333,9 +346,17 @@
     },
     "effect": {
       "no": "Cloudflare 將放行被封鎖的位址。BunkerWeb 仍會封鎖它們。",
-      "yes": "外掛程式將在 Cloudflare 為您的網域新增一條防火牆規則。免費方案最多允許五條。",
-      "setup": "在 BunkerWeb 將封鎖清單傳送到 Cloudflare 之前，Cloudflare 上不會擋下任何位址。儲存後，本頁面會列出需要填寫的設定。"
+      "yes": "外掛程式會將 BunkerWeb 的封鎖以位址清單的形式傳送到您的 Cloudflare 帳戶，並為您的網域新增一條防火牆規則。您所有服務的封鎖都會生效，即使此服務處於偵測模式，或該位址在它的白名單中。免費方案允許每個帳戶一份清單，每個網域五條規則。",
+      "setup": "在 BunkerWeb 將封鎖清單傳送到 Cloudflare 之前，Cloudflare 上不會擋下任何位址。儲存後，本頁面會列出需要填寫的設定。此後，您所有服務的封鎖都會生效，即使此服務處於偵測模式，或該位址在它的白名單中。"
     }
+  },
+  "token": {
+    "label": "Cloudflare 權杖",
+    "help": "允許外掛在 Cloudflare 上執行操作的金鑰。一個權杖可以涵蓋多個網域，甚至跨多個 Cloudflare 帳戶。",
+    "saved": "權杖已儲存。它永遠不會顯示：輸入另一個即可取代。",
+    "none": "還沒有權杖。",
+    "permissions": "只授予所用功能的權限。用於憑證：Zone:Read, SSL and Certificates:Edit。用於被封鎖的位址：Zone:Read, Zone WAF:Edit, Account Filter Lists:Edit。",
+    "create": "在 Cloudflare 建立權杖"
   },
   "visits": {
     "heading": "可疑造訪",
@@ -363,6 +384,7 @@
     "listed": "BunkerWeb 封鎖了這些位址並傳送給 Cloudflare，但 Cloudflare 尚未為任何服務擋下它們。若要擋下，請開啟一個服務，在「在 Cloudflare 上擋下被封鎖的位址」選擇「是」。",
     "none": "目前沒有被封鎖的位址。",
     "updating": "Cloudflare 正在套用變更。清單會在一分鐘內恢復。",
+    "known": "BunkerWeb 無法將最新的封鎖傳送到 Cloudflare。以下是最後一份已知清單，日期為 {{date}}：Cloudflare 實際擋下的位址可能有所不同。",
     "last": "上次成功更新：",
     "manage": "在 BunkerWeb 中查看或解除封鎖"
   },
@@ -373,7 +395,7 @@
       "zone": "我的網域專用的"
     },
     "effect": {
-      "global": "其他 Cloudflare 客戶可能冒充您。之後請在 Cloudflare 關閉此網域的 Authenticated Origin Pulls（Zone-level）：否則一旦它的憑證到期，所有訪客都會被拒絕。",
+      "global": "其他 Cloudflare 客戶可能冒充您。請先在 Cloudflare 確認 Authenticated Origin Pulls 已在 Global 層級開啟，或在這裡選擇「觀察」：否則所有訪客都可能被拒絕。然後，在此網域的憑證到期之前，在網域層級（Zone-level）將其關閉。",
       "zone": "外掛程式將在 Cloudflare 為您的網域建立憑證，之後只接受該憑證。Cloudflare 權杖需要 Zone:Read 和 SSL and Certificates:Edit 權限。",
       "no_token": "外掛程式需要 Cloudflare 權杖才能建立此憑證。在那之前，它接受所有 Cloudflare 客戶共用的憑證。"
     }

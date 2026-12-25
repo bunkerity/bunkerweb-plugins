@@ -40,9 +40,14 @@
       "action": "Restart these instances. If that is not enough, reinstall the plugin."
     },
     "refused": {
-      "title": "These services refuse all their visitors",
-      "why": "They require Cloudflare's certificate, but Cloudflare does not show it.",
+      "title": "These services refuse visitors",
+      "why": "They require Cloudflare's certificate, but Cloudflare does not show it for the domains given next to them: all the visitors of these domains are refused.",
       "action": "To let the visitors in right away, choose “Watch” for Cloudflare’s certificate in each of these services. Then fix the item about their domain, below."
+    },
+    "self_signed": {
+      "title": "Cloudflare refuses your server's certificate",
+      "why": "BunkerWeb shows it a self-signed certificate, which the mode chosen at Cloudflare does not accept. The visitors of the domains given next to these services see an error.",
+      "action": "Check that “The plugin handles it” is chosen for the HTTPS certificate of these services, then turn off the setting below."
     },
     "plain": {
       "title": "Cloudflare does not encrypt its connection to BunkerWeb",
@@ -51,7 +56,7 @@
     },
     "unpresented": {
       "title": "Cloudflare does not show the certificate that your services ask for",
-      "why": "The services that require it refuse all their visitors. The others only note it.",
+      "why": "The services that require it refuse all the visitors of the domain. The others only note it.",
       "action": "At Cloudflare, turn on Authenticated Origin Pulls, at the level given next to the domain."
     },
     "paused": {
@@ -82,7 +87,7 @@
     "zone_pulls": {
       "title": "Cloudflare still shows a certificate that no service asks for",
       "why": "Your services may refuse it, and once it expires all the visitors of the domain are refused.",
-      "action": "At Cloudflare, turn off Authenticated Origin Pulls at the level of the domain (Zone-level), or have the services of the domain ask for this certificate."
+      "action": "At Cloudflare, first make sure that Authenticated Origin Pulls is on at the Global level, or choose “Watch” in the services that require the certificate. Then turn it off at the level of the domain (Zone-level). Or have the services of the domain ask for this certificate."
     },
     "cf-trusted-ips-download": {
       "title": "The list of Cloudflare's addresses could not be updated",
@@ -138,6 +143,11 @@
       "title": "Banned addresses may not be blocked at Cloudflare",
       "why": "You asked for it, but the rule that blocks them is missing or could not be confirmed.",
       "action": "Check that the Cloudflare token is allowed to manage firewall rules, then read the log of the task."
+    },
+    "lost_rule": {
+      "title": "A blocking rule was left behind at Cloudflare",
+      "why": "No token can read this domain any more, so the plugin can neither update the rule nor remove it. It may go on blocking addresses that BunkerWeb has released since.",
+      "action": "Give a Cloudflare token access to this domain again: the plugin will update the rule, or remove it. Otherwise, delete the rule at Cloudflare yourself."
     },
     "full": {
       "title": "Cloudflare does not verify your server's certificate",
@@ -284,9 +294,10 @@
       "noted": "Recent visits that would have been refused: {{number}}. Look at where they come from first, in the suspicious visits below.",
       "unwatched": "The visits that come without this certificate will be refused. To know which ones first, choose “Watch” for a few days.",
       "detect": "BunkerWeb is in detection mode for this service: the visits without this certificate will only be noted.",
-      "plain": "Cloudflare does not encrypt its connection to BunkerWeb for {{names}}, so it cannot present its certificate: all the visitors will be refused.",
-      "unpresented": "Cloudflare does not present this certificate for {{names}}: all the visitors will be refused. First turn on Authenticated Origin Pulls at Cloudflare.",
-      "unsure": "This page cannot check that Cloudflare presents this certificate. If it does not, all the visitors will be refused."
+      "plain": "All the visitors of {{names}} will be refused: Cloudflare does not encrypt its connection to BunkerWeb there, so it cannot present its certificate.",
+      "unpresented": "All the visitors of {{names}} will be refused: Cloudflare does not present this certificate there. First turn on Authenticated Origin Pulls at Cloudflare.",
+      "unsure": "This page cannot check that Cloudflare presents this certificate for every name of this service. Where it does not, all the visitors will be refused.",
+      "unseen": "This page cannot tell yet who would be refused. Keep “Watch” for a few days, with all the instances running and the metrics of this service turned on."
     }
   },
   "ssl": {
@@ -295,6 +306,7 @@
     "verified": "Encrypted and verified",
     "encrypted": "Encrypted, not verified",
     "plain": "Not encrypted",
+    "refused": "Refused by Cloudflare",
     "mode": "Mode chosen at Cloudflare: {{mode}}"
   },
   "certificate": {
@@ -302,6 +314,7 @@
     "help": "The one that your server shows to Cloudflare. The plugin creates it and renews it.",
     "valid": "Valid until {{date}}",
     "expired": "Expired on {{date}}",
+    "other": "BunkerWeb uses another certificate first, because of the setting {{setting}}. The plugin's one would only serve without it.",
     "unmanaged": "Not managed by the plugin",
     "pending": "Not created yet",
     "missing": "Missing",
@@ -333,9 +346,17 @@
     },
     "effect": {
       "no": "Cloudflare will let the banned addresses through. BunkerWeb still blocks them.",
-      "yes": "The plugin will add a firewall rule to your domain at Cloudflare. The free plan allows five of them.",
-      "setup": "Nothing will be blocked at Cloudflare until BunkerWeb sends its bans there. Once saved, this page will list the settings to fill in."
+      "yes": "The plugin will send the bans of BunkerWeb to your Cloudflare account, in a list of addresses, and add a firewall rule to your domain. The bans of all your services will count, even if this one is in detection mode or has the address in its whitelist. The free plan allows one list per account and five rules per domain.",
+      "setup": "Nothing will be blocked at Cloudflare until BunkerWeb sends its bans there. Once saved, this page will list the settings to fill in. The bans of all your services will then count, even if this one is in detection mode or has the address in its whitelist."
     }
+  },
+  "token": {
+    "label": "Cloudflare token",
+    "help": "The key that lets the plugin act at Cloudflare. A single one can cover several domains, even in several Cloudflare accounts.",
+    "saved": "A token is saved. It is never shown: type another one to replace it.",
+    "none": "No token yet.",
+    "permissions": "Give it only the permissions of what you use. For the certificates: Zone:Read, SSL and Certificates:Edit. For the banned addresses: Zone:Read, Zone WAF:Edit, Account Filter Lists:Edit.",
+    "create": "Create a token at Cloudflare"
   },
   "visits": {
     "heading": "Suspicious visits",
@@ -363,6 +384,7 @@
     "listed": "BunkerWeb banned these addresses and sent them to Cloudflare, which does not block them for any service yet. To do so, open a service and answer “Yes” to “Banned addresses blocked at Cloudflare”.",
     "none": "No address is banned right now.",
     "updating": "Cloudflare is applying a change. The list comes back within a minute.",
+    "known": "BunkerWeb could not send its latest bans to Cloudflare. Here is the last known list, from {{date}}: what Cloudflare blocks may differ.",
     "last": "Last successful update:",
     "manage": "See or lift the bans in BunkerWeb"
   },
@@ -373,7 +395,7 @@
       "zone": "The one of my domain"
     },
     "effect": {
-      "global": "Another Cloudflare customer could pass for yours. Afterwards, turn off Authenticated Origin Pulls for the domain (Zone-level) at Cloudflare: once its certificate expires, all the visitors would be refused.",
+      "global": "Another Cloudflare customer could pass for yours. At Cloudflare, first make sure that Authenticated Origin Pulls is on at the Global level, or choose “Watch” here: otherwise, all the visitors could be refused. Then turn it off at the level of the domain (Zone-level), before its certificate expires.",
       "zone": "The plugin will create a certificate for your domain at Cloudflare, then accept nothing else. The Cloudflare token needs the permissions Zone:Read and SSL and Certificates:Edit.",
       "no_token": "The plugin needs a Cloudflare token to create this certificate. Until then, it accepts the one of all Cloudflare customers."
     }

@@ -22,7 +22,7 @@ from jobs import Job  # type: ignore
 from logger import setup_logger  # type: ignore
 
 from cloudflare_client import CloudflareAPI, server_names, service_token, services, setting  # type: ignore
-from cloudflare_helpers import delivery_status, error_message, request_type_for  # type: ignore
+from cloudflare_helpers import canonical_ip, delivery_status, error_message, request_type_for  # type: ignore
 
 LOGGER = setup_logger("CLOUDFLARE.MANAGE-ORIGIN-CERTS", getenv("LOG_LEVEL", "INFO"))
 PENDING_MARKER = "pending_delivery"
@@ -139,6 +139,8 @@ def revoke_due(service, token, client, cert_id, previous):
             except APIConnectionError:
                 raise
             except Exception as error:
+                if getattr(error, "status_code", None) == 429:
+                    raise
                 LOGGER.error(f"Could not revoke origin certificate {item['id']} for {service}: {error_message(error, token)}")
                 failed = True
                 retired.append(item)
@@ -150,6 +152,13 @@ def manage_service(service, token):
     if enabled and not token:
         LOGGER.warning(f"No API token for {service}, skipping origin certificate management")
         return False, False
+    if enabled:
+        domains = server_names(service)
+        if len(domains) > 200:
+            raise ValueError(f"SERVER_NAME contains {len(domains)} names. Split them into services of at most 200 names each for Origin CA.")
+        for name in domains:
+            if canonical_ip(name) is not None:
+                raise ValueError(f"Origin CA does not accept the IP address {name} in SERVER_NAME. Move it to a separate service without Origin CA.")
 
     directory = checked_cache_path(JOB.job_path, service)
     files = {name: path.read_bytes() for name in CERT_FILES if (path := checked_cache_path(directory, name)).is_file()}
@@ -160,7 +169,6 @@ def manage_service(service, token):
     retired, failed = revoke_due(service, token, client, cert_id, previous)
 
     if enabled:
-        domains = server_names(service)
         cert_type = setting(service, "CLOUDFLARE_ORIGIN_CERT_TYPE", "rsa")
         active = cert_id and still_active(client, cert_id)
         changed = not active or needs_renewal(files, domains, cert_type)
@@ -215,6 +223,7 @@ status = 0
 cached_any = False
 try:
     API = CloudflareAPI()
+    limited = set()
     JOB = Job(LOGGER, __file__)
     if not JOB.restore_ok:
         raise RuntimeError("Cannot manage origin certificates after a failed cache restore")
@@ -222,6 +231,8 @@ try:
         api_token = ""
         try:
             api_token = service_token(server)
+            if api_token in limited:
+                continue
             deliver, failed = manage_service(server, api_token)
             cached_any |= deliver
             if failed:
@@ -232,6 +243,8 @@ try:
             status = 2
             break
         except Exception as error:
+            if getattr(error, "status_code", None) == 429:
+                limited.add(api_token)
             LOGGER.error(f"Failed to manage origin certificates for {server}: {error_message(error, api_token)}")
             status = 2
 

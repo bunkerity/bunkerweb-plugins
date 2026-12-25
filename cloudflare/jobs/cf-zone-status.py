@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read the Cloudflare zones and their settings for the plugin page."""
 
-from json import dumps
+from json import dumps, loads
 from os import getenv, sep
 from os.path import dirname, join
 from sys import exit as sys_exit, path as sys_path
@@ -15,7 +15,7 @@ from cloudflare import APIConnectionError  # type: ignore
 from jobs import Job  # type: ignore
 from logger import setup_logger  # type: ignore
 
-from cloudflare_client import CloudflareAPI, server_names, service_token, services, setting  # type: ignore
+from cloudflare_client import CloudflareAPI, InvalidName, is_multisite, match_zones, server_names, service_token, services, setting  # type: ignore
 
 LOGGER = setup_logger("CLOUDFLARE.ZONE-STATUS", getenv("LOG_LEVEL", "INFO"))
 STATE = "zone_status.json"
@@ -45,10 +45,10 @@ def zone_setting(client, zone_id, field):
     return value
 
 
-def snapshot():
+def snapshot(previous):
     api = CloudflareAPI()
-    zones, by_service = {}, {}
-    missing_permissions = set()
+    zones, by_service, retained = {}, {}, {}
+    missing_permissions, limited = set(), set()
     status = 0
 
     def missing(permission, what):
@@ -57,16 +57,36 @@ def snapshot():
             LOGGER.info(f"Reading {what} takes a valid token with the optional permission {permission}")
             missing_permissions.add(permission)
 
+    def keep_previous(service):
+        if service in previous["services"]:
+            saved = by_service[service] = previous["services"][service]
+            retained.update({zone: previous["zones"][zone] for zone in saved["zones"]})
+        else:
+            by_service[service].update(zones=[], error="Cloudflare rate limit reached.")
+
     for service in services():
         if setting(service, "USE_CLOUDFLARE", "no") != "yes":
             continue
         entry = by_service[service] = {"zones": [], "outside": [], "error": "", "token": True}
+        # A file comes before the token that the web UI saves, which would have no effect.
+        if getenv(f"{service}_CLOUDFLARE_API_TOKEN_FILE") or (not is_multisite() and getenv("CLOUDFLARE_API_TOKEN_FILE")):
+            entry["token_file"] = True
         try:
             token = service_token(service)
             if not token:
                 entry |= {"error": "No Cloudflare API token configured.", "token": False}
                 continue
+            if token in limited:
+                keep_previous(service)
+                continue
+            names = server_names(service)
             visible = api.zones(token)
+            matches = match_zones(service, names, visible)
+        except InvalidName as error:
+            LOGGER.error(f"Cannot read the zones of {service}: {error}")
+            entry["error"] = str(error)
+            status = 2
+            continue
         except APIConnectionError:
             raise
         except Exception as error:
@@ -77,19 +97,19 @@ def snapshot():
                 report_error(f"Cloudflare zones for {service}", error)
                 entry["error"] = "Could not read the Cloudflare zones."
                 status = 2
+                if getattr(error, "status_code", None) == 429:
+                    limited.add(token)
+                    keep_previous(service)
             continue
-        try:
-            matches = api.service_zones(service, token)
-        except ValueError:
+        if not matches:
             entry["error"] = "No visible Cloudflare zone covers this service."
-            matches = {}
-        entry["outside"] = sorted(set(server_names(service)).difference(*matches.values()))
+        entry["outside"] = sorted(set(names).difference(*matches.values()))
         entry["zones"] = sorted(matches)
         for zone_id in matches:
             if zone_id in zones:
                 continue
             name = visible[zone_id]
-            zone = zones[zone_id] = {"name": name, "paused": zone_id in api.paused} | dict.fromkeys(FIELDS)
+            zone = {"name": name, "paused": zone_id in api.paused} | dict.fromkeys(FIELDS)
             for field, (_, permission) in FIELDS.items():
                 try:
                     zone[field] = zone_setting(api.client(token), zone_id, field)
@@ -101,14 +121,22 @@ def snapshot():
                     else:
                         report_error(f"{field.upper()} for {name}", error)
                         status = 2
-    return {"zones": zones, "services": by_service}, status
+                        if getattr(error, "status_code", None) == 429:
+                            limited.add(token)
+                            keep_previous(service)
+                            break
+            if token in limited:
+                break
+            zones[zone_id] = zone
+    return {"zones": retained | zones, "services": by_service}, status
 
 
 try:
-    state, status = snapshot()
     JOB = Job(LOGGER, __file__)
+    cached = JOB.get_cache(STATE)
+    state, status = snapshot(loads(cached) if cached else {"zones": {}, "services": {}})
     content = dumps(state, sort_keys=True).encode()
-    if content != JOB.get_cache(STATE):
+    if content != cached:
         ok, _ = JOB.cache_file(STATE, content)
         if not ok:
             LOGGER.error(f"Could not save {STATE}")

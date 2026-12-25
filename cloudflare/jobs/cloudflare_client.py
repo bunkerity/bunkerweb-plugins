@@ -8,6 +8,7 @@ from os import getenv
 from typing import Dict, List, Union
 
 from cloudflare import Cloudflare, DefaultHttpxClient  # type: ignore
+from idna import IDNAError, encode
 
 from cloudflare_helpers import CF_API_DEFAULT_URL, find_zone, get_env_secret  # type: ignore
 
@@ -25,13 +26,49 @@ def setting(service: str, name: str, default: str) -> str:
     return getenv(f"{service}_{name}", getenv(name, default))
 
 
+class InvalidName(ValueError):
+    """A local validation error safe to report without the SDK response."""
+
+
+def ascii_name(name: str) -> str:
+    # IDNA 2008 keeps distinct domains such as faß.de and fass.de apart.
+    name = name.lower()
+    if name.isascii():
+        return name
+    try:
+        return encode(name, strict=True).decode("ascii")
+    except IDNAError as error:
+        raise InvalidName(f"Cannot convert {name!r} safely. Check the name and use its Punycode form in SERVER_NAME.") from error
+
+
 def server_names(service: str) -> List[str]:
     names = getenv(f"{service}_SERVER_NAME", service) if is_multisite() else getenv("SERVER_NAME", "")
-    return list(dict.fromkeys((names.strip() or service).lower().split()))
+    return list(dict.fromkeys(ascii_name(name) for name in (names.strip() or service).split()))
+
+
+def match_zones(service: str, names: List[str], zones: Dict[str, str]) -> Dict[str, List[str]]:
+    # Preferred, never imposed: in multisite, a global value also applies to the services of other domains.
+    zone_id = get_env_secret(f"{service}_CLOUDFLARE_ZONE_ID", "CLOUDFLARE_ZONE_ID")
+    preferred = {zone_id: zones[zone_id]} if zone_id in zones else {}
+    found: Dict[str, List[str]] = {}
+    for name in names:
+        if zone := find_zone(preferred, name) or find_zone(zones, name):
+            found.setdefault(zone, []).append(name)
+    return found
 
 
 def service_token(service: str) -> str:
     return get_env_secret(f"{service}_CLOUDFLARE_API_TOKEN", "CLOUDFLARE_API_TOKEN").removeprefix("Bearer ").strip()
+
+
+def ban_rule_services() -> List[str]:
+    return [
+        name
+        for name in services()
+        if setting(name, "SERVER_TYPE", "http") != "stream"
+        and setting(name, "USE_CLOUDFLARE", "no") == "yes"
+        and setting(name, "CLOUDFLARE_EDGE_BAN_RULE", "no") == "yes"
+    ]
 
 
 class CloudflareAPI:
@@ -41,10 +78,13 @@ class CloudflareAPI:
     added at Cloudflare or a changed setting would stay unknown until it restarts.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, **options) -> None:
+        self._options = options
         self._clients: Dict[str, Cloudflare] = {}
         self._zones: Dict[str, Union[Dict[str, str], Exception]] = {}
         self.paused: set[str] = set()
+        # The account of each zone, by ID.
+        self.accounts: Dict[str, str] = {}
 
     def client(self, token: str) -> Cloudflare:
         if token not in self._clients:
@@ -58,6 +98,7 @@ class CloudflareAPI:
                 timeout=timeout,
                 # When rate limited, the SDK would wait as long as Retry-After asks, up to a minute, twice for each request.
                 http_client=DefaultHttpxClient(event_hooks={"response": [lambda response: response.headers.pop("retry-after", None)]}),
+                **self._options,
             )
         return self._clients[token]
 
@@ -66,8 +107,8 @@ class CloudflareAPI:
         if token not in self._zones:
             try:
                 listed = list(self.client(token).zones.list(status="active", per_page=50))
-                # An internationalized name may come back in Unicode, while server names are in ASCII form.
-                self._zones[token] = {zone.id: zone.name.encode("idna").decode() for zone in listed}
+                self._zones[token] = {zone.id: ascii_name(zone.name) for zone in listed}
+                self.accounts.update({zone.id: zone.account.id for zone in listed if getattr(zone, "account", None)})
                 self.paused.update(zone.id for zone in listed if getattr(zone, "paused", False))
             except Exception as error:
                 # Remembered as well: with many services, waiting for the same timeout each time would take hours.
@@ -79,14 +120,7 @@ class CloudflareAPI:
 
     def service_zones(self, service: str, token: str) -> Dict[str, List[str]]:
         """The server names of a service, by ID of the zone they belong to. Names outside of any visible zone are left out."""
-        zones = self.zones(token)
-        # Preferred, never imposed: in multisite, a global value also applies to the services of other domains.
-        zone_id = get_env_secret(f"{service}_CLOUDFLARE_ZONE_ID", "CLOUDFLARE_ZONE_ID")
-        preferred = {zone_id: zones[zone_id]} if zone_id in zones else {}
-        found: Dict[str, List[str]] = {}
-        for name in server_names(service):
-            if zone := find_zone(preferred, name) or find_zone(zones, name):
-                found.setdefault(zone, []).append(name)
+        found = match_zones(service, server_names(service), self.zones(token))
         if not found:
             raise ValueError(f"No active zone the token can read covers {service}")
         return found

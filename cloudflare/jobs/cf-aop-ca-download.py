@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+from hashlib import sha256
 from os import getenv, sep
 from os.path import dirname, join
 from sys import exit as sys_exit, path as sys_path
@@ -25,13 +26,8 @@ LOGGER = setup_logger("CLOUDFLARE.AOP-CA-DOWNLOAD", getenv("LOG_LEVEL", "INFO"))
 status = 0
 cached_any = False
 
-# The scheduler ships /var/cache/bunkerweb to the instances only when a job exits 1 or 3,
-# and the "still fresh" path below exits 0 for a whole week. So a CA that was cached but never
-# delivered would sit scheduler-side while the rendered conf on the instance already points
-# at /var/cache/bunkerweb/cloudflare/aop_ca.pem — configs are generated scheduler-side and
-# shipped, so the choice between the cached CA and the one shipped with the plugin looks at
-# the scheduler's copy, not theirs.
-# This marker carries the pending delivery across runs (see delivery_status()).
+# Tells the configuration which URL the cached CA came from. nginx also includes it, until it has a CA for a custom URL.
+CACHED_CA = b"ssl_trusted_certificate /var/cache/bunkerweb/cloudflare/aop_ca.pem;\n"
 PENDING_MARKER = "pending_delivery"
 
 
@@ -54,12 +50,22 @@ try:
         sys_exit(0)
 
     JOB = Job(LOGGER, __file__)
+    if not JOB.restore_ok:
+        raise RuntimeError("Cannot switch AOP authorities after a failed cache restore")
+    url = getenv("CLOUDFLARE_AOP_CA_URL", CF_AOP_CA_DEFAULT_URL)
+    # Before replacing the PEM that the former one points to.
+    selector = f"aop_ca-{sha256(url.encode()).hexdigest()}.conf"
+    for path in JOB.job_path.glob("aop_ca-*.conf"):
+        if path.name != selector and path.is_file():
+            removed, err = JOB.del_cache(path.name)
+            if not removed:
+                raise RuntimeError(f"Could not remove the previous AOP CA directive: {err}")
 
-    if JOB.is_cached_file("aop_ca.pem", "week"):
+    selected = JOB.get_cache(selector)
+    if selected == CACHED_CA and JOB.is_cached_file("aop_ca.pem", "week"):
         LOGGER.info("Cloudflare Authenticated Origin Pull CA is already in cache, skipping download...")
         sys_exit(0)
 
-    url = getenv("CLOUDFLARE_AOP_CA_URL", CF_AOP_CA_DEFAULT_URL)
     try:
         timeout = int(getenv("CLOUDFLARE_API_TIMEOUT", "10"))
     except ValueError:
@@ -74,7 +80,7 @@ try:
     session.mount("http://", adapter)
     session.mount("https://", adapter)
 
-    LOGGER.info(f"Downloading Cloudflare Authenticated Origin Pull CA from {url}...")
+    LOGGER.info("Downloading Cloudflare Authenticated Origin Pull CA...")
     resp = session.get(url, timeout=timeout, allow_redirects=True, verify=True)
     if resp.status_code != 200:
         LOGGER.error(f"Got status code {resp.status_code} while downloading the AOP CA, skipping...")
@@ -89,7 +95,7 @@ try:
         sys_exit(2)
 
     new_hash = bytes_hash(content)
-    if new_hash == JOB.cache_hash("aop_ca.pem"):
+    if selected == CACHED_CA and new_hash == JOB.cache_hash("aop_ca.pem"):
         LOGGER.info("AOP CA is identical to the cached one, reload is not needed")
         sys_exit(0)
 
@@ -98,6 +104,10 @@ try:
         LOGGER.error(f"Error while caching the AOP CA : {err}")
         sys_exit(2)
     cached_any = True
+    if selected != CACHED_CA:
+        cached, err = JOB.cache_file(selector, CACHED_CA)
+        if not cached:
+            raise RuntimeError(f"Could not cache the AOP CA directive: {err}")
 
     LOGGER.info("🔒 Successfully downloaded the Cloudflare Authenticated Origin Pull CA ✅")
     status = 1

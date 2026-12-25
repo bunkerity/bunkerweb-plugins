@@ -40,9 +40,14 @@
       "action": "重启这些实例。如果还不行，请重新安装插件。"
     },
     "refused": {
-      "title": "这些服务正在拒绝所有访问者",
-      "why": "它们要求 Cloudflare 的证书，但 Cloudflare 没有出示。",
+      "title": "这些服务正在拒绝访问者",
+      "why": "它们要求 Cloudflare 的证书，但 Cloudflare 没有为旁边列出的域名出示证书：这些域名的所有访问者都会被拒绝。",
       "action": "要立即放行访问者，请在这些服务中把“Cloudflare 的证书”设为“观察”。然后处理下面关于其域名的那一项。"
+    },
+    "self_signed": {
+      "title": "Cloudflare 拒绝您服务器的证书",
+      "why": "BunkerWeb 向它出示的是自签名证书，而在 Cloudflare 上选择的模式不接受这种证书。这些服务旁边列出的域名，其访问者会看到错误。",
+      "action": "请确认这些服务的 HTTPS 证书选择了“由插件管理”，然后关闭下面的设置。"
     },
     "plain": {
       "title": "Cloudflare 到 BunkerWeb 的连接没有加密",
@@ -51,7 +56,7 @@
     },
     "unpresented": {
       "title": "Cloudflare 没有出示您的服务要求的证书",
-      "why": "要求该证书的服务会拒绝所有访问者。其他服务只做记录。",
+      "why": "要求该证书的服务会拒绝该域名的所有访问者。其他服务只做记录。",
       "action": "在 Cloudflare 上按域名旁标注的级别开启 Authenticated Origin Pulls。"
     },
     "paused": {
@@ -82,7 +87,7 @@
     "zone_pulls": {
       "title": "Cloudflare 仍在出示没有服务要求的证书",
       "why": "您的服务可能会拒绝它，而且一旦它过期，该域名的所有访问者都会被拒绝。",
-      "action": "在 Cloudflare 上关闭域名级别（Zone-level）的 Authenticated Origin Pulls，或者让该域名下的服务要求此证书。"
+      "action": "请先在 Cloudflare 上确认 Authenticated Origin Pulls 已在 Global 级别开启，或者在要求该证书的服务中选择“观察”。然后在域名级别（Zone-level）将其关闭。或者让该域名下的服务要求此证书。"
     },
     "cf-trusted-ips-download": {
       "title": "无法更新 Cloudflare 的地址列表",
@@ -138,6 +143,11 @@
       "title": "被封禁的地址可能没有在 Cloudflare 上被阻止",
       "why": "您要求阻止，但用于阻止它们的规则缺失或无法确认。",
       "action": "确认 Cloudflare 令牌有权管理防火墙规则，然后查看该任务的日志。"
+    },
+    "lost_rule": {
+      "title": "Cloudflare 上遗留了一条阻止规则",
+      "why": "已经没有令牌能读取该域名，因此插件既无法更新这条规则，也无法删除它。它可能仍在阻止 BunkerWeb 之后已解封的地址。",
+      "action": "让某个 Cloudflare 令牌重新可以访问该域名：插件会更新或删除这条规则。如果做不到，请自行在 Cloudflare 上删除该规则。"
     },
     "full": {
       "title": "Cloudflare 没有验证您服务器的证书",
@@ -284,9 +294,10 @@
       "noted": "近期本会被拒绝的访问次数：{{number}}。请先在下面的可疑访问中查看它们的来源。",
       "unwatched": "没有出示此证书的访问将被拒绝。想先知道是哪些访问，请选择“观察”并持续几天。",
       "detect": "此服务的 BunkerWeb 处于检测模式：没有此证书的访问只会被记录。",
-      "plain": "对于 {{names}}，Cloudflare 到 BunkerWeb 的连接没有加密，因此无法出示证书：所有访问者都将被拒绝。",
-      "unpresented": "Cloudflare 没有为 {{names}} 出示此证书：所有访问者都将被拒绝。请先在 Cloudflare 上开启 Authenticated Origin Pulls。",
-      "unsure": "本页面无法确认 Cloudflare 是否出示此证书。如果没有出示，所有访问者都将被拒绝。"
+      "plain": "{{names}} 的所有访问者都将被拒绝：Cloudflare 到 BunkerWeb 的连接在那里没有加密，因此无法出示证书。",
+      "unpresented": "{{names}} 的所有访问者都将被拒绝：Cloudflare 没有在那里出示此证书。请先在 Cloudflare 上开启 Authenticated Origin Pulls。",
+      "unsure": "本页面无法确认 Cloudflare 是否为此服务的每个名称都出示此证书。没有出示的名称，其所有访问者都将被拒绝。",
+      "unseen": "本页面还无法判断谁会被拒绝。请保持“观察”几天，期间所有实例都要在运行，此服务的指标统计也要开启。"
     }
   },
   "ssl": {
@@ -295,6 +306,7 @@
     "verified": "已加密并验证",
     "encrypted": "已加密，未验证",
     "plain": "未加密",
+    "refused": "被 Cloudflare 拒绝",
     "mode": "在 Cloudflare 上选择的模式：{{mode}}"
   },
   "certificate": {
@@ -302,6 +314,7 @@
     "help": "您的服务器向 Cloudflare 出示的证书。插件负责创建和续期。",
     "valid": "有效期至 {{date}}",
     "expired": "已于 {{date}} 过期",
+    "other": "由于设置 {{setting}}，BunkerWeb 会优先使用另一个证书。只有在没有那个证书时，才会用到插件的证书。",
     "unmanaged": "不由插件管理",
     "pending": "尚未创建",
     "missing": "缺失",
@@ -333,9 +346,17 @@
     },
     "effect": {
       "no": "Cloudflare 将放行被封禁的地址。BunkerWeb 仍会阻止它们。",
-      "yes": "插件将在 Cloudflare 上为您的域名添加一条防火墙规则。免费套餐最多允许五条。",
-      "setup": "在 BunkerWeb 把封禁发送到 Cloudflare 之前，Cloudflare 上不会阻止任何地址。保存后，本页面会列出需要填写的设置。"
+      "yes": "插件会将 BunkerWeb 的封禁以地址列表的形式发送到您的 Cloudflare 账户，并为您的域名添加一条防火墙规则。您所有服务的封禁都会生效，即使此服务处于检测模式，或该地址在它的白名单中。免费套餐允许每个账户一个列表，每个域名五条规则。",
+      "setup": "在 BunkerWeb 把封禁发送到 Cloudflare 之前，Cloudflare 上不会阻止任何地址。保存后，本页面会列出需要填写的设置。此后，您所有服务的封禁都会生效，即使此服务处于检测模式，或该地址在它的白名单中。"
     }
+  },
+  "token": {
+    "label": "Cloudflare 令牌",
+    "help": "允许插件在 Cloudflare 上执行操作的密钥。一个令牌可以覆盖多个域名，甚至跨多个 Cloudflare 账户。",
+    "saved": "令牌已保存。它永远不会显示：输入另一个即可替换。",
+    "none": "还没有令牌。",
+    "permissions": "只授予所用功能的权限。用于证书：Zone:Read, SSL and Certificates:Edit。用于被封禁的地址：Zone:Read, Zone WAF:Edit, Account Filter Lists:Edit。",
+    "create": "在 Cloudflare 创建令牌"
   },
   "visits": {
     "heading": "可疑访问",
@@ -363,6 +384,7 @@
     "listed": "BunkerWeb 封禁了这些地址并发送给了 Cloudflare，但 Cloudflare 还没有为任何服务阻止它们。要阻止，请打开一个服务，在“在 Cloudflare 上阻止被封禁的地址”中选择“是”。",
     "none": "目前没有被封禁的地址。",
     "updating": "Cloudflare 正在应用更改。列表会在一分钟内恢复。",
+    "known": "BunkerWeb 无法将最新的封禁发送到 Cloudflare。以下是最后一份已知列表，日期为 {{date}}：Cloudflare 实际阻止的地址可能有所不同。",
     "last": "上次成功更新：",
     "manage": "在 BunkerWeb 中查看或解除封禁"
   },
@@ -373,7 +395,7 @@
       "zone": "我的域名专用的"
     },
     "effect": {
-      "global": "其他 Cloudflare 客户可能冒充您的账户。之后请在 Cloudflare 上关闭该域名的 Authenticated Origin Pulls（Zone-level）：否则一旦它的证书过期，所有访问者都会被拒绝。",
+      "global": "其他 Cloudflare 客户可能冒充您。请先在 Cloudflare 上确认 Authenticated Origin Pulls 已在 Global 级别开启，或者在这里选择“观察”：否则所有访问者都可能被拒绝。然后，在该域名的证书过期之前，在域名级别（Zone-level）将其关闭。",
       "zone": "插件将在 Cloudflare 上为您的域名创建证书，之后只接受该证书。Cloudflare 令牌需要 Zone:Read 和 SSL and Certificates:Edit 权限。",
       "no_token": "插件需要 Cloudflare 令牌才能创建此证书。在此之前，它接受所有 Cloudflare 客户共用的证书。"
     }

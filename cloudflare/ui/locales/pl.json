@@ -40,9 +40,14 @@
       "action": "Uruchom te instancje ponownie. Jeśli to nie pomoże, zainstaluj wtyczkę od nowa."
     },
     "refused": {
-      "title": "Te usługi odrzucają wszystkich odwiedzających",
-      "why": "Wymagają certyfikatu Cloudflare, a Cloudflare go nie przedstawia.",
+      "title": "Te usługi odrzucają odwiedzających",
+      "why": "Wymagają certyfikatu Cloudflare, a Cloudflare nie przedstawia go dla domen podanych obok: wszyscy odwiedzający te domeny są odrzucani.",
       "action": "Aby od razu wpuścić odwiedzających, w każdej z tych usług wybierz „Obserwuj” dla certyfikatu Cloudflare. Potem napraw punkt dotyczący ich domeny, niżej."
+    },
+    "self_signed": {
+      "title": "Cloudflare odrzuca certyfikat Twojego serwera",
+      "why": "BunkerWeb przedstawia mu certyfikat samopodpisany, którego nie akceptuje tryb wybrany w Cloudflare. Odwiedzający domeny podane obok tych usług widzą błąd.",
+      "action": "Sprawdź, czy dla certyfikatu HTTPS tych usług wybrano „Zajmuje się tym wtyczka”, a potem wyłącz ustawienie poniżej."
     },
     "plain": {
       "title": "Cloudflare nie szyfruje połączenia z BunkerWeb",
@@ -51,7 +56,7 @@
     },
     "unpresented": {
       "title": "Cloudflare nie przedstawia certyfikatu, którego wymagają Twoje usługi",
-      "why": "Usługi, które go wymagają, odrzucają wszystkich odwiedzających. Pozostałe tylko to odnotowują.",
+      "why": "Usługi, które go wymagają, odrzucają wszystkich odwiedzających domenę. Pozostałe tylko to odnotowują.",
       "action": "W Cloudflare włącz Authenticated Origin Pulls na poziomie podanym obok domeny."
     },
     "paused": {
@@ -82,7 +87,7 @@
     "zone_pulls": {
       "title": "Cloudflare nadal przedstawia certyfikat, którego nie wymaga żadna usługa",
       "why": "Twoje usługi mogą go odrzucać, a gdy wygaśnie, wszyscy odwiedzający domenę zostaną odrzuceni.",
-      "action": "W Cloudflare wyłącz Authenticated Origin Pulls na poziomie domeny (Zone-level) albo ustaw usługi tej domeny tak, by wymagały tego certyfikatu."
+      "action": "W Cloudflare najpierw upewnij się, że funkcja Authenticated Origin Pulls jest włączona na poziomie Global, albo wybierz „Obserwuj” w usługach, które wymagają certyfikatu. Potem wyłącz ją na poziomie domeny (Zone-level). Możesz też ustawić usługi tej domeny tak, by wymagały tego certyfikatu."
     },
     "cf-trusted-ips-download": {
       "title": "Nie udało się zaktualizować listy adresów Cloudflare",
@@ -138,6 +143,11 @@
       "title": "Adresy z blokadą mogą nie być blokowane w Cloudflare",
       "why": "Włączono tę opcję, ale reguły, która je blokuje, brakuje albo nie udało się jej potwierdzić.",
       "action": "Sprawdź, czy token Cloudflare ma prawo zarządzać regułami zapory, a potem przeczytaj log zadania."
+    },
+    "lost_rule": {
+      "title": "W Cloudflare pozostała reguła blokująca",
+      "why": "Żaden token nie może już odczytać tej domeny, więc wtyczka nie może ani zaktualizować reguły, ani jej usunąć. Reguła może nadal blokować adresy, które BunkerWeb od tego czasu zwolnił.",
+      "action": "Daj tokenowi Cloudflare ponownie dostęp do tej domeny: wtyczka zaktualizuje regułę albo ją usunie. W przeciwnym razie usuń regułę samodzielnie w Cloudflare."
     },
     "full": {
       "title": "Cloudflare nie weryfikuje certyfikatu Twojego serwera",
@@ -284,9 +294,10 @@
       "noted": "Niedawne wizyty, które zostałyby odrzucone: {{number}}. Najpierw sprawdź, skąd pochodzą, w podejrzanych wizytach poniżej.",
       "unwatched": "Wizyty bez tego certyfikatu będą odrzucane. Aby najpierw zobaczyć które, wybierz na kilka dni „Obserwuj”.",
       "detect": "Dla tej usługi BunkerWeb działa w trybie wykrywania: wizyty bez tego certyfikatu będą tylko odnotowywane.",
-      "plain": "Cloudflare nie szyfruje połączenia z BunkerWeb dla {{names}}, więc nie może przedstawić swojego certyfikatu: wszyscy odwiedzający zostaną odrzuceni.",
-      "unpresented": "Cloudflare nie przedstawia tego certyfikatu dla {{names}}: wszyscy odwiedzający zostaną odrzuceni. Najpierw włącz w Cloudflare Authenticated Origin Pulls.",
-      "unsure": "Ta strona nie może sprawdzić, czy Cloudflare przedstawia ten certyfikat. Jeśli nie, wszyscy odwiedzający zostaną odrzuceni."
+      "plain": "Wszyscy odwiedzający {{names}} zostaną odrzuceni: Cloudflare nie szyfruje tam połączenia z BunkerWeb, więc nie może przedstawić swojego certyfikatu.",
+      "unpresented": "Wszyscy odwiedzający {{names}} zostaną odrzuceni: Cloudflare nie przedstawia tam tego certyfikatu. Najpierw włącz w Cloudflare Authenticated Origin Pulls.",
+      "unsure": "Ta strona nie może sprawdzić, czy Cloudflare przedstawia ten certyfikat dla każdej nazwy tej usługi. Tam, gdzie go nie przedstawia, wszyscy odwiedzający zostaną odrzuceni.",
+      "unseen": "Ta strona nie może jeszcze powiedzieć, kto zostałby odrzucony. Zostaw „Obserwuj” na kilka dni. W tym czasie muszą działać wszystkie instancje, a metryki tej usługi muszą być włączone."
     }
   },
   "ssl": {
@@ -295,6 +306,7 @@
     "verified": "Szyfrowane i weryfikowane",
     "encrypted": "Szyfrowane, nieweryfikowane",
     "plain": "Nieszyfrowane",
+    "refused": "Odrzucane przez Cloudflare",
     "mode": "Tryb wybrany w Cloudflare: {{mode}}"
   },
   "certificate": {
@@ -302,6 +314,7 @@
     "help": "Ten, który Twój serwer przedstawia Cloudflare. Wtyczka go tworzy i odnawia.",
     "valid": "Ważny do {{date}}",
     "expired": "Wygasł {{date}}",
+    "other": "BunkerWeb używa najpierw innego certyfikatu z powodu ustawienia {{setting}}. Certyfikat wtyczki przydałby się tylko wtedy, gdyby tamtego zabrakło.",
     "unmanaged": "Wtyczka nim nie zarządza",
     "pending": "Jeszcze nieutworzony",
     "missing": "Brak",
@@ -333,9 +346,17 @@
     },
     "effect": {
       "no": "Cloudflare będzie przepuszczać adresy z blokadą. BunkerWeb nadal będzie je blokować.",
-      "yes": "Wtyczka doda regułę zapory do Twojej domeny w Cloudflare. Darmowy plan pozwala na pięć takich reguł.",
-      "setup": "W Cloudflare nic nie będzie blokowane, dopóki BunkerWeb nie zacznie wysyłać tam swoich blokad. Po zapisaniu ta strona pokaże ustawienia do uzupełnienia."
+      "yes": "Wtyczka wyśle blokady BunkerWeb na Twoje konto Cloudflare jako listę adresów i doda regułę zapory do Twojej domeny. Liczą się blokady ze wszystkich Twoich usług, nawet jeśli ta działa w trybie wykrywania albo ma dany adres na swojej białej liście. Darmowy plan pozwala na jedną listę na konto i pięć reguł na domenę.",
+      "setup": "W Cloudflare nic nie będzie blokowane, dopóki BunkerWeb nie zacznie wysyłać tam swoich blokad. Po zapisaniu ta strona pokaże ustawienia do uzupełnienia. Potem będą się liczyć blokady ze wszystkich Twoich usług, nawet jeśli ta działa w trybie wykrywania albo ma dany adres na swojej białej liście."
     }
+  },
+  "token": {
+    "label": "Token Cloudflare",
+    "help": "Klucz, który pozwala wtyczce działać w Cloudflare. Jeden token może obejmować wiele domen, nawet na kilku kontach Cloudflare.",
+    "saved": "Token jest zapisany. Nigdy nie jest wyświetlany: wpisz inny, aby go zastąpić.",
+    "none": "Nie ma jeszcze tokena.",
+    "permissions": "Nadaj mu tylko uprawnienia do tego, czego używasz. Dla certyfikatów: Zone:Read, SSL and Certificates:Edit. Dla zablokowanych adresów: Zone:Read, Zone WAF:Edit, Account Filter Lists:Edit.",
+    "create": "Utwórz token w Cloudflare"
   },
   "visits": {
     "heading": "Podejrzane wizyty",
@@ -363,6 +384,7 @@
     "listed": "BunkerWeb zablokował te adresy i wysłał je do Cloudflare, ale ten nie blokuje ich jeszcze dla żadnej usługi. Aby to włączyć, otwórz usługę i odpowiedz „Tak” w polu „Adresy z blokadą odrzucane w Cloudflare”.",
     "none": "Obecnie żaden adres nie ma blokady.",
     "updating": "Cloudflare wprowadza zmianę. Lista wróci w ciągu minuty.",
+    "known": "BunkerWeb nie zdołał wysłać ostatnich blokad do Cloudflare. Oto ostatnia znana lista z dnia {{date}}: to, co blokuje Cloudflare, może się od niej różnić.",
     "last": "Ostatnia udana aktualizacja:",
     "manage": "Zobacz lub zdejmij blokady w BunkerWeb"
   },
@@ -373,7 +395,7 @@
       "zone": "Ten mojej domeny"
     },
     "effect": {
-      "global": "Inny klient Cloudflare będzie mógł się pod Ciebie podszyć. Następnie wyłącz w Cloudflare Authenticated Origin Pulls dla domeny (Zone-level): gdy jej certyfikat wygaśnie, wszyscy odwiedzający zostaliby odrzuceni.",
+      "global": "Inny klient Cloudflare będzie mógł się pod Ciebie podszyć. W Cloudflare najpierw upewnij się, że funkcja Authenticated Origin Pulls jest włączona na poziomie Global, albo wybierz tutaj „Obserwuj”: w przeciwnym razie wszyscy odwiedzający mogliby zostać odrzuceni. Potem wyłącz ją na poziomie domeny (Zone-level), zanim wygaśnie jej certyfikat.",
       "zone": "Wtyczka utworzy w Cloudflare certyfikat dla Twojej domeny, a potem nie przyjmie już żadnego innego. Token Cloudflare potrzebuje uprawnień Zone:Read i SSL and Certificates:Edit.",
       "no_token": "Aby utworzyć ten certyfikat, wtyczka potrzebuje tokenu Cloudflare. Do tego czasu przyjmuje ten wspólny dla wszystkich klientów Cloudflare."
     }

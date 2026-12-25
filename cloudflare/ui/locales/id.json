@@ -40,9 +40,14 @@
       "action": "Mulai ulang instans ini. Jika belum cukup, pasang ulang plugin."
     },
     "refused": {
-      "title": "Layanan ini menolak semua pengunjungnya",
-      "why": "Layanan ini mewajibkan sertifikat Cloudflare, tetapi Cloudflare tidak menunjukkannya.",
+      "title": "Layanan ini menolak pengunjung",
+      "why": "Layanan ini mewajibkan sertifikat Cloudflare, tetapi Cloudflare tidak menunjukkannya untuk domain yang tertera di sampingnya: semua pengunjung domain tersebut ditolak.",
       "action": "Agar pengunjung bisa langsung masuk, pilih “Pantau” untuk sertifikat Cloudflare di setiap layanan ini. Setelah itu, perbaiki poin tentang domainnya, di bawah."
+    },
+    "self_signed": {
+      "title": "Cloudflare menolak sertifikat server Anda",
+      "why": "BunkerWeb menunjukkan sertifikat yang ditandatangani sendiri (self-signed), dan mode yang dipilih di Cloudflare tidak menerimanya. Pengunjung domain yang tertera di samping layanan ini melihat pesan kesalahan.",
+      "action": "Pastikan “Diurus plugin” dipilih untuk sertifikat HTTPS layanan ini, lalu matikan pengaturan di bawah."
     },
     "plain": {
       "title": "Cloudflare tidak mengenkripsi koneksinya ke BunkerWeb",
@@ -51,7 +56,7 @@
     },
     "unpresented": {
       "title": "Cloudflare tidak menunjukkan sertifikat yang diminta layanan Anda",
-      "why": "Layanan yang mewajibkannya menolak semua pengunjung. Layanan lain hanya mencatatnya.",
+      "why": "Layanan yang mewajibkannya menolak semua pengunjung domain. Layanan lain hanya mencatatnya.",
       "action": "Di Cloudflare, aktifkan Authenticated Origin Pulls, pada tingkat yang tertera di samping domain."
     },
     "paused": {
@@ -82,7 +87,7 @@
     "zone_pulls": {
       "title": "Cloudflare masih menunjukkan sertifikat yang tidak diminta layanan mana pun",
       "why": "Layanan Anda bisa menolaknya, dan setelah kedaluwarsa semua pengunjung domain ditolak.",
-      "action": "Di Cloudflare, matikan Authenticated Origin Pulls pada tingkat domain (Zone-level), atau buat layanan di domain tersebut meminta sertifikat ini."
+      "action": "Di Cloudflare, pastikan dulu Authenticated Origin Pulls aktif pada tingkat Global, atau pilih “Pantau” di layanan yang mewajibkan sertifikat itu. Setelah itu, matikan pada tingkat domain (Zone-level). Atau buat layanan di domain tersebut meminta sertifikat ini."
     },
     "cf-trusted-ips-download": {
       "title": "Daftar alamat Cloudflare tidak bisa diperbarui",
@@ -138,6 +143,11 @@
       "title": "Alamat terlarang mungkin tidak diblokir di Cloudflare",
       "why": "Anda memintanya, tetapi aturan pemblokirnya tidak ada atau tidak bisa dipastikan.",
       "action": "Pastikan token Cloudflare diizinkan mengelola aturan firewall, lalu baca log pekerjaannya."
+    },
+    "lost_rule": {
+      "title": "Ada aturan pemblokir yang tertinggal di Cloudflare",
+      "why": "Tidak ada lagi token yang bisa membaca domain ini, sehingga plugin tidak bisa memperbarui aturan itu ataupun menghapusnya. Aturan itu mungkin terus memblokir alamat yang sejak itu sudah dibebaskan BunkerWeb.",
+      "action": "Beri lagi sebuah token Cloudflare akses ke domain ini: plugin akan memperbarui aturan itu, atau menghapusnya. Jika tidak bisa, hapus sendiri aturan itu di Cloudflare."
     },
     "full": {
       "title": "Cloudflare tidak memverifikasi sertifikat server Anda",
@@ -284,9 +294,10 @@
       "noted": "Kunjungan terbaru yang seharusnya ditolak: {{number}}. Lihat dulu asalnya, di kunjungan mencurigakan di bawah.",
       "unwatched": "Kunjungan yang datang tanpa sertifikat ini akan ditolak. Untuk mengetahui yang mana lebih dulu, pilih “Pantau” selama beberapa hari.",
       "detect": "BunkerWeb dalam mode deteksi untuk layanan ini: kunjungan tanpa sertifikat ini hanya akan dicatat.",
-      "plain": "Cloudflare tidak mengenkripsi koneksinya ke BunkerWeb untuk {{names}}, sehingga tidak bisa menunjukkan sertifikatnya: semua pengunjung akan ditolak.",
-      "unpresented": "Cloudflare tidak menunjukkan sertifikat ini untuk {{names}}: semua pengunjung akan ditolak. Aktifkan dulu Authenticated Origin Pulls di Cloudflare.",
-      "unsure": "Halaman ini tidak bisa memastikan bahwa Cloudflare menunjukkan sertifikat ini. Jika tidak, semua pengunjung akan ditolak."
+      "plain": "Semua pengunjung {{names}} akan ditolak: di sana Cloudflare tidak mengenkripsi koneksinya ke BunkerWeb, sehingga tidak bisa menunjukkan sertifikatnya.",
+      "unpresented": "Semua pengunjung {{names}} akan ditolak: di sana Cloudflare tidak menunjukkan sertifikat ini. Aktifkan dulu Authenticated Origin Pulls di Cloudflare.",
+      "unsure": "Halaman ini tidak bisa memastikan bahwa Cloudflare menunjukkan sertifikat ini untuk setiap nama di layanan ini. Untuk nama yang tidak, semua pengunjung akan ditolak.",
+      "unseen": "Halaman ini belum bisa mengetahui siapa yang akan ditolak. Tetap gunakan “Pantau” selama beberapa hari, dengan semua instans berjalan dan metrik layanan ini aktif."
     }
   },
   "ssl": {
@@ -295,6 +306,7 @@
     "verified": "Terenkripsi dan terverifikasi",
     "encrypted": "Terenkripsi, tidak diverifikasi",
     "plain": "Tidak terenkripsi",
+    "refused": "Ditolak Cloudflare",
     "mode": "Mode yang dipilih di Cloudflare: {{mode}}"
   },
   "certificate": {
@@ -302,6 +314,7 @@
     "help": "Sertifikat yang ditunjukkan server Anda kepada Cloudflare. Plugin membuat dan memperbaruinya.",
     "valid": "Berlaku sampai {{date}}",
     "expired": "Kedaluwarsa pada {{date}}",
+    "other": "BunkerWeb lebih dulu memakai sertifikat lain, karena pengaturan {{setting}}. Sertifikat dari plugin hanya akan dipakai jika sertifikat itu tidak ada.",
     "unmanaged": "Tidak dikelola plugin",
     "pending": "Belum dibuat",
     "missing": "Tidak ada",
@@ -333,9 +346,17 @@
     },
     "effect": {
       "no": "Cloudflare akan meloloskan alamat terlarang. BunkerWeb tetap memblokirnya.",
-      "yes": "Plugin akan menambahkan aturan firewall ke domain Anda di Cloudflare. Paket gratis mengizinkan lima aturan.",
-      "setup": "Tidak ada yang diblokir di Cloudflare sampai BunkerWeb mengirim larangannya ke sana. Setelah disimpan, halaman ini akan mendaftar pengaturan yang harus diisi."
+      "yes": "Plugin akan mengirim larangan BunkerWeb ke akun Cloudflare Anda, dalam sebuah daftar alamat, dan menambahkan aturan firewall ke domain Anda. Larangan dari semua layanan Anda ikut berlaku, meskipun layanan ini dalam mode deteksi atau alamatnya ada di daftar putihnya. Paket gratis mengizinkan satu daftar per akun dan lima aturan per domain.",
+      "setup": "Tidak ada yang diblokir di Cloudflare sampai BunkerWeb mengirim larangannya ke sana. Setelah disimpan, halaman ini akan mendaftar pengaturan yang harus diisi. Sejak saat itu, larangan dari semua layanan Anda ikut berlaku, meskipun layanan ini dalam mode deteksi atau alamatnya ada di daftar putihnya."
     }
+  },
+  "token": {
+    "label": "Token Cloudflare",
+    "help": "Kunci yang memungkinkan plugin bertindak di Cloudflare. Satu token dapat mencakup beberapa domain, bahkan di beberapa akun Cloudflare.",
+    "saved": "Token sudah disimpan. Token tidak pernah ditampilkan: ketik yang lain untuk menggantinya.",
+    "none": "Belum ada token.",
+    "permissions": "Berikan hanya izin untuk fitur yang Anda gunakan. Untuk sertifikat: Zone:Read, SSL and Certificates:Edit. Untuk alamat yang diblokir: Zone:Read, Zone WAF:Edit, Account Filter Lists:Edit.",
+    "create": "Buat token di Cloudflare"
   },
   "visits": {
     "heading": "Kunjungan mencurigakan",
@@ -363,6 +384,7 @@
     "listed": "BunkerWeb melarang alamat ini dan mengirimnya ke Cloudflare, yang belum memblokirnya untuk layanan mana pun. Untuk itu, buka sebuah layanan dan jawab “Ya” pada “Alamat terlarang diblokir di Cloudflare”.",
     "none": "Tidak ada alamat yang dilarang saat ini.",
     "updating": "Cloudflare sedang menerapkan perubahan. Daftar akan muncul lagi dalam satu menit.",
+    "known": "BunkerWeb tidak bisa mengirim larangan terbarunya ke Cloudflare. Ini daftar terakhir yang diketahui, dari {{date}}: yang diblokir Cloudflare bisa berbeda.",
     "last": "Pembaruan terakhir yang berhasil:",
     "manage": "Lihat atau cabut larangan di BunkerWeb"
   },
@@ -373,7 +395,7 @@
       "zone": "Milik domain saya"
     },
     "effect": {
-      "global": "Pelanggan Cloudflare lain bisa menyamar sebagai Anda. Setelah itu, matikan Authenticated Origin Pulls untuk tingkat domain (Zone-level) di Cloudflare: begitu sertifikatnya kedaluwarsa, semua pengunjung akan ditolak.",
+      "global": "Pelanggan Cloudflare lain bisa menyamar sebagai Anda. Di Cloudflare, pastikan dulu Authenticated Origin Pulls aktif pada tingkat Global, atau pilih “Pantau” di sini: jika tidak, semua pengunjung bisa ditolak. Setelah itu, matikan pada tingkat domain (Zone-level), sebelum sertifikatnya kedaluwarsa.",
       "zone": "Plugin akan membuat sertifikat untuk domain Anda di Cloudflare, lalu tidak menerima yang lain. Token Cloudflare memerlukan izin Zone:Read dan SSL and Certificates:Edit.",
       "no_token": "Plugin memerlukan token Cloudflare untuk membuat sertifikat ini. Sampai saat itu, plugin menerima milik semua pelanggan Cloudflare."
     }

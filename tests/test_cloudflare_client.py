@@ -42,6 +42,8 @@ def api(monkeypatch):
         ("www.example.com www.example.org", {"z1": ["www.example.com"], "z3": ["www.example.org"]}),
         ("www.example.com intranet.lan", {"z1": ["www.example.com"]}),
         ("www.xn--socit-esab.fr", {"z4": ["www.xn--socit-esab.fr"]}),
+        ("www.société.fr www.xn--socit-esab.fr", {"z4": ["www.xn--socit-esab.fr"]}),
+        ("café.example.com", {"z1": ["xn--caf-dma.example.com"]}),
     ),
 )
 def test_a_name_belongs_to_the_longest_matching_zone(api, names, expected):
@@ -52,6 +54,13 @@ def test_a_name_belongs_to_the_longest_matching_zone(api, names, expected):
 def test_a_name_that_only_looks_like_a_zone_is_refused(api, names):
     with pytest.raises(ValueError):
         api.zones(names)
+
+
+def test_idna_never_turns_a_different_name_into_a_visible_zone(api):
+    api.client.zones.list.return_value = [SimpleNamespace(id="one", name="fass.de"), SimpleNamespace(id="two", name="faß.de")]
+    assert api.zones("www.faß.de") == {"two": ["www.xn--fa-hia.de"]}
+    with pytest.raises(ValueError, match="Punycode"):
+        api.zones("www.fa\u200dss.de")
 
 
 def test_the_configured_zone_is_preferred_but_never_imposed(api):

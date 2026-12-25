@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import sys
 import time
 from contextlib import contextmanager
@@ -201,6 +202,36 @@ def test_long_name_file_token_and_full_san(job):
     assert csr.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName) == [domain]
 
 
+@pytest.mark.parametrize(
+    "aliases, problem, remedy",
+    [
+        (" ".join(f"h{n}.example.com" for n in range(200)), "201", "200"),
+        ("192.0.2.1", "192.0.2.1", "separate"),
+        ("2001:db8::1", "2001:db8::1", "separate"),
+        ("bad\u200dname.example.com", "name.example.com", "Punycode"),
+    ],
+)
+def test_invalid_origin_names_keep_the_previous_pair_and_explain_how_to_fix_it(job, caplog, aliases, problem, remedy):
+    before = seed(job)
+    assert job.run(SERVER_NAME=f"{SERVICE} {aliases}") == 2
+    assert snapshot(job.service) == before
+    assert problem in caplog.text and remedy in caplog.text and "SERVER_NAME" in caplog.text
+    job.certs.create.assert_not_called()
+    job.certs.delete.assert_not_called()
+
+
+def test_origin_accepts_two_hundred_distinct_names_including_idns_on_stream(job):
+    aliases = [f"h{n}.example.com" for n in range(198)]
+    names = " ".join([SERVICE, "café.example.com", "xn--caf-dma.example.com", *aliases])
+    assert job.run(SERVER_TYPE="stream", SERVER_NAME=names) == 1
+    expected = [SERVICE, "xn--caf-dma.example.com", *aliases]
+    assert job.certs.create.call_args.kwargs["hostnames"] == expected
+    csr = x509.load_pem_x509_csr((job.service / "csr.pem").read_bytes())
+    assert csr.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName) == expected
+    assert job.run(SERVER_TYPE="stream", SERVER_NAME=names) == 0
+    job.certs.create.assert_called_once()
+
+
 def test_mismatched_local_key_is_replaced(job):
     seed(job)
     key = ec.generate_private_key(ec.SECP256R1())
@@ -371,6 +402,14 @@ def test_an_unreachable_api_is_not_awaited_again_after_a_revocation(job):
     assert job.run(CLOUDFLARE_ORIGIN_CERT_TYPE="ecdsa") == 2
     job.certs.get.assert_not_called()
     assert snapshot(job.service) == before
+
+
+def test_origin_rate_limit_skips_only_the_services_using_that_token(job):
+    before = seed(job)
+    job.certs.get.side_effect = APIError(429, "busy")
+    assert job.run(MULTISITE="yes", SERVER_NAME=f"{SERVICE} next.example.com other.example.org", **{"other.example.org_CLOUDFLARE_API_TOKEN": "other"}) == 3
+    assert snapshot(job.service) == before
+    assert [call.kwargs["hostnames"] for call in job.certs.create.call_args_list] == [["other.example.org"]]
 
 
 def test_no_job_runs_beside_the_others():
@@ -549,14 +588,15 @@ def test_only_a_ban_that_changes_is_stored_again(edge, job, monkeypatch):
 
 def test_an_already_synced_list_is_stored_once_and_is_unknown_during_pending_operations(edge, job):
     settings = {"CLOUDFLARE_BAN_LIST_NAME": "my_bans"}
-    edge.lists.list.return_value[0].name = "my_bans"
+    edge.lists.list.return_value[0] = SimpleNamespace(kind="ip", name="my_bans", id="list", description="Bans of BunkerWeb")
     for _ in range(2):
         assert edge.run([], **settings) == 0
     assert job.events == [("write", "edge_bans.json")]
-    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "bans": {}}
+    verified = {"account": {"list": "my_bans", "id": "list"}}
+    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "bans": {}, "accounts": verified}
     edge.poll.return_value.status = "running"
     assert edge.run([b"bans_ip_1.1.1.1"], **settings) == 0
-    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "bans": None}
+    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "bans": None, "accounts": verified}
     edge.poll.return_value.status = "completed"
     assert edge.run([b"bans_ip_1.1.1.1"], ["1.1.1.1"], **settings) == 0
     assert stored_bans(job) == ("my_bans", ["1.1.1.1"])
@@ -661,3 +701,239 @@ def test_no_more_bans_than_a_list_holds_and_no_retry_before_the_next_minute(job,
     assert len(edge.items.create.call_args.kwargs["body"]) == 10000
     assert "10001" in caplog.text
     assert job.factory.call_args.kwargs["max_retries"] == 0
+
+
+class Accounts:
+    """What Cloudflare holds in several accounts: the zones that each token reads, and the accounts whose lists it may edit."""
+
+    def __init__(self, job):
+        self.job = job
+        self.zones = {"example.com": "one", "example.net": "one", "example.org": "two"}
+        self.tokens = {"both": (("example.com", "example.net", "example.org"), ("one", "two"))}
+        self.lists = {"one": {}, "two": {}}
+        self.errors = {}
+        job.factory.side_effect = self.connect
+
+    def connect(self, api_token, **_):
+        readable, editable = self.tokens[api_token]
+
+        def lists(account_id):
+            if error := self.errors.get(account_id):
+                raise error
+            if account_id not in editable:
+                raise APIError(403, f"raw body {api_token}")
+            return self.lists[account_id]
+
+        def create(*, account_id, kind, name, description):
+            lists(account_id)[name] = SimpleNamespace(id=name, kind=kind, name=name, description=description, ips=[])
+            return SimpleNamespace(id=name)
+
+        def add(*, account_id, list_id, body):
+            lists(account_id)[list_id].ips += [item["ip"] for item in body]
+            return SimpleNamespace(operation_id="operation")
+
+        def remove(*, account_id, list_id, items):
+            held = lists(account_id)[list_id]
+            held.ips = [ip for ip in held.ips if {"id": ip} not in items]
+            return SimpleNamespace(operation_id="operation")
+
+        items = SimpleNamespace(
+            list=lambda *, account_id, list_id, per_page: [SimpleNamespace(id=ip, ip=ip) for ip in lists(account_id)[list_id].ips], create=add, delete=remove
+        )
+        zones = [SimpleNamespace(id=f"id-{name}", name=name, account=SimpleNamespace(id=self.zones[name])) for name in readable]
+        operations = SimpleNamespace(get=lambda **_: SimpleNamespace(status="completed"))
+        api = SimpleNamespace(list=lambda *, account_id: list(lists(account_id).values()), create=create, items=items, bulk_operations=operations)
+        return SimpleNamespace(zones=SimpleNamespace(list=lambda **_: zones), rules=SimpleNamespace(lists=api))
+
+    def run(self, *banned, **settings):
+        keys = [f"bans_ip_{ip}".encode() for ip in banned]
+        self.job.redis.return_value.scan_iter.side_effect = lambda pattern: [key for key in keys if fnmatch(key.decode(), pattern)]
+        self.job.redis.return_value.pipeline.return_value.execute.return_value = [b"bad behavior", -1] * len(keys)
+        wanted = {"MULTISITE": "yes", "SERVER_NAME": "a.example.com", "CLOUDFLARE_API_TOKEN": "both", "CLOUDFLARE_EDGE_BAN_RULE": "yes"}
+        return self.job.run(EDGE, **{"USE_CLOUDFLARE_EDGE_BAN_SYNC": "yes", "USE_REDIS": "yes", **wanted, **settings})
+
+    def held(self):
+        return {account: {name: held.ips for name, held in lists.items()} for account, lists in self.lists.items() if lists}
+
+
+@pytest.fixture
+def accounts(job):
+    return Accounts(job)
+
+
+SYNCED = {"bunkerweb_bans": ["1.1.1.1"]}
+
+
+def test_the_domains_of_one_service_may_be_in_several_accounts(accounts, job):
+    names = " ".join([f"{host}.{zone}" for zone in accounts.zones for host in range(30)] + ["www.unknown.dev"])
+    assert accounts.run("1.1.1.1", **{"SERVER_NAME": "0.example.com", "0.example.com_SERVER_NAME": names}) == 0
+    assert accounts.held() == {"one": SYNCED, "two": SYNCED}
+    assert "BunkerWeb" in accounts.lists["two"]["bunkerweb_bans"].description
+    assert stored_bans(job) == ("bunkerweb_bans", ["1.1.1.1"])
+    assert accounts.run(**{"SERVER_NAME": "0.example.com", "0.example.com_SERVER_NAME": names}) == 0
+    assert accounts.held() == {account: {"bunkerweb_bans": []} for account in ("one", "two")}
+
+
+def test_each_service_may_have_its_own_token(accounts):
+    accounts.tokens = {"zone-one": (("example.com",), ()), "lists-one": ((), ("one",)), "all-two": (("example.org",), ("two",))}
+    settings = {
+        "SERVER_NAME": "a.example.com a.example.org b.example.org",
+        "a.example.com_CLOUDFLARE_API_TOKEN": "zone-one",
+        "a.example.com_CLOUDFLARE_EDGE_BAN_API_TOKEN": "lists-one",
+        # As in the scheduler, a service without its own value has the global one: here, it belongs to the other account.
+        "a.example.org_CLOUDFLARE_EDGE_BAN_API_TOKEN": "lists-one",
+        "a.example.org_CLOUDFLARE_API_TOKEN": "all-two",
+        "b.example.org_CLOUDFLARE_EDGE_BAN_RULE": "no",
+    }
+    assert accounts.run("1.1.1.1", **settings) == 0
+    assert accounts.held() == {"one": SYNCED, "two": SYNCED}
+
+
+@pytest.mark.parametrize("error", (APIError(403, "raw body both"), APIError(400, "raw", "quota reached for both")), ids=("denied", "quota"))
+def test_an_account_that_fails_does_not_hold_the_others_back(accounts, job, caplog, error):
+    accounts.errors["one"] = error
+    assert accounts.run("1.1.1.1", SERVER_NAME="a.example.com a.example.org") == 2
+    assert accounts.held() == {"two": SYNCED}
+    assert "account one" in caplog.text and "both" not in caplog.text and "raw" not in caplog.text
+    # No complete sync yet, but the rule in the second account can already use its list.
+    assert json.loads(job.cache.get_cache("edge_bans.json")) == {
+        "list": "bunkerweb_bans",
+        "bans": None,
+        "accounts": {"two": {"list": "bunkerweb_bans", "id": "bunkerweb_bans"}},
+    }
+
+
+def test_a_timeout_keeps_the_last_bans_and_the_accounts_verified_before_it(accounts, job):
+    assert accounts.run("1.1.1.1", SERVER_NAME="a.example.org") == 0
+    before = json.loads(job.cache.get_cache("edge_bans.json"))
+    accounts.errors["two"] = APIConnectionError()
+    assert accounts.run("8.8.8.8", SERVER_NAME="a.example.com a.example.org") == 2
+    assert accounts.held() == {"one": {"bunkerweb_bans": ["8.8.8.8"]}, "two": SYNCED}
+    after = json.loads(job.cache.get_cache("edge_bans.json"))
+    assert after["bans"] == before["bans"]
+    assert after["accounts"] == {"one": before["accounts"]["two"], "two": before["accounts"]["two"]}
+
+
+def test_a_failed_restore_cannot_replace_the_last_sync(accounts, job):
+    assert accounts.run("1.1.1.1") == 0
+    before = job.cache.get_cache("edge_bans.json")
+    job.cache.restore_ok = False
+    assert accounts.run("8.8.8.8") == 2
+    assert accounts.held() == {"one": SYNCED}
+    assert job.cache.get_cache("edge_bans.json") == before
+
+
+@pytest.mark.parametrize("reason", ("foreign", "gone", "missing items", "replaced"))
+def test_a_list_no_longer_ours_loses_its_verification_even_when_sync_fails(edge, job, reason):
+    entry = SimpleNamespace(kind="ip", name="mine", id="list", description="BunkerWeb")
+    edge.lists.list.return_value = [entry]
+    assert edge.run([b"bans_ip_1.1.1.1"], CLOUDFLARE_BAN_LIST_NAME="mine") == 0
+    if reason == "foreign":
+        entry.description = "Offices"
+    elif reason == "gone":
+        edge.lists.list.return_value = []
+        edge.lists.create.side_effect = APIError(403, "read only")
+    elif reason == "missing items":
+        edge.items.list.side_effect = APIError(404, "list disappeared")
+    else:
+        entry.id = "replacement"
+        edge.items.list.side_effect = APIError(403, "no access")
+    assert edge.run([b"bans_ip_8.8.8.8"], CLOUDFLARE_BAN_LIST_NAME="mine") == 2
+    assert stored_bans(job) == ("mine", ["1.1.1.1"])
+    assert json.loads(job.cache.get_cache("edge_bans.json"))["accounts"] == {}
+
+
+@pytest.mark.parametrize("off", ("CLOUDFLARE_EDGE_BAN_RULE", "USE_CLOUDFLARE_EDGE_BAN_SYNC", "USE_REDIS"))
+def test_reactivation_needs_a_new_verification(accounts, job, off, monkeypatch):
+    assert accounts.run("1.1.1.1") == 0
+    # The scheduler puts the cache back on disk when it starts.
+    isfile, cached = os.path.isfile, job.cache.job_path / "edge_bans.json"
+    monkeypatch.setattr("os.path.isfile", lambda path: isfile(cached if str(path).endswith(cached.name) else path))
+    assert accounts.run(**{off: "no"}) == 0
+    accounts.errors["one"] = APIError(403, "read only")
+    assert accounts.run() == 2
+    assert json.loads(job.cache.get_cache("edge_bans.json"))["accounts"] == {}
+
+
+def test_a_sync_that_was_never_turned_on_does_not_open_the_database(job, monkeypatch):
+    monkeypatch.setitem(sys.modules, "jobs", SimpleNamespace(Job=Mock(side_effect=AssertionError("opened"))))
+    assert job.run(EDGE) == 0
+
+
+@pytest.mark.parametrize("pending, proven", (("remove", False), ("add", True)))
+def test_a_list_is_proven_once_it_only_holds_bans(edge, job, pending, proven):
+    edge.poll.side_effect = lambda operation_id, **_: SimpleNamespace(status="running" if operation_id == pending else "completed")
+    assert edge.run([b"bans_ip_1.1.1.1"], ["8.8.8.8"]) == 0
+    assert bool(json.loads(job.cache.get_cache("edge_bans.json"))["accounts"]) is proven
+
+
+@pytest.mark.parametrize("code", (401, 403))
+@pytest.mark.parametrize("operation", ("list", "add", "remove"))
+def test_a_token_that_can_read_but_not_write_is_skipped(accounts, job, operation, code):
+    if operation != "list":
+        assert accounts.run("8.8.8.8") == 0
+    reader = accounts.connect("both")
+    lists = reader.rules.lists
+    denied = Mock(side_effect=APIError(code, "read only"))
+    if operation == "list":
+        lists.create = denied
+    elif operation == "add":
+        lists.items.create = denied
+    else:
+        lists.items.delete = denied
+    job.factory.side_effect = lambda *, api_token, **_: reader if api_token == "read" else accounts.connect(api_token)
+    assert accounts.run("1.1.1.1", CLOUDFLARE_EDGE_BAN_API_TOKEN="read") == 0
+    denied.assert_called_once()
+    assert accounts.held() == {"one": SYNCED}
+    assert stored_bans(job) == ("bunkerweb_bans", ["1.1.1.1"])
+
+
+def test_a_lost_write_response_does_not_trigger_a_second_write(accounts, job):
+    first = accounts.connect("both")
+    first.rules.lists.create = Mock(side_effect=APIConnectionError())
+    job.factory.side_effect = lambda *, api_token, **_: first if api_token == "first" else accounts.connect(api_token)
+    assert accounts.run("1.1.1.1", CLOUDFLARE_EDGE_BAN_API_TOKEN="first") == 2
+    first.rules.lists.create.assert_called_once()
+    assert accounts.held() == {}
+
+
+def test_an_unreachable_api_ends_the_run(accounts):
+    accounts.errors["one"] = APIConnectionError()
+    assert accounts.run("1.1.1.1", SERVER_NAME="a.example.com a.example.org") == 2
+    assert accounts.held() == {}
+
+
+@pytest.mark.parametrize("description", ("", None, "Offices"))
+def test_a_list_of_the_user_is_never_touched(accounts, caplog, description):
+    accounts.lists["one"]["allowed_office"] = SimpleNamespace(id="allowed_office", kind="ip", name="allowed_office", description=description, ips=["8.8.8.8"])
+    assert accounts.run("1.1.1.1", CLOUDFLARE_BAN_LIST_NAME="allowed_office") == 2
+    assert accounts.held() == {"one": {"allowed_office": ["8.8.8.8"]}}
+    assert "was not created by this plugin" in caplog.text
+
+
+def test_a_list_that_the_plugin_created_under_another_name_is_kept_in_sync(accounts):
+    for banned in ("1.1.1.1", "8.8.8.8"):
+        assert accounts.run(banned, CLOUDFLARE_BAN_LIST_NAME="mine") == 0
+        assert accounts.held() == {"one": {"mine": [banned]}}
+
+
+def test_without_any_account_nothing_is_sent(accounts, job, caplog):
+    assert accounts.run("1.1.1.1", CLOUDFLARE_EDGE_BAN_RULE="no") == 0
+    assert accounts.held() == {}
+    assert stored_bans(job)[0] == "bunkerweb_bans" and not stored_bans(job)[1]
+    assert "CLOUDFLARE_EDGE_BAN_RULE" in caplog.text
+
+
+def test_the_account_of_the_settings_is_still_synced(accounts):
+    assert accounts.run("1.1.1.1", CLOUDFLARE_EDGE_BAN_RULE="no", CLOUDFLARE_ACCOUNT_ID="two") == 0
+    assert accounts.held() == {"two": SYNCED}
+
+
+def test_stream_services_do_not_request_a_list_but_the_explicit_account_still_does(accounts):
+    assert accounts.run("1.1.1.1", SERVER_TYPE="stream") == 0
+    assert accounts.held() == {}
+    settings = {"SERVER_NAME": "a.example.com a.example.org", "a.example.com_SERVER_TYPE": "stream"}
+    assert accounts.run("1.1.1.1", **settings) == 0
+    assert accounts.held() == {"two": SYNCED}
+    assert accounts.run("1.1.1.1", SERVER_TYPE="stream", CLOUDFLARE_ACCOUNT_ID="one") == 0
+    assert accounts.held() == {"one": SYNCED, "two": SYNCED}

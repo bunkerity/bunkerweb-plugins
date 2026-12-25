@@ -120,9 +120,12 @@ function cloudflare:set()
 end
 
 function cloudflare:init()
-	-- Check if init is needed
-	if not self:is_needed() then
+	if self.is_loading then
 		return self:ret(true, "init not needed")
+	end
+	if not self:is_needed() then
+		-- An explicit opt-out must clear the backup even on the last service.
+		return self:load_certificates()
 	end
 	-- Read the ranges cached by cf-trusted-ips-download.py or, until it has cached any, the ones
 	-- shipped with the plugin. "additional" comes from the CLOUDFLARE_ADDITIONAL_TRUSTED_FROM
@@ -161,9 +164,11 @@ function cloudflare:init()
 		self.logger:log(ERR, "can't read Cloudflare AOP zones : " .. err)
 	end
 
-	-- Load the origin certificates written by cf-manage-origin-certs.py
-	local multisite
-	multisite, err = get_variable("MULTISITE", false)
+	return self:load_certificates()
+end
+
+function cloudflare:load_certificates()
+	local multisite, err = get_variable("MULTISITE", false)
 	if not multisite then
 		return self:ret(false, "can't get MULTISITE variable : " .. err)
 	end
@@ -175,15 +180,12 @@ function cloudflare:init()
 	local ret_ok, ret_err = true, "success"
 	for scope, service in pairs(vars) do
 		-- Without multisite the only service is described by the global scope
-		if
-			(scope == "global") == (multisite ~= "yes")
-			and service["USE_CLOUDFLARE"] == "yes"
-			and service["CLOUDFLARE_MANAGE_ORIGIN_CERTS"] == "yes"
-		then
+		if (scope == "global") == (multisite ~= "yes") and service["SERVER_NAME"] ~= "" then
 			local server_name = scope == "global" and service["SERVER_NAME"]:match("%S+") or scope
-			ok, err = self:load_certificate(server_name, service["SERVER_NAME"])
+			local enabled = service["USE_CLOUDFLARE"] == "yes" and service["CLOUDFLARE_MANAGE_ORIGIN_CERTS"] == "yes"
+			local ok, load_err = self:load_certificate(server_name, enabled and service["SERVER_NAME"])
 			if not ok then
-				self.logger:log(ERR, "error while loading the certificate of " .. server_name .. " : " .. err)
+				self.logger:log(ERR, "error while loading the certificate of " .. server_name .. " : " .. load_err)
 				ret_ok, ret_err = false, "error loading certificates"
 			end
 		end
@@ -216,7 +218,7 @@ end
 -- Read files that a job cached or, when one can't be read, what was last read of them. A scheduler that
 -- starts without its disk, as with BunkerWeb's Kubernetes manifests, sends an empty cache first and the
 -- files again only once its jobs are done. Returns nil, without an error, when there was never any.
-function cloudflare:read_cached(files)
+function cloudflare:read_cached(files, server_names)
 	-- On each reload, BunkerWeb clears the keys that start with "plugin".
 	local key = "cloudflare_last_" .. files[1]
 	local ok, data = read_files(files)
@@ -232,6 +234,12 @@ function cloudflare:read_cached(files)
 		end
 		return nil, errno ~= ENOENT and data or nil
 	end
+	if server_names then
+		data[3] = {}
+		for name in server_names:gmatch("%S+") do
+			data[3][name:lower()] = true
+		end
+	end
 	local err
 	ok, err = self.internalstore:set(key, cjson.encode(data))
 	if not ok then
@@ -244,7 +252,11 @@ end
 -- uses the filtering never gets one, although managing the certificates is the default.
 function cloudflare:load_certificate(service, server_names)
 	local cache_dir = "/var/cache/bunkerweb/cloudflare/" .. service
-	local data, err = self:read_cached({ cache_dir .. "/origin_cert.pem", cache_dir .. "/private.key" })
+	local cert = cache_dir .. "/origin_cert.pem"
+	if not server_names then
+		return self.internalstore:delete("cloudflare_last_" .. cert)
+	end
+	local data, err = self:read_cached({ cert, cache_dir .. "/private.key" }, server_names)
 	if err then
 		return false, "error while reading files : " .. err
 	elseif not data then
@@ -268,10 +280,12 @@ function cloudflare:load_data(data, server_name)
 	-- Cache parsed cert/key in the internalstore (worker-local, like the letsencrypt
 	-- core plugin) so private keys never reach the API-exposed datastore.
 	for key in server_name:gmatch("%S+") do
-		local ok
-		ok, err = self.internalstore:set(cert_key(key), { cert_chain, priv_key }, nil, true)
-		if not ok then
-			return false, "error while setting data into internalstore : " .. err
+		if not data[3] or data[3][key:lower()] then
+			local ok
+			ok, err = self.internalstore:set(cert_key(key), { cert_chain, priv_key }, nil, true)
+			if not ok then
+				return false, "error while setting data into internalstore : " .. err
+			end
 		end
 	end
 	return true

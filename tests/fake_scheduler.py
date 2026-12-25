@@ -101,7 +101,7 @@ def job(tmp_path, monkeypatch, caplog):
     events = []
     cache = FakeJob(tmp_path, events)
     client, redis = Mock(), Mock()
-    client.zones.list.return_value = [SimpleNamespace(id="zone", name="example.com")]
+    client.zones.list.return_value = [SimpleNamespace(id="zone", name="example.com", account=SimpleNamespace(id="account"))]
     factory = Mock(return_value=client)
     monkeypatch.setitem(sys.modules, "logger", SimpleNamespace(setup_logger=lambda name, *_: logging.getLogger(name)))
     monkeypatch.setitem(sys.modules, "jobs", SimpleNamespace(Job=lambda *_: cache))

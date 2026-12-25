@@ -98,7 +98,7 @@ service.controls[kind] %} {% set locked = field.locked or not editable %}
 {% endmacro %} {% macro line(service) %}
 <details
   class="cloudflare-entry cloudflare-line py-3"
-  data-text="{{ service.name }} {{ service.zones|join(' ') }}"
+  data-text="{{ service.names|join(' ') }} {{ service.zones|join(' ') }}"
   data-state="{{ service.state }}"
   data-service="{{ service.name }}"
 >
@@ -165,7 +165,44 @@ service.controls[kind] %} {% set locked = field.locked or not editable %}
         >{% endif %} {% endif %}
       </div>
     </div>
-    {% endfor %} {% if editable %}
+    {% endfor %} {% if service.token %}
+    <div class="row g-0 py-3 cloudflare-entry">
+      <div class="col-lg-5 pe-lg-4 mb-2 mb-lg-0">
+        <label class="fw-semibold" for="cloudflare-{{ service.id }}-token"
+          >{{ tr("token.label") }}</label
+        ><br />
+        <small>{{ tr("token.help") }}</small>
+      </div>
+      <div class="col-lg-7">
+        {% if editable %} {% set locked = "disabled" if service.token.key ==
+        "save.locked" else "" %}
+        <input
+          class="form-control"
+          type="password"
+          name="token"
+          id="cloudflare-{{ service.id }}-token"
+          aria-describedby="cloudflare-{{ service.id }}-token-note"
+          autocomplete="new-password"
+          spellcheck="false"
+          pattern="[\w.\-]{20,500}"
+          {{
+          locked
+          }}
+        />
+        {% endif %}
+        <div class="small mt-2" id="cloudflare-{{ service.id }}-token-note">
+          {{ say(service.token) }} {{ tr("token.permissions") }}
+        </div>
+        <a
+          class="small"
+          href="https://dash.cloudflare.com/profile/api-tokens"
+          target="_blank"
+          rel="noopener noreferrer"
+          >{{ tr("token.create") }}</a
+        >
+      </div>
+    </div>
+    {% endif %} {% if editable %}
     <div class="cloudflare-foot card shadow-none rounded-0">
       <div class="cloudflare-bar py-3 cloudflare-entry" hidden>
         <div class="form-check mb-3" data-confirm hidden>
@@ -372,8 +409,8 @@ service.controls[kind] %} {% set locked = field.locked or not editable %}
               >{% endif %}
             </p>
             {% if entry.exact.keys()|reject("equalto", "where")|list %}{{
-            exact(entry.exact, entry.key in ("refused", "rule_setup")) }}{%
-            endif %}
+            exact(entry.exact, entry.key in ("refused", "self_signed",
+            "rule_setup")) }}{% endif %}
           </div>
         </div>
       </li>
@@ -481,7 +518,7 @@ service.controls[kind] %} {% set locked = field.locked or not editable %}
     {% endif %} {% for visit in data.list_visits %}
     <details
       class="cloudflare-entry cloudflare-line py-3"
-      data-text="{{ visit.service if visit.service is string }} {{ visit.zones|join(' ') }} {{ visit.addresses|map(attribute='ip')|join(' ') }}"
+      data-text="{{ visit.names|join(' ') }} {{ visit.zones|join(' ') }} {{ visit.addresses|map(attribute='ip')|join(' ') }}"
       data-state="{{ visit.state }}"
     >
       <summary>
@@ -547,7 +584,7 @@ service.controls[kind] %} {% set locked = field.locked or not editable %}
       {{ tr("bans.heading") }}
     </h5>
     {% if bans.note %}
-    <p>{{ tr(bans.note) }}</p>
+    <p>{{ say(bans.note) if bans.note is mapping else tr(bans.note) }}</p>
     {% elif bans.services %}
     <p class="mb-1">{{ tr("bans.blocked") }}</p>
     {{ subjects(bans.services) }} {% else %}
@@ -695,8 +732,14 @@ service.controls[kind] %} {% set locked = field.locked or not editable %}
         effect.hidden = !changed.some(
           (input) => effect.dataset.effect === `${input.name}-${input.value}`,
         );
-      form.querySelector(".cloudflare-bar").hidden = !changed.length;
-      const risky = changed.some((input) => "risk" in input.dataset);
+      form.querySelector(".cloudflare-bar").hidden =
+        !changed.length && !form.elements.token?.value;
+      // Without the certificate of the domain, the shared one only has to be there where one is required.
+      const risky = changed.some(
+        (input) =>
+          "risk" in input.dataset &&
+          (input.name !== "scope" || form.elements.pulls.value === "enforce"),
+      );
       form.querySelector("[data-confirm]").hidden = !risky;
       form.elements.confirm.required = risky;
       if (!risky) form.elements.confirm.checked = false;
@@ -722,7 +765,11 @@ service.controls[kind] %} {% set locked = field.locked or not editable %}
       announce(form, "saving");
       let result = "failed";
       try {
-        result = await post({ service, choices });
+        result = await post({
+          service,
+          choices,
+          token: form.elements.token?.value ?? "",
+        });
       } catch {
         // The session may have ended, or the UI may be out of reach.
       }

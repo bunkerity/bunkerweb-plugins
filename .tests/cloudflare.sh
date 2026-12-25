@@ -192,7 +192,7 @@ reload_after() {
 	wait_for "the NGINX workers were never replaced" workers_replaced
 }
 empty_cache() {
-	reload_after "cp -a cloudflare /tmp/ && find cloudflare -type f ! -name aop_ca.pem -delete"
+	reload_after "cp -a cloudflare /tmp/ && find cloudflare -type f ! -name 'aop_ca*' -delete"
 }
 # The next delivery would not do it: BunkerWeb skips one that it has already applied.
 refill_cache() {
@@ -258,7 +258,7 @@ expect_edge() {
 owner_rule='example.com v1 managed_challenge ip.src in $bunkerweb_bans'
 # shellcheck disable=SC2016
 rules=("$owner_rule"
-	'example.com v1 block (ip.src in $bunkerweb_bans and lower(http.host) in {"aop.example.com" "tcp.example.com" "www.example.com"})'
+	'example.com v1 block (ip.src in $bunkerweb_bans and lower(http.host) in {"aop.example.com" "www.example.com"})'
 	'example.org v1 block (ip.src in $bunkerweb_bans and lower(http.host) in {"www.example.org"})')
 
 # One pass of the plugin's jobs that are due every <unit>: replay <unit> [options], see replay.py. It writes to
@@ -339,7 +339,7 @@ com_key=/var/tmp/bunkerweb/cloudflare/aop-zone-com.pem
 org_key=/var/tmp/bunkerweb/cloudflare/aop-zone-org.pem
 expect_uploads "the first pass uploads nothing: the instances get the certificates first" "" "$com_key $org_key"
 
-expect_edge "the rule is the last one of each zone, for the server names of BunkerWeb alone" "${rules[@]}"
+expect_edge "the rule is the last one of each zone, for the web services of BunkerWeb alone" "${rules[@]}"
 out="$(docker compose exec -T bw-scheduler bwcli ban 1.2.3.4 -exp 3600 2>&1)" || fail "bwcli ban failed: $out"
 replay minutes
 expect_edge "a ban reaches the list" "${rules[@]}" "bunkerweb_bans 1.2.3.4"
@@ -430,8 +430,8 @@ docker compose logs cf-api-mock 2>/dev/null | grep -F "GET /aop-ca.pem 503" >/de
 expect 403 "the untrusted client is denied" evil-client "$www"
 expect "ip=203.0.113.50 cf=203.0.113.50 jwt=" "a Cloudflare-range client gets in and the application sees the real visitor" cf-client "${visitor[@]}" "$www"
 expect 403 "enforce: HTTPS without a client certificate is denied" cf-client "$aop"
-docker compose exec -T bunkerweb grep -rqF "ssl_trusted_certificate /etc/bunkerweb/plugins/cloudflare/data/aop_ca.pem;" /etc/nginx || fail "the CA shipped with the plugin is not in the configuration"
-echo "✅ enforce: the CA shipped with the plugin is the one in use"
+! docker compose exec -T bunkerweb grep -rqE "^ssl_trusted_certificate .*/aop_ca.pem;" /etc/nginx || fail "a CA is in use although the one of CLOUDFLARE_AOP_CA_URL was never downloaded"
+echo "✅ enforce: no other CA replaces the one of CLOUDFLARE_AOP_CA_URL"
 
 # The certificate just issued has 10 days left, so each pass wants to replace it.
 expiry() {

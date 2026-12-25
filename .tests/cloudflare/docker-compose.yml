@@ -69,7 +69,6 @@ services:
       - www.example.org_CLOUDFLARE_AOP_SCOPE=${AOP_SCOPE:-global}
       - USE_REDIS=yes
       - REDIS_HOST=redis
-      - CLOUDFLARE_ACCOUNT_ID=account
       - USE_CLOUDFLARE_EDGE_BAN_SYNC=${EDGE_BAN_SYNC:-no}
       - CLOUDFLARE_EDGE_BAN_RULE=${EDGE_BAN_RULE:-no}
       # --- isolate the cloudflare verdict from other deny sources / SSL sources ---

@@ -238,7 +238,13 @@ class Handler(BaseHTTPRequestHandler):
             match url.path.strip("/").split("/"):
                 case ["zones"]:
                     # The SDK asks for the next page until it gets an empty one.
-                    result = [] if "page" in dict(parse_qsl(url.query)) else [{"id": i, "name": zone["name"], "status": "active"} for i, zone in _zones.items()]
+                    result = (
+                        []
+                        if "page" in dict(parse_qsl(url.query))
+                        else [
+                            {"id": i, "name": zone["name"], "status": "active", "account": {"id": "account", "name": "Example"}} for i, zone in _zones.items()
+                        ]
+                    )
                 case "zones", zone_id, *path if zone_id in _zones:
                     result = zone_api(_zones[zone_id], body, self.command, *path)
                 case "accounts", "account", "rules", "lists", *path:

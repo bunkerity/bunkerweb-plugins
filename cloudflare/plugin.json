@@ -176,7 +176,7 @@
     "CLOUDFLARE_AOP_CA_URL": {
       "context": "global",
       "default": "https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem",
-      "help": "URL of the authority that signs Cloudflare's client certificate (Authenticated Origin Pulls, advanced/testing).",
+      "help": "URL of the authority that signs Cloudflare's client certificate (Authenticated Origin Pulls, advanced/testing). For another authority than the default one, stay in log mode until it has been downloaded.",
       "id": "cloudflare-aop-ca-url",
       "label": "URL of Cloudflare's certificate authority",
       "regex": "^https?://.*$",
@@ -185,7 +185,7 @@
     "USE_CLOUDFLARE_EDGE_BAN_SYNC": {
       "context": "global",
       "default": "no",
-      "help": "Sync active BunkerWeb bans to a Cloudflare account IP List; requires Redis and an account-scoped token with Account Filter Lists:Edit.",
+      "help": "Sync active BunkerWeb bans to an IP List of each Cloudflare account that needs it; requires Redis and a token with Account Filter Lists:Edit.",
       "id": "use-cloudflare-edge-ban-sync",
       "label": "Send bans to Cloudflare",
       "regex": "^(yes|no)$",
@@ -194,7 +194,7 @@
     "CLOUDFLARE_ACCOUNT_ID": {
       "context": "global",
       "default": "",
-      "help": "Cloudflare Account ID owning the edge ban IP List.",
+      "help": "Cloudflare account that receives the bans in addition to those of the services with CLOUDFLARE_EDGE_BAN_RULE, which are found from their zones. Only needed for a WAF rule of your own.",
       "id": "cloudflare-account-id",
       "label": "Cloudflare Account ID",
       "regex": "^[a-zA-Z0-9]*$",
@@ -210,9 +210,9 @@
       "type": "text"
     },
     "CLOUDFLARE_EDGE_BAN_API_TOKEN": {
-      "context": "global",
+      "context": "multisite",
       "default": "",
-      "help": "Account-scoped API token (Account Filter Lists:Edit) for edge ban sync. Falls back to CLOUDFLARE_API_TOKEN if empty.",
+      "help": "API token with Account Filter Lists:Edit for edge ban sync, in the account that owns the zones of the service. CLOUDFLARE_API_TOKEN is used if empty or refused.",
       "id": "cloudflare-edge-ban-api-token",
       "label": "Edge ban API token",
       "regex": "^.*$",
@@ -221,7 +221,7 @@
     "CLOUDFLARE_EDGE_BAN_RULE": {
       "context": "multisite",
       "default": "no",
-      "help": "Create the WAF custom rule that blocks the synced bans for this service at Cloudflare's edge; requires USE_CLOUDFLARE_EDGE_BAN_SYNC and a token with Zone:Read and Zone WAF:Edit.",
+      "help": "Create the WAF custom rule that blocks the synced bans of all services for this web service at Cloudflare's edge, even in detect mode or for whitelisted addresses; requires USE_CLOUDFLARE_EDGE_BAN_SYNC and a token with Zone:Read and Zone WAF:Edit.",
       "id": "cloudflare-edge-ban-rule",
       "label": "Block banned addresses at Cloudflare",
       "regex": "^(yes|no)$",

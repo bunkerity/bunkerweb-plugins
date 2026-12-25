@@ -6,6 +6,7 @@ The template is rendered with Jinja, as the web UI does. Where Jinja is not inst
 """
 
 import importlib.util
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from json import dumps, loads
@@ -92,7 +93,11 @@ class Sources:
             "USE_TEMPLATE": "",
             "CLOUDFLARE_API_TOKEN": TOKEN,
             "USE_CLOUDFLARE_EDGE_BAN_SYNC": "yes",
-            "CLOUDFLARE_ACCOUNT_ID": "0123456789",
+            "USE_METRICS": "yes",
+            "USE_CUSTOM_SSL": "no",
+            "AUTO_LETS_ENCRYPT": "no",
+            "GENERATE_SELF_SIGNED_SSL": "no",
+            "PLUGINS_ORDER_SSL_CERTIFICATE": "customcert letsencrypt selfsigned",
         }
         self.services = {
             WWW: {
@@ -104,6 +109,9 @@ class Sources:
                 "CLOUDFLARE_EDGE_BAN_RULE": "yes",
             }
         }
+        # The other names of a service, and when it was created or last changed.
+        self.aliases = {}
+        self.changed = {WWW: NOW - timedelta(days=30)}
         self.caches = {
             STATUS: {
                 "zones": {ZONE: {"name": "example.com", "paused": False, "ssl": "strict", "tls_client_auth": "on", "aop": True}},
@@ -119,7 +127,7 @@ class Sources:
             ("cf-manage-origin-certs", "private.key", WWW): b"-----BEGIN PRIVATE KEY-----",
         }
         # Success of the last runs of each job, one per hour, most recent first, and for how long the scheduler has been stopped since.
-        self.runs = {job: [True, True] for job in PERIODS}
+        self.runs = {job: [True] * 10 for job in PERIODS}
         self.stopped = timedelta()
         self.instances = {"bunkerweb": "up"}
         self.ping = {"status": "success", "msg": "cloudflare is up (trusted ranges: 15 IPv4, 7 IPv6)"}
@@ -157,6 +165,7 @@ class Sources:
         config = {name: self._entry(name, own.get(name, settings[name])) for name in (*filtered_settings, "MULTISITE", "USE_TEMPLATE")}
         config["SERVER_NAME"] = self._entry("SERVER_NAME", " ".join(self.services))
         for service, own in self.services.items() if multisite else ():
+            config[f"{service}_SERVER_NAME"] = self._entry("SERVER_NAME", " ".join([service, *self.aliases.get(service, ())]), False)
             for name in filtered_settings:
                 config[f"{service}_{name}"] = self._entry(f"{service}_{name}", own[name], False) if name in own else config[name]
         return config
@@ -174,9 +183,25 @@ class Sources:
         assert method == "ui" and self.stored.items() <= config.items() | self.saved.items()
         return self.outcome
 
-    def get_job_cache_file(self, job_name, file_name, *, service_id=""):
+    def get_services(self):
+        return [{"id": name, "creation_date": changed, "last_update": changed} for name, changed in self.changed.items()]
+
+    @contextmanager
+    def _db_session(self):
+        """Only there to tell where the tokens come from: the tables of the `sources` fixture have no value to give."""
+
+        def query(*columns):
+            own = [(name, self.methods.get(f"{name}_CLOUDFLARE_API_TOKEN", "ui")) for name, own in self.services.items() if "CLOUDFLARE_API_TOKEN" in own]
+            rows = own if "service_id" in columns else [(self.methods.get("CLOUDFLARE_API_TOKEN", "ui"),)]
+            return SimpleNamespace(filter_by=lambda *, setting_id: {"CLOUDFLARE_API_TOKEN": rows}[setting_id])
+
+        yield SimpleNamespace(query=query)
+
+    def get_job_cache_file(self, job_name, file_name, *, service_id="", with_info=False, with_data=True):
         self.read.append(file_name)
         value = self._answer(self.caches.get((job_name, file_name, service_id)))
+        if with_info and not with_data:
+            return {"last_update": (NOW - timedelta(days=3)).timestamp(), "checksum": ""}
         return dumps(value).encode() if isinstance(value, dict) else value
 
     def get_jobs(self):
@@ -207,7 +232,9 @@ class Sources:
 
 
 @pytest.fixture
-def sources():
+def sources(monkeypatch):
+    tables = {"Services_settings": SimpleNamespace(service_id="service_id", method="method"), "Global_values": SimpleNamespace(method="method")}
+    monkeypatch.setitem(modules, "model", SimpleNamespace(**tables))
     return Sources()
 
 
@@ -381,10 +408,6 @@ def rule_without_sync(sources):
     sources.settings["USE_CLOUDFLARE_EDGE_BAN_SYNC"] = "no"
 
 
-def rule_without_account(sources):
-    sources.settings["CLOUDFLARE_ACCOUNT_ID"] = ""
-
-
 LAST_SUCCESS = f"Last success: {NOW - timedelta(hours=2):%Y-%m-%d %H:%M} UTC"
 
 
@@ -417,7 +440,6 @@ LAST_SUCCESS = f"Last success: {NOW - timedelta(hours=2):%Y-%m-%d %H:%M} UTC"
         (rule_not_created, "rule", {"example.com": None}),
         (rule_without_redis, "rule_setup", {"example.com": None}),
         (rule_without_sync, "rule_setup", {"example.com": None}),
-        (rule_without_account, "rule_setup", {"example.com": None}),
     ],
 )
 def test_a_situation_is_listed_until_it_is_settled(sources, situation, kind, subjects):
@@ -435,7 +457,6 @@ def test_a_situation_is_listed_until_it_is_settled(sources, situation, kind, sub
     [
         (rule_without_redis, ["USE_REDIS = yes"]),
         (rule_without_sync, ["USE_CLOUDFLARE_EDGE_BAN_SYNC = yes"]),
-        (rule_without_account, ["CLOUDFLARE_ACCOUNT_ID"]),
     ],
 )
 def test_only_the_settings_that_the_rule_still_lacks_are_named(sources, situation, settings):
@@ -613,6 +634,31 @@ def test_a_rule_is_not_confirmed_by_a_failed_run(sources):
     sources.runs["cf-edge-ban-rule"] = [False, True]
     assert noted(sources) == {"cf-edge-ban-rule": {"": LAST_SUCCESS}, "rule": {"example.com": "not confirmed"}}
     assert cell(sources, "rule") == ["rule.unconfirmed"]
+
+
+def test_a_rule_left_where_no_token_can_reach_it_is_listed(sources):
+    """The plugin can neither update nor remove it, whatever became of its service. The page does not need its ID."""
+    sources.caches[RULES][ZONE]["id"] = "a1"
+    assert noted(sources) == {}
+    sources.caches[RULES][OTHER_ZONE] = sources.caches[RULES][ZONE] | {"zone": "example.org", "lost": True}
+    assert noted(sources) == {"lost_rule": {"example.org": None}}
+    assert cell(sources, "rule") == ["rule.on"]
+
+    sources.services = {}
+    assert list(noted(sources)) == ["lost_rule"]
+
+
+def test_a_service_names_the_zones_whose_visitors_it_refuses(sources):
+    """Those of its other zones get in."""
+    sources.caches[STATUS]["zones"][OTHER_ZONE] = sources.zone | {"name": "example.org", "ssl": "flexible"}
+    sources.caches[STATUS]["services"][WWW]["zones"].append(OTHER_ZONE)
+    sources.caches[RULES][OTHER_ZONE] = sources.caches[RULES][ZONE]
+    assert noted(sources)["refused"] == {WWW: "example.org"}
+
+    # Once for each zone, even with two reasons.
+    for zone in sources.caches[STATUS]["zones"].values():
+        zone.update(tls_client_auth="off", aop=False)
+    assert noted(sources)["refused"] == {WWW: "example.com, example.org"}
 
 
 def test_a_situation_shared_by_many_services_is_one_entry(sources):
@@ -826,6 +872,54 @@ def test_nothing_is_refused_in_detect_mode(sources):
     assert cell(sources, "pulls") == ["pulls.noted", "pulls.own"]
 
 
+@pytest.mark.parametrize(
+    "settings, replaced_by",
+    [
+        ({"USE_CUSTOM_SSL": "yes"}, "USE_CUSTOM_SSL"),
+        ({"AUTO_LETS_ENCRYPT": "yes"}, "AUTO_LETS_ENCRYPT"),
+        ({"GENERATE_SELF_SIGNED_SSL": "yes"}, "GENERATE_SELF_SIGNED_SSL"),
+        # BunkerWeb asks them in this order, then all the others.
+        ({"AUTO_LETS_ENCRYPT": "yes", "GENERATE_SELF_SIGNED_SSL": "yes"}, "AUTO_LETS_ENCRYPT"),
+        ({"AUTO_LETS_ENCRYPT": "yes", "GENERATE_SELF_SIGNED_SSL": "yes", "PLUGINS_ORDER_SSL_CERTIFICATE": "selfsigned"}, "GENERATE_SELF_SIGNED_SSL"),
+        ({"AUTO_LETS_ENCRYPT": "yes", "PLUGINS_ORDER_SSL_CERTIFICATE": ""}, "AUTO_LETS_ENCRYPT"),
+        ({"GENERATE_SELF_SIGNED_SSL": "yes", "PLUGINS_ORDER_SSL_CERTIFICATE": "letsencrypt cloudflare selfsigned"}, None),
+    ],
+)
+def test_the_certificate_that_bunkerweb_serves_first_is_told(sources, settings, replaced_by):
+    sources.service.update(settings)
+    shown = row(sources)["cells"]["certificate"]
+    assert (key(shown["text"]), shown["text"]["params"].get("setting")) == ("certificate.other" if replaced_by else "certificate.valid", replaced_by)
+
+
+@pytest.mark.parametrize("situation", [None, no_certificate, certificate_ending, certificate_ended])
+@pytest.mark.parametrize("setting", ["USE_CUSTOM_SSL", "AUTO_LETS_ENCRYPT"])
+def test_another_certificate_that_cloudflare_accepts_needs_no_attention(sources, setting, situation):
+    sources.service[setting] = "yes"
+    if situation:
+        situation(sources)
+    assert noted(sources) == unknown(sources) == {}
+    assert cell(sources, "ssl") == ["ssl.verified", "ssl.mode"]
+
+
+@pytest.mark.parametrize("managed", ["yes", "no"])
+def test_cloudflare_refuses_a_self_signed_certificate_in_the_strict_modes_only(sources, managed):
+    sources.service.update(GENERATE_SELF_SIGNED_SSL="yes", CLOUDFLARE_MANAGE_ORIGIN_CERTS=managed)
+    sources.caches[STATUS]["zones"][OTHER_ZONE] = sources.zone | {"name": "example.org", "ssl": "full"}
+    sources.caches[STATUS]["services"][WWW]["zones"].append(OTHER_ZONE)
+    sources.caches[RULES][OTHER_ZONE] = sources.caches[RULES][ZONE]
+
+    for mode in ("strict", "origin_pull"):
+        sources.zone["ssl"] = mode
+        assert noted(sources) == {"self_signed": {WWW: "example.com"}}
+        assert cell(sources, "ssl") == ["ssl.refused", "ssl.mode"]
+        assert row(sources)["state"] == "fix"
+
+    # Choosing Full (strict) there would turn the visitors away: not something to advise.
+    sources.zone["ssl"] = "full"
+    assert noted(sources) == {}
+    assert cell(sources, "ssl") == ["ssl.encrypted", "ssl.mode"]
+
+
 def test_a_stream_service_is_only_shown_what_applies_to_it(sources):
     """The plugin only checks the address there, and its zone may stay unknown."""
     sources.service["SERVER_TYPE"] = "stream"
@@ -880,7 +974,7 @@ def test_without_multisite_the_settings_have_no_prefix(sources):
 
     data = page(sources)
 
-    assert data["list_services"] == with_multisite
+    assert [service | {"names": [WWW]} for service in data["list_services"]] == with_multisite
     assert data["list_others"] == []
 
 
@@ -945,7 +1039,18 @@ def visitors_without_certificate(sources):
         (lambda sources: sources.zone.update(ssl=None), ("unsure", True)),
         (lambda sources: sources.zone.update(aop=None), ("unsure", True)),
         (lambda sources: sources.caches.update({AOP: None}), ("unsure", True)),
-        (lambda sources: setattr(sources, "metrics", None), ("unsure", True)),
+        # One of its names is in no visible zone.
+        (name_outside, ("unsure", True)),
+        (lambda sources: sources.service.update(CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS="no") or name_outside(sources), ("unsure", True)),
+        # The visits are not counted, not everywhere, or not for long enough.
+        (lambda sources: setattr(sources, "metrics", None), ("unseen", True)),
+        (lambda sources: sources.service.update(USE_METRICS="no"), ("unseen", True)),
+        (instance_down, ("unseen", True)),
+        (instance_silent, ("unseen", True)),
+        (lambda sources: sources.changed.update({WWW: NOW - timedelta(hours=20)}), ("unseen", True)),
+        (lambda sources: sources.changed.clear(), ("unseen", True)),
+        # Installed two hours ago for services that were already there, or updated from a version that did not have this job.
+        (lambda sources: sources.runs.update({"cf-zone-status": [True, True]}), ("unseen", True)),
         (lambda sources: sources.settings.update(CLOUDFLARE_AOP_CA_URL="https://ca.example.com") or scope_back_to_global(sources), ("unsure", True)),
         (lambda sources: sources.service.update(CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS="no"), ("unwatched", False)),
         (lambda sources: sources.service.update(SECURITY_MODE="detect"), ("detect", False)),
@@ -965,6 +1070,24 @@ def test_the_visits_that_would_have_been_refused_are_counted(sources):
     assert enforce["effect"]["params"] == {"number": 2}
 
 
+@pytest.mark.parametrize(
+    "situation, risk",
+    [
+        (None, False),
+        (lambda sources: sources.zone.update(tls_client_auth="off"), True),
+        (lambda sources: sources.zone.update(tls_client_auth=None), True),
+        (no_permission, True),
+        # Cloudflare then has to present other certificates than the shared one.
+        (lambda sources: sources.settings.update(CLOUDFLARE_AOP_CA_URL="https://ca.example.com"), True),
+        (lambda sources: sources.zone.update(tls_client_auth="off") or sources.service.update(SECURITY_MODE="detect"), False),
+    ],
+)
+def test_going_back_to_the_shared_certificate_asks_first_unless_cloudflare_presents_it(sources, situation, risk):
+    if situation:
+        situation(sources)
+    assert effect(sources, "scope", "global") == ("global", risk)
+
+
 def test_the_other_choices_warn_too(sources):
     assert effect(sources, "certificate", "no") == ("no", True)
     # Nothing is lost with a certificate that Cloudflare does not get.
@@ -980,13 +1103,19 @@ def test_the_other_choices_warn_too(sources):
 
 
 def test_the_choices_that_lack_something_say_so(sources):
-    assert effect(sources, "rule", "yes") == ("yes", False)
-    rule_without_redis(sources)
-    assert effect(sources, "rule", "yes") == ("setup", False)
-
     assert effect(sources, "scope", "zone") == ("zone", False)
     no_token(sources)
     assert effect(sources, "scope", "zone") == effect(sources, "certificate", "yes") == ("no_token", False)
+
+
+@pytest.mark.parametrize("mode", ["block", "detect"])
+def test_blocking_the_banned_addresses_asks_first(sources, mode):
+    """Cloudflare applies the bans of every service. It knows neither the detection mode of this one nor its whitelist."""
+    sources.service["SECURITY_MODE"] = mode
+    assert effect(sources, "rule", "yes") == ("yes", True)
+    # Once Redis is there, nothing else asks.
+    rule_without_redis(sources)
+    assert effect(sources, "rule", "yes") == ("setup", True)
 
 
 def test_a_setting_that_comes_from_elsewhere_is_locked(sources):
@@ -1004,8 +1133,8 @@ def test_a_setting_that_comes_from_elsewhere_is_locked(sources):
     assert locked() == {"certificate"}
 
 
-def save(sources, service=WWW, **choices):
-    return actions.cloudflare(app=None, args={}, data={"service": service, "choices": choices}, db=sources)["result"]
+def save(sources, service=WWW, token="", **choices):
+    return actions.cloudflare(app=None, args={}, data={"service": service, "choices": choices, "token": token}, db=sources)["result"]
 
 
 def test_only_what_was_chosen_is_saved(sources):
@@ -1032,11 +1161,85 @@ def test_only_what_was_chosen_is_saved(sources):
         {"service": WWW, "choices": {"use": ["no"]}},
         {"service": WWW, "choices": {"CLOUDFLARE_API_TOKEN": "stolen"}},
         {"service": WWW, "choices": {"use": "no", "USE_CLOUDFLARE": "no"}},
+        {"service": WWW, "choices": {}, "token": ""},
+        {"service": WWW, "choices": {}, "token": ["a" * 40]},
+        {"service": WWW, "choices": {"use": "no"}, "token": "short"},
+        {"service": WWW, "choices": {"use": "no"}, "token": "a" * 40 + "\nX-Header: 1"},
+        {"service": WWW, "choices": {"use": "no"}, "token": "é" * 40},
     ],
 )
 def test_nothing_but_the_choices_of_the_page_is_saved(sources, data):
     assert actions.cloudflare(data=data, db=sources) == {"result": "invalid"}
     assert sources.saved is None
+
+
+NEW_TOKEN = "cfut_0123456789-abcdefghijklmnopqrstuvwxyz"
+
+
+def test_a_service_is_given_its_own_token(sources):
+    assert save(sources, token=NEW_TOKEN) == "saved"
+    assert sources.saved == {f"{WWW}_CLOUDFLARE_API_TOKEN": NEW_TOKEN}
+    # A service may depart from a global value, but not from its own.
+    sources.methods["CLOUDFLARE_API_TOKEN"] = "scheduler"
+    assert save(sources, token=NEW_TOKEN) == "saved"
+    sources.settings["MULTISITE"] = "no"
+    sources.saved = None
+    assert save(sources, token=NEW_TOKEN) == "locked"
+    assert sources.saved is None
+
+
+def test_the_page_only_says_whether_there_is_a_token(sources):
+    assert row(sources)["token"]["key"] == "token.saved"
+    no_token(sources)
+    assert row(sources)["token"]["key"] == "token.none"
+    sources.caches[STATUS] = None
+    assert row(sources)["token"]["key"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    "multisite, methods, file, locked",
+    [
+        ("yes", {}, False, False),
+        # A service may depart from a global value, but not from its own.
+        ("yes", {"CLOUDFLARE_API_TOKEN": "scheduler"}, False, False),
+        ("yes", {f"{WWW}_CLOUDFLARE_API_TOKEN": "api"}, False, False),
+        ("yes", {f"{WWW}_CLOUDFLARE_API_TOKEN": "autoconf"}, False, True),
+        ("no", {}, False, False),
+        ("no", {"CLOUDFLARE_API_TOKEN": "scheduler"}, False, True),
+        # The jobs read it before any other, and only they can tell.
+        ("yes", {}, True, True),
+    ],
+)
+def test_a_token_that_comes_from_elsewhere_is_locked_before_it_is_typed(sources, multisite, methods, file, locked):
+    sources.settings["MULTISITE"], sources.methods = multisite, methods
+    if f"{WWW}_CLOUDFLARE_API_TOKEN" in methods:
+        sources.service["CLOUDFLARE_API_TOKEN"] = TOKEN
+    if file:
+        sources.caches[STATUS]["services"][WWW]["token_file"] = True
+    assert row(sources)["token"]["key"] == ("save.locked" if locked else "token.saved")
+    (field,) = Html(show(sources)).find("input", type="password")
+    assert ("disabled" in field[1]) == locked
+
+
+def test_a_token_of_unknown_origin_can_still_be_refused(sources, monkeypatch):
+    """BunkerWeb may change its tables. It never lets a token from elsewhere be replaced."""
+    monkeypatch.setitem(modules, "model", None)
+    sources.service["CLOUDFLARE_API_TOKEN"], sources.methods[f"{WWW}_CLOUDFLARE_API_TOKEN"] = TOKEN, "scheduler"
+    assert row(sources)["token"]["key"] == "token.saved"
+    assert save(sources, token=NEW_TOKEN) == "locked"
+
+
+def test_choosing_the_rule_also_sends_the_bans(sources):
+    rule_without_sync(sources)
+    sources.service["CLOUDFLARE_EDGE_BAN_RULE"] = "no"
+    assert effect(sources, "rule", "yes") == ("yes", True)
+    assert save(sources, rule="yes") == "saved"
+    assert sources.saved == {f"{WWW}_CLOUDFLARE_EDGE_BAN_RULE": "yes", "USE_CLOUDFLARE_EDGE_BAN_SYNC": "yes"}
+
+    sources.methods["USE_CLOUDFLARE_EDGE_BAN_SYNC"] = "scheduler"
+    assert effect(sources, "rule", "yes") == ("setup", True)
+    assert save(sources, rule="yes") == "saved"
+    assert sources.saved == {f"{WWW}_CLOUDFLARE_EDGE_BAN_RULE": "yes"}
 
 
 def test_a_service_that_is_gone_or_locked_is_left_alone(sources):
@@ -1238,6 +1441,26 @@ def test_a_list_without_any_address_says_why(sources, stored, note, count):
     assert list(unknown(sources)) == (["bans"] if stored is None else [])
 
 
+def test_after_a_failed_sync_the_last_known_list_is_not_said_to_be_blocked(sources):
+    sources.runs["cf-edge-ban-sync"] = [False, True]
+    bans = page(sources)["info_bans"]
+    assert (key(bans["note"]), len(bans["rows"])) == ("bans.known", 2)
+    assert datetime.fromisoformat(bans["note"]["dates"]["date"]) == datetime.fromisoformat(ago(hours=2))
+    assert facts(sources)["fact.bans"] == "unknown"
+    assert cell(sources, "rule") == ["rule.unconfirmed"]
+    shown = translated(show(sources))
+    assert "bans.known" in shown and not {"bans.blocked", "bans.listed"} & shown
+
+    # BunkerWeb only gives the last ten runs, which is ten minutes here. The database also dates the list.
+    sources.runs["cf-edge-ban-sync"] = [False] * 10
+    assert datetime.fromisoformat(page(sources)["info_bans"]["note"]["dates"]["date"]) == NOW - timedelta(days=3)
+
+    # An empty list does not prove that nothing is banned, nor does an old change that Cloudflare is still about to apply it.
+    for known in ({}, None):
+        sources.caches[BANS]["bans"] = known
+        assert page(sources)["info_bans"]["note"] == "unchecked.bans"
+
+
 @pytest.mark.parametrize("setting", ["USE_CLOUDFLARE_EDGE_BAN_SYNC", "USE_REDIS"])
 def test_a_sync_that_does_nothing_does_not_read_as_a_success(sources, setting):
     # The job exits successfully every minute all the same, and its last list stays in the database.
@@ -1401,6 +1624,11 @@ def test_every_language_has_all_the_texts_and_their_variables(language):
     for name, text in texts.items():
         assert text.strip() == text != ""
         assert sorted(findall(r"{{.*?}}", text)) == sorted(findall(r"{{.*?}}", ENGLISH[name])), name
+    # The buttons are quoted as they read.
+    for name in ("fix.refused.action", "fix.zone_pulls.action", "pulls.effect.unwatched", "pulls.effect.unseen", "scope.effect.global"):
+        assert texts["pulls.choice.log"] in texts[name], name
+    assert texts["certificate.choice.yes"] in texts["fix.self_signed.action"]
+    assert texts["certificate.choice.no"] in texts["fix.no_certificate.action"]
 
 
 @pytest.mark.parametrize("asked, given", [("fr", "fr"), ("en", "en"), ("xx", "en"), ("../../plugin", "en")])
@@ -1611,6 +1839,23 @@ def test_rows_carry_what_the_filter_needs(sources):
     assert [option[1]["value"] for option in html.find("option")] == ["", "closed", "open", "off"]
 
 
+@pytest.mark.parametrize("multisite", ["yes", "no"])
+def test_a_service_is_found_by_any_of_its_names(sources, multisite):
+    sources.metrics["table_failed_cloudflare_trust"] = [failure(1)]
+    if multisite == "yes":
+        sources.aliases = {WWW: ["shop.example.com", "example.org"], "app.example.com": ["api.example.com"]}
+        sources.services["app.example.com"] = {}
+    else:
+        sources.settings["MULTISITE"] = "no"
+        sources.services |= {"shop.example.com": {}, "example.org": {}}
+
+    lines = [element[1]["data-text"].split() for element in Html(show(sources)).find("details", class_="cloudflare-line")]
+
+    names = [WWW, "shop.example.com", "example.org", "example.com"]
+    others = [["app.example.com", "api.example.com"]] if multisite == "yes" else []
+    assert lines == [names, *others, [*names, "203.0.113.7"]]
+
+
 def test_the_banned_addresses_are_given_to_their_table(sources):
     html = Html(show(sources))
     (table,) = html.find("table")
@@ -1659,6 +1904,23 @@ def test_the_script_can_be_parsed(sources, tmp_path):
     file.write_text(source.replace('{{ "{{lng}}" }}', "{{lng}}"))
     checked = run([node, "--check", file], capture_output=True, text=True, timeout=30)
     assert checked.returncode == 0, checked.stderr
+
+
+def test_the_shared_certificate_only_asks_first_where_one_is_required():
+    """Whether it already was, or becomes so at the same time."""
+    if not (node := which("node")):
+        pytest.skip("node is not installed")
+    risky = (UI_PATH / "template.html").read_text().partition("const risky = ")[2].partition(";\n")[0]
+    program = """
+        const ask = (pulls, name) => {
+          const form = { elements: { pulls: { value: pulls } } };
+          const changed = [{ name, dataset: { risk: "" } }];
+          return %s;
+        };
+        console.log(ask("enforce", "scope"), ask("log", "scope"), ask("log", "rule"));
+    """
+    done = run([node, "--eval", program % risky], capture_output=True, text=True, timeout=30)
+    assert done.stdout.split() == ["true", "false", "true"], done.stderr
 
 
 def test_missing_rows_are_explained(sources):

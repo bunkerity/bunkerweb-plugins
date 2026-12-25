@@ -40,9 +40,14 @@
       "action": "Riavvia queste istanze. Se non basta, reinstalla il plugin."
     },
     "refused": {
-      "title": "Questi servizi rifiutano tutti i loro visitatori",
-      "why": "Richiedono il certificato di Cloudflare, ma Cloudflare non lo presenta.",
+      "title": "Questi servizi rifiutano dei visitatori",
+      "why": "Richiedono il certificato di Cloudflare, ma Cloudflare non lo presenta per i domini indicati accanto: tutti i visitatori di questi domini sono rifiutati.",
       "action": "Per far entrare subito i visitatori, scegli «Osserva» per il certificato di Cloudflare in ognuno di questi servizi. Poi correggi il punto che riguarda il loro dominio, più sotto."
+    },
+    "self_signed": {
+      "title": "Cloudflare rifiuta il certificato del tuo server",
+      "why": "BunkerWeb gli presenta un certificato autofirmato, che la modalità scelta su Cloudflare non accetta. I visitatori dei domini indicati accanto a questi servizi vedono un errore.",
+      "action": "Controlla che per il certificato HTTPS di questi servizi sia scelto «Se ne occupa il plugin», poi disattiva l'impostazione qui sotto."
     },
     "plain": {
       "title": "Cloudflare non cifra la connessione verso BunkerWeb",
@@ -51,7 +56,7 @@
     },
     "unpresented": {
       "title": "Cloudflare non presenta il certificato che i tuoi servizi chiedono",
-      "why": "I servizi che lo richiedono rifiutano tutti i loro visitatori. Gli altri si limitano ad annotarlo.",
+      "why": "I servizi che lo richiedono rifiutano tutti i visitatori del dominio. Gli altri si limitano ad annotarlo.",
       "action": "Su Cloudflare, attiva Authenticated Origin Pulls, al livello indicato accanto al dominio."
     },
     "paused": {
@@ -82,7 +87,7 @@
     "zone_pulls": {
       "title": "Cloudflare presenta ancora un certificato che nessun servizio chiede",
       "why": "I tuoi servizi potrebbero rifiutarlo, e quando scadrà tutti i visitatori del dominio saranno rifiutati.",
-      "action": "Su Cloudflare, disattiva Authenticated Origin Pulls a livello di dominio (Zone-level), oppure fai richiedere questo certificato dai servizi del dominio."
+      "action": "Su Cloudflare, controlla prima che Authenticated Origin Pulls sia attivo a livello Global, oppure scegli «Osserva» nei servizi che richiedono il certificato. Poi disattivalo a livello di dominio (Zone-level). In alternativa, fai richiedere questo certificato dai servizi del dominio."
     },
     "cf-trusted-ips-download": {
       "title": "Non è stato possibile aggiornare l'elenco degli indirizzi di Cloudflare",
@@ -138,6 +143,11 @@
       "title": "Gli indirizzi vietati potrebbero non essere bloccati su Cloudflare",
       "why": "L'hai chiesto, ma la regola che li blocca manca o non è stato possibile confermarla.",
       "action": "Controlla che il token di Cloudflare abbia il permesso di gestire le regole del firewall, poi leggi il log del processo."
+    },
+    "lost_rule": {
+      "title": "Una regola di blocco è rimasta su Cloudflare",
+      "why": "Nessun token può più leggere questo dominio, quindi il plugin non può né aggiornare la regola né rimuoverla. Potrebbe continuare a bloccare indirizzi che BunkerWeb ha liberato nel frattempo.",
+      "action": "Dai di nuovo a un token di Cloudflare l'accesso a questo dominio: il plugin aggiornerà la regola, o la rimuoverà. Altrimenti, elimina tu la regola su Cloudflare."
     },
     "full": {
       "title": "Cloudflare non verifica il certificato del tuo server",
@@ -284,9 +294,10 @@
       "noted": "Visite recenti che sarebbero state rifiutate: {{number}}. Guarda prima da dove vengono, più sotto nelle visite sospette.",
       "unwatched": "Le visite che arrivano senza questo certificato saranno rifiutate. Per sapere prima quali sono, scegli «Osserva» per qualche giorno.",
       "detect": "BunkerWeb è in modalità di rilevamento per questo servizio: le visite senza questo certificato saranno solo annotate.",
-      "plain": "Cloudflare non cifra la connessione verso BunkerWeb per {{names}}, quindi non può presentare il suo certificato: tutti i visitatori saranno rifiutati.",
-      "unpresented": "Cloudflare non presenta questo certificato per {{names}}: tutti i visitatori saranno rifiutati. Prima attiva Authenticated Origin Pulls su Cloudflare.",
-      "unsure": "Questa pagina non può controllare che Cloudflare presenti questo certificato. Se non lo presenta, tutti i visitatori saranno rifiutati."
+      "plain": "Tutti i visitatori di {{names}} saranno rifiutati: lì Cloudflare non cifra la connessione verso BunkerWeb, quindi non può presentare il suo certificato.",
+      "unpresented": "Tutti i visitatori di {{names}} saranno rifiutati: lì Cloudflare non presenta questo certificato. Prima attiva Authenticated Origin Pulls su Cloudflare.",
+      "unsure": "Questa pagina non può controllare che Cloudflare presenti questo certificato per tutti i nomi di questo servizio. Dove non lo presenta, tutti i visitatori saranno rifiutati.",
+      "unseen": "Questa pagina non può ancora dire chi sarebbe rifiutato. Tieni «Osserva» per qualche giorno, con tutte le istanze in funzione e le metriche di questo servizio attivate."
     }
   },
   "ssl": {
@@ -295,6 +306,7 @@
     "verified": "Cifrata e verificata",
     "encrypted": "Cifrata, non verificata",
     "plain": "Non cifrata",
+    "refused": "Rifiutata da Cloudflare",
     "mode": "Modalità scelta su Cloudflare: {{mode}}"
   },
   "certificate": {
@@ -302,6 +314,7 @@
     "help": "Quello che il tuo server presenta a Cloudflare. Il plugin lo crea e lo rinnova.",
     "valid": "Valido fino al {{date}}",
     "expired": "Scaduto il {{date}}",
+    "other": "BunkerWeb usa prima un altro certificato, a causa dell'impostazione {{setting}}. Quello del plugin servirebbe solo in sua assenza.",
     "unmanaged": "Non gestito dal plugin",
     "pending": "Non ancora creato",
     "missing": "Mancante",
@@ -333,9 +346,17 @@
     },
     "effect": {
       "no": "Cloudflare lascerà passare gli indirizzi vietati. BunkerWeb continua a bloccarli.",
-      "yes": "Il plugin aggiungerà una regola del firewall al tuo dominio su Cloudflare. Il piano gratuito ne consente cinque.",
-      "setup": "Niente sarà bloccato su Cloudflare finché BunkerWeb non vi invia i suoi divieti. Dopo il salvataggio, questa pagina elencherà le impostazioni da compilare."
+      "yes": "Il plugin invierà i divieti di BunkerWeb al tuo account Cloudflare, in un elenco di indirizzi, e aggiungerà una regola firewall al tuo dominio. Conteranno i divieti di tutti i tuoi servizi, anche se questo è in modalità di rilevamento o se l'indirizzo è nella sua whitelist. Il piano gratuito consente un elenco per account e cinque regole per dominio.",
+      "setup": "Niente sarà bloccato su Cloudflare finché BunkerWeb non vi invia i suoi divieti. Dopo il salvataggio, questa pagina elencherà le impostazioni da compilare. Da quel momento conteranno i divieti di tutti i tuoi servizi, anche se questo è in modalità di rilevamento o se l'indirizzo è nella sua whitelist."
     }
+  },
+  "token": {
+    "label": "Token Cloudflare",
+    "help": "La chiave che permette al plugin di agire su Cloudflare. Uno solo può coprire più domini, anche in più account Cloudflare.",
+    "saved": "Un token è salvato. Non viene mai mostrato: inseriscine un altro per sostituirlo.",
+    "none": "Ancora nessun token.",
+    "permissions": "Assegnagli solo i permessi di ciò che usi. Per i certificati: Zone:Read, SSL and Certificates:Edit. Per gli indirizzi bannati: Zone:Read, Zone WAF:Edit, Account Filter Lists:Edit.",
+    "create": "Crea un token su Cloudflare"
   },
   "visits": {
     "heading": "Visite sospette",
@@ -363,6 +384,7 @@
     "listed": "BunkerWeb ha vietato questi indirizzi e li ha inviati a Cloudflare, che non li blocca ancora per nessun servizio. Per farlo, apri un servizio e rispondi «Sì» a «Indirizzi vietati bloccati su Cloudflare».",
     "none": "Al momento nessun indirizzo è vietato.",
     "updating": "Cloudflare sta applicando una modifica. L'elenco torna entro un minuto.",
+    "known": "BunkerWeb non ha potuto inviare i suoi ultimi divieti a Cloudflare. Ecco l'ultimo elenco conosciuto, del {{date}}: ciò che Cloudflare blocca può essere diverso.",
     "last": "Ultimo aggiornamento riuscito:",
     "manage": "Vedi o rimuovi i divieti in BunkerWeb"
   },
@@ -373,7 +395,7 @@
       "zone": "Quello del mio dominio"
     },
     "effect": {
-      "global": "Un altro cliente di Cloudflare potrebbe spacciarsi per te. Dopo, disattiva su Cloudflare Authenticated Origin Pulls per il dominio (Zone-level): quando il suo certificato scadrà, tutti i visitatori sarebbero rifiutati.",
+      "global": "Un altro cliente di Cloudflare potrebbe spacciarsi per te. Su Cloudflare, controlla prima che Authenticated Origin Pulls sia attivo a livello Global, oppure scegli qui «Osserva»: altrimenti tutti i visitatori potrebbero essere rifiutati. Poi disattivalo a livello di dominio (Zone-level), prima che scada il suo certificato.",
       "zone": "Il plugin creerà su Cloudflare un certificato per il tuo dominio, poi non accetterà altro. Il token di Cloudflare ha bisogno dei permessi Zone:Read e SSL and Certificates:Edit.",
       "no_token": "Il plugin ha bisogno di un token di Cloudflare per creare questo certificato. Fino ad allora accetta quello di tutti i clienti di Cloudflare."
     }

@@ -111,6 +111,29 @@ def test_an_unreadable_token_file_does_not_hide_the_other_services(job, tmp_path
     assert services["broken"]["error"] and services[SERVICE]["zones"] == ["zone"]
 
 
+@pytest.mark.parametrize(
+    "multisite, name, wins",
+    [
+        ("no", "CLOUDFLARE_API_TOKEN_FILE", True),
+        ("yes", f"{SERVICE}_CLOUDFLARE_API_TOKEN_FILE", True),
+        # A service may still have a token of its own.
+        ("yes", "CLOUDFLARE_API_TOKEN_FILE", False),
+    ],
+)
+def test_the_page_learns_of_a_token_file_that_wins_over_what_it_saves(job, tmp_path, multisite, name, wins):
+    secret = tmp_path / "secret"
+    secret.write_text("a" * 40)
+    assert job.run(SCRIPT, MULTISITE=multisite, **{name: str(secret)}) == 0
+    assert job.status()["services"][SERVICE].get("token_file", False) is wins
+
+
+def test_an_invalid_idn_reports_the_problem_only_for_that_service(job, caplog):
+    assert job.run(SCRIPT, MULTISITE="yes", SERVER_NAME=f"broken {SERVICE}", broken_SERVER_NAME="bad\u200dname.example.com") == 2
+    services = job.status()["services"]
+    assert services["broken"]["error"] and services[SERVICE]["zones"] == ["zone"]
+    assert "Punycode" in caplog.text
+
+
 def test_unreadable_zones_are_reported_without_disclosing_the_response_and_other_tokens_still_work(job, caplog):
     job.client.zones.list.side_effect = [APIError(500, "raw body dummy-token"), job.client.zones.list.return_value]
     assert job.run(SCRIPT, MULTISITE="yes", SERVER_NAME=f"one two {SERVICE}", **{f"{SERVICE}_CLOUDFLARE_API_TOKEN": "other-token"}) == 2
@@ -183,3 +206,42 @@ def test_an_unsaved_snapshot_is_a_failure_without_a_reload(job, caplog):
     job.cache.cache_file = Mock(return_value=(False, "raw body dummy-token"))
     assert job.run(SCRIPT) == 2
     assert STATE in caplog.text and "raw body" not in caplog.text and "dummy-token" not in caplog.text
+
+
+@pytest.mark.parametrize("limited, calls", [("list", 1), ("ssl", 2), ("tls_client_auth", 3), ("aop", 4)])
+def test_rate_limit_keeps_the_snapshot_and_stops_only_that_token(job, limited, calls):
+    zones = [SimpleNamespace(id=str(n), name=f"z{n}.test") for n in range(200)]
+    job.client.zones.list.return_value = zones
+    settings = {
+        "MULTISITE": "yes",
+        "SERVER_NAME": f"z0.test z199.test {OTHER}",
+        "z0.test_SERVER_NAME": " ".join(zone.name for zone in zones[:-1]),
+        f"{OTHER}_CLOUDFLARE_API_TOKEN": "second",
+    }
+    other = Mock()
+    other.zones.list.return_value = [SimpleNamespace(id="org", name="example.org")]
+    serve(other)
+    job.factory.side_effect = lambda *, api_token, **_: other if api_token == "second" else job.client
+    assert job.run(SCRIPT, **settings) == 0
+    before = job.status()
+    job.client.reset_mock()
+    error = APIError(429, "busy")
+    if limited == "list":
+        job.client.zones.list.side_effect = error
+    else:
+        job.serve(**({"ssl": "off"} | {limited: error}))
+    serve(other, ssl="full")
+    assert job.run(SCRIPT, **settings) == 2
+    assert len(job.client.method_calls) == calls
+    before["zones"]["org"]["ssl"] = "full"
+    assert job.status() == before
+
+
+def test_first_run_on_rate_limit_does_not_invent_a_reading(job):
+    job.serve(ssl=APIError(429, "busy"))
+    assert job.run(SCRIPT) == 2
+    assert job.status()["services"][SERVICE]["error"]
+    assert not job.status()["zones"]
+    job.serve()
+    assert job.run(SCRIPT) == 0
+    assert job.status()["zones"]["zone"]["ssl"] == "strict"

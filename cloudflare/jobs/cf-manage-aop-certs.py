@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cache_restore import checked_cache_path, write_atomic  # type: ignore
 from jobs import Job  # type: ignore
 
-from cloudflare_client import CloudflareAPI, server_names, service_token, services, setting  # type: ignore
+from cloudflare_client import CloudflareAPI, InvalidName, match_zones, server_names, service_token, services, setting  # type: ignore
 
 LOGGER = setup_logger("CLOUDFLARE.MANAGE-AOP-CERTS", getenv("LOG_LEVEL", "INFO"))
 STATE = "aop_zones.json"
@@ -77,7 +77,7 @@ def staged_pair(path, name):
     return cert, key
 
 
-def manage_zone(client, zone_id, name, previous):
+def manage_zone(client, zone_id, name, previous, accepted):
     api = client.origin_tls_client_auth
     records = {}
     for record in api.zone_certificates.list(zone_id=zone_id):
@@ -89,21 +89,27 @@ def manage_zone(client, zone_id, name, previous):
     # Cloudflare presents the last one deployed, even once it has expired. The plugin's own count from the day it generated
     # them: a replacement always comes after what it replaces. Without the date of another one, any of them may be the last.
     dates = {cert: cert.not_valid_before_utc + BACKDATED if cert.issuer == ISSUER else record.uploaded_on for cert, record in records.items()}
-    presented = [max(dates, key=dates.get)] if dates and all(dates.values()) else list(dates)
+
+    def latest(certs):
+        return [max(certs, key=dates.get)] if certs and all(dates[cert] for cert in certs) else certs
+
+    newest = latest(list(records))
+    active = latest([cert for cert, record in records.items() if record.status == "active"])
+    timed_out = any(records[cert].status == "deployment_timed_out" and cert.not_valid_after_utc > NOW for cert in newest)
+    # A pending replacement holds off another upload, but only the active certificate sets the deadline.
+    presented = active or ([] if timed_out else newest)
+    renew_from = active if timed_out else newest
     certificates = set()
-    active = timed_out = False
-    renew = True
+    renew = not timed_out or bool(active)
     end = max((cert.not_valid_after_utc for cert in presented), default=NOW)
-    for cert, record in records.items():
+    for cert in records:
         if cert.not_valid_after_utc <= NOW:
-            if enabled and [cert] == presented:
+            if enabled and [cert] == presented and cert in renew_from:
                 LOGGER.error(f"Cloudflare presents an expired AOP certificate for {name}, replacing it")
             continue
         certificates.add(pin(cert))
-        active |= record.status == "active"
-        if cert not in presented:
+        if cert not in renew_from:
             continue
-        timed_out |= record.status == "deployment_timed_out"
         expiring = cert.not_valid_after_utc - NOW < timedelta(days=30)
         if cert.issuer != ISSUER and expiring:
             LOGGER.warning(f"Your AOP certificate for {name} expires on {cert.not_valid_after_utc}, renew it in Cloudflare")
@@ -111,16 +117,17 @@ def manage_zone(client, zone_id, name, previous):
 
     if timed_out:
         LOGGER.error(f"AOP certificate for {name} is in deployment_timed_out, check its deployment in Cloudflare")
-    delivered = set(previous.get("certificates", ()))
+    delivered = set(previous.get("certificates", ())) if accepted else set()
     path = checked_cache_path(KEY_DIR, f"aop-{zone_id}.pem")
-    if renew and not timed_out:
+    uploaded = False
+    if renew:
         cert, key = staged_pair(path, name)
         staged = pin(cert)
         if staged in certificates:
             path.unlink()
         # A day at first, for the instances that were offline, then less as the expiry comes closer: a scheduler
         # recreated every day loses the pair, and starts over each time.
-        elif staged in delivered and NOW - datetime.fromisoformat(previous.get("changed", NOW.isoformat())) >= (end - NOW) / 30:
+        elif staged in delivered and certificates <= delivered and NOW - datetime.fromisoformat(previous.get("changed", NOW.isoformat())) >= (end - NOW) / 30:
             # A lost response must be reconciled by listing certificates before retrying this POST.
             uploads = client.with_options(max_retries=0).origin_tls_client_auth.zone_certificates
             created = uploads.create(zone_id=zone_id, certificate=cert.public_bytes(PEM).decode(), private_key=private_pem(key).decode())
@@ -128,7 +135,9 @@ def manage_zone(client, zone_id, name, previous):
                 raise ValueError("Missing AOP certificate ID")
             path.unlink()
             LOGGER.info(f"Uploaded the AOP certificate for {name}")
-            presented, end = [cert], cert.not_valid_after_utc
+            if not active:
+                presented, end = [cert], cert.not_valid_after_utc
+            uploaded = True
         certificates.add(staged)
     elif path.is_file():
         # A previous upload may have succeeded despite a lost response, or the owner supplied a certificate.
@@ -136,7 +145,7 @@ def manage_zone(client, zone_id, name, previous):
         LOGGER.info(f"Cloudflare already has an AOP certificate for {name}, removed the staged key")
     # In the same run as the upload: with a zone certificate and this setting off, Cloudflare presents nothing at all, not
     # even the shared certificate that the Global setting asks for. The instances already accept both.
-    if not enabled and end > NOW and not timed_out and certificates <= delivered:
+    if not enabled and (uploaded or (end > NOW and not timed_out and certificates <= delivered)):
         if not api.settings.update(zone_id=zone_id, enabled=True).enabled:
             raise ValueError("AOP was not enabled")
         LOGGER.info(f"Enabled zone AOP for {name}")
@@ -145,7 +154,7 @@ def manage_zone(client, zone_id, name, previous):
     if presented:
         # For the plugin page: when nginx starts to refuse the whole zone, unless the certificate is replaced.
         zone["end"] = end.isoformat()
-    if enabled and active:
+    if enabled and any(cert.not_valid_after_utc > NOW for cert in active):
         if "since" not in previous:
             LOGGER.info(f"Zone AOP is active for {name}, allowing 25 hours for TLS sessions to expire")
         zone["since"] = previous.get("since", NOW.isoformat())
@@ -161,34 +170,66 @@ def report_error(name, error):
     # SDK exceptions can contain the entire response, including private_key.
     code = getattr(error, "status_code", None)
     reason = f"HTTP {code}" if isinstance(code, int) else type(error).__name__
+    if isinstance(error, InvalidName):
+        reason = str(error)
     LOGGER.error(f"Failed to manage zone AOP for {name}: {reason}")
 
 
 def reconcile(previous):
     zones, matched = {}, {}
-    failed, managed = {}, set()
+    failed, managed, limited = {}, {}, set()
+    previous_names = {zone_id: zone["name"] for zone_id, zone in previous["zones"].items()}
+    blocked, expanded = set(), set()
     status = 0
     unreachable = False
     for service in services():
         if (
             setting(service, "USE_CLOUDFLARE", "no") != "yes"
+            or setting(service, "SERVER_TYPE", "http") == "stream"
             or setting(service, "CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "no") != "yes"
             or setting(service, "CLOUDFLARE_AOP_SCOPE", "global") != "zone"
             or setting(service, "USE_MTLS", "no") == "yes"
         ):
             continue
-        managed.add(service)
+        policy = previous["services"].get(service, {})
+        managed[service] = None
+        candidates = set()
         try:
+            names = server_names(service)
+            if policy.get("only"):
+                # Only a previously delivered zone outside this service's policy could be enabled too soon.
+                candidates = {z for z, name in previous_names.items() if z not in policy["zones"] and any(f".{host}".endswith(f".{name}") for host in names)}
             token = service_token(service)
             if not token:
                 LOGGER.error(f"No API token for zone AOP on {service}")
+            else:
+                if candidates:
+                    # A delegated zone and its parent can be visible to different tokens. Resolve this before any upload.
+                    current = match_zones(service, names, API.zones(token))
+                    if not set(names).difference(*current.values()):
+                        candidates.intersection_update(current)
+                managed[service] = token, names
+        except cloudflare.APIConnectionError as error:
+            report_error(service, error)
+            return previous, 2
+        except Exception as error:
+            report_error(service, error)
+            if isinstance(error, InvalidName) and policy.get("only"):
+                candidates = previous_names.keys() - set(policy["zones"])
+        if candidates:
+            blocked.update(candidates)
+            expanded.add(service)
+
+    for service, config in managed.items():
+        if not config:
+            continue
+        token, names = config
+        try:
+            if token in limited:
                 continue
             visible = API.zones(token)
-            try:
-                matches = API.service_zones(service, token)
-            except ValueError:
-                matches = {}
-            missing = set(server_names(service)).difference(*matches.values())
+            matches = match_zones(service, names, visible)
+            missing = set(names).difference(*matches.values())
             for name in sorted(missing):
                 LOGGER.warning(f"No visible zone covers {name}, keeping the shared AOP certificate for {service}")
             matched[service] = matches, missing
@@ -198,7 +239,7 @@ def reconcile(previous):
                     continue
                 name = visible[zone_id]
                 try:
-                    zones[zone_id], timed_out = manage_zone(API.client(token), zone_id, name, previous["zones"].get(zone_id, {}))
+                    zones[zone_id], timed_out = manage_zone(API.client(token), zone_id, name, previous["zones"].get(zone_id, {}), zone_id not in blocked)
                     if timed_out:
                         status = 2
                 except cloudflare.APIConnectionError:
@@ -206,6 +247,9 @@ def reconcile(previous):
                 except Exception as error:
                     report_error(name, error)
                     failed.setdefault(zone_id, set()).add(token)
+                    if getattr(error, "status_code", None) == 429:
+                        limited.add(token)
+                        break
         except Exception as error:
             report_error(service, error)
             if isinstance(error, cloudflare.APIConnectionError):
@@ -213,22 +257,23 @@ def reconcile(previous):
                 unreachable = True
                 break
 
-    by_service = {
-        service: {"zones": sorted(matches), "only": not missing and all(zones[z]["only"] for z in matches)}
-        for service, (matches, missing) in matched.items()
-        if matches.keys() <= zones.keys()
-    }
+    known = previous["zones"] | zones
+    by_service = {}
+    for service, (matches, missing) in matched.items():
+        if not matches.keys() <= zones.keys():
+            status = 2
+        by_service[service] = {"zones": sorted(matches.keys() & known.keys()), "only": not missing and all(known.get(z, {}).get("only") for z in matches)}
     if unreachable:
         return {"zones": previous["zones"] | zones, "services": previous["services"] | by_service}, 2
 
-    # Keep the last complete policy if any of the service's zones could not be read.
-    preserve = set()
-    for service in managed - by_service.keys():
+    # Keep the last policy when the service could not even list its zones.
+    for service in managed.keys() - by_service.keys():
         status = 2
         if service in previous["services"]:
-            by_service[service] = previous["services"][service]
-            preserve.update(by_service[service]["zones"])
+            policy = previous["services"][service]
+            by_service[service] = policy | {"only": False} if service in expanded else policy
 
+    preserve = {zone_id for service in by_service.values() for zone_id in service["zones"]}
     previously_managed = {zone_id for service in previous["services"].values() for zone_id in service["zones"]}
     for zone_id, old in previous["zones"].items():
         if zone_id in zones:
