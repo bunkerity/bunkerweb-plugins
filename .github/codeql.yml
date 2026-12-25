@@ -9,6 +9,7 @@ paths:
   - cloudflare
   - coraza
   - discord
+  - dnsrecords
   - matrix
   - openappsec
   - sentinelone

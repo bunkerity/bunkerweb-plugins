@@ -23,6 +23,8 @@ EXEMPT = {
     "syswarden-ban-push.py": "pushed.json is read by the next run of this same job",
     # ui/actions.py reads this straight from the database, which is always current.
     "syswarden-telemetry-poll.py": "telemetry.json is read from the database by the web UI",
+    # The registry of the records it wrote, and the state shown by the plugin page.
+    "dnsrecords-sync.py": "registry.json is read by the next run of this same job, state.json by the web UI, both from the database",
 }
 
 

@@ -36,7 +36,7 @@ Official external plugins for [BunkerWeb](https://github.com/bunkerity/bunkerweb
 <td align="center" width="20%"><img src=".github/assets/icon-waf.svg" alt="" width="40" height="40" /><br /><a href="#web-application-firewall"><b>Web application firewall</b></a><br />Coraza · open-appsec</td>
 <td align="center" width="20%"><img src=".github/assets/icon-auth.svg" alt="" width="40" height="40" /><br /><a href="#authentication"><b>Authentication</b></a><br />Authentik</td>
 <td align="center" width="20%"><img src=".github/assets/icon-notify.svg" alt="" width="40" height="40" /><br /><a href="#notifications"><b>Notifications</b></a><br />Discord · Matrix · Slack · WebHook</td>
-<td align="center" width="20%"><img src=".github/assets/icon-edge.svg" alt="" width="40" height="40" /><br /><a href="#edge-and-network"><b>Edge and network</b></a><br />Cloudflare · SysWarden</td>
+<td align="center" width="20%"><img src=".github/assets/icon-edge.svg" alt="" width="40" height="40" /><br /><a href="#edge-and-network"><b>Edge and network</b></a><br />Cloudflare · DNS records · SysWarden</td>
 </tr>
 </table>
 
@@ -84,12 +84,13 @@ Get an alert each time BunkerWeb denies a request. These plugins send notificati
 
 ## Edge and network
 
-Sit BunkerWeb behind Cloudflare, or pair its bans with the host firewall.
+Sit BunkerWeb behind Cloudflare, manage the DNS records of its services, or pair its bans with the host firewall.
 
-| Plugin                                                                            | What it does                                                                                                                                        |
-| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Cloudflare](https://github.com/bunkerity/bunkerweb-plugins/tree/main/cloudflare) | Makes BunkerWeb a first-class origin behind Cloudflare: real client IP, trusted-peer checks, Authenticated Origin Pulls and Origin CA certificates. |
-| [SysWarden](https://github.com/bunkerity/bunkerweb-plugins/tree/main/syswarden)   | Turns BunkerWeb Layer 7 bans into kernel-level nftables drops with SysWarden, and denies SysWarden's blocklist at Layer 7.                          |
+| Plugin                                                                             | What it does                                                                                                                                        |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Cloudflare](https://github.com/bunkerity/bunkerweb-plugins/tree/main/cloudflare)  | Makes BunkerWeb a first-class origin behind Cloudflare: real client IP, trusted-peer checks, Authenticated Origin Pulls and Origin CA certificates. |
+| [DNS records](https://github.com/bunkerity/bunkerweb-plugins/tree/main/dnsrecords) | Creates, updates and deletes the DNS records of your services at Cloudflare or 23 other DNS providers, after a preview.                             |
+| [SysWarden](https://github.com/bunkerity/bunkerweb-plugins/tree/main/syswarden)    | Turns BunkerWeb Layer 7 bans into kernel-level nftables drops with SysWarden, and denies SysWarden's blocklist at Layer 7.                          |
 
 # Install
 
@@ -99,7 +100,7 @@ Follow the [external plugin installation guide](https://docs.bunkerweb.io/latest
 
 > Release **1.14** supports **BunkerWeb 1.6.17**.
 
-The compatibility declaration applies to all 12 plugins listed above. Historical declarations are preserved in
+The compatibility declaration applies to all 13 plugins listed above. Historical declarations are preserved in
 [COMPATIBILITY.json](COMPATIBILITY.json); older BunkerWeb versions have not been
 revalidated for 1.14.
 

@@ -1,0 +1,41 @@
+flowchart TD
+    accTitle: BunkerWeb DNS records plugin, one run of the job
+    accDescr: The dnsrecords-sync job of the BunkerWeb scheduler takes the names of the services that use the plugin, picks the DNS account and the target of each one, reads its records and compares them. Records that the plugin did not write are left alone. In preview mode nothing is written. In apply mode the records are created, updated or deleted, then the jobs of Let's Encrypt run again for new names. Every run writes the state shown by the plugin page.
+
+    settings(["In the services: USE_DNSRECORDS<br/>On the plugin page: accounts, targets, mode"])
+
+    subgraph sched["BunkerWeb scheduler: dnsrecords-sync, every hour and on each change"]
+        direction TB
+        read["1. Pick the account and the target<br/>of each name, read its records"]
+        registry[("registry.json:<br/>records written by the plugin")]
+        verdict{"2. What is there?"}
+        mode{"3. DNSRECORDS_MODE"}
+        write["Create, update, then delete<br/>what nothing leads to any more"]
+        read --> verdict
+        registry -.- verdict
+        verdict -->|"nothing, or its own records"| mode
+        mode -->|apply| write
+    end
+
+    alone["Left alone:<br/>records of someone else"]
+    provider[["DNS provider:<br/>Cloudflare, RFC 2136, PowerDNS, OVH..."]]
+    page["Plugin page:<br/>state of each name, what to fix"]
+    certbot["Let's Encrypt jobs<br/>run again for new names"]
+
+    settings --> read
+    provider -.->|records| read
+    verdict -->|"anything else"| alone
+    write -->|API or DNS update| provider
+    write -->|names validated over HTTP| certbot
+    mode -->|preview: nothing is written| page
+    alone --> page
+    write --> page
+
+    classDef ok fill:#eafaf0,stroke:#27ae60,color:#14532d;
+    classDef deny fill:#fdecea,stroke:#e74c3c,color:#7f1d1d;
+    classDef svc fill:#e8f4fd,stroke:#2980b9,color:#0c4a6e;
+    classDef app fill:#ffffff,stroke:#334155,color:#0f172a;
+    class write,certbot ok;
+    class alone deny;
+    class provider,registry svc;
+    class settings,read,verdict,mode,page app;
