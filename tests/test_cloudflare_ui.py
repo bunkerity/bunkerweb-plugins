@@ -16,6 +16,7 @@ from subprocess import run
 from sys import modules
 from threading import Barrier
 from types import SimpleNamespace
+from unittest.mock import ANY
 
 import pytest
 from cryptography import x509
@@ -759,6 +760,37 @@ def test_a_zone_scope_being_set_up_is_dated_and_needs_no_attention(sources, zone
     dates = row(sources)["cells"]["pulls"]["notes"][0]["dates"]
     assert dates == ({"date": (NOW - timedelta(hours=5) + timedelta(hours=25)).isoformat()} if detail == "pulls.until" else {})
     assert noted(sources) == {}
+
+
+@pytest.mark.parametrize(
+    "zone, step, expected",
+    [
+        ({"changed": ago(hours=1), "end": None, "since": None}, 2, timedelta(hours=26)),
+        ({"changed": ago(hours=1.5), "since": None}, 3, timedelta(hours=25.5)),
+        # Behind schedule: the date moves on rather than being past.
+        ({"changed": ago(days=9), "since": None}, 3, timedelta(hours=25)),
+        ({"changed": None, "since": None}, 3, None),
+        # The note next to it already has the date.
+        ({"since": ago(hours=5)}, 4, None),
+    ],
+    ids=["to upload", "to see active", "late", "undated", "last wait"],
+)
+def test_the_page_tells_how_far_the_change_of_certificate_has_got(sources, zone, step, expected):
+    state = sources.caches[AOP]
+    state["zones"][ZONE] = {name: value for name, value in (state["zones"][ZONE] | zone | {"only": False}).items() if value is not None}
+    state["services"][WWW]["only"] = False
+
+    change = row(sources)["cells"]["pulls"]["change"]
+    assert (change["step"], change["title"]["params"]["step"]) == (step, step)
+    assert bool(change["expected"]) == bool(expected)
+    if expected:
+        assert abs(datetime.fromisoformat(change["expected"]["dates"]["date"]) - NOW - expected) < timedelta(minutes=5)
+
+
+def test_the_change_of_certificate_starts_with_its_first_step_and_leaves_once_over(sources):
+    assert "change" not in row(sources)["cells"]["pulls"]
+    sources.caches[AOP] = None
+    assert row(sources)["cells"]["pulls"]["change"] == {"step": 1, "title": ANY, "expected": None}
 
 
 def test_a_zone_scope_waits_for_the_last_of_its_zones(sources):

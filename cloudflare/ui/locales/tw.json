@@ -264,6 +264,14 @@
     "soon": "您網域專用的憑證。在外掛程式下一次執行之前，也接受所有 Cloudflare 客戶共用的憑證。",
     "outside": "您網域專用的憑證；對於不屬於您任何網域的名稱，則接受所有 Cloudflare 客戶共用的憑證。",
     "progress": "您網域專用的憑證。進度未知。",
+    "moving": "憑證切換：第 {{step}} 步，共 4 步",
+    "expected": "切換預計在 {{date}} 左右完成。",
+    "step": {
+      "installed": "您網域專用的憑證已安裝到 BunkerWeb",
+      "received": "Cloudflare 已收到憑證",
+      "active": "Cloudflare 在每次造訪時出示憑證",
+      "alone": "不再接受所有 Cloudflare 客戶共用的憑證"
+    },
     "choice": {
       "off": "不要求",
       "log": "觀察",

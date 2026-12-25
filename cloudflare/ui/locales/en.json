@@ -264,6 +264,14 @@
     "soon": "The one of your domain. The one shared by all Cloudflare customers is accepted too, until the next pass of the plugin.",
     "outside": "The one of your domain, and the one shared by all Cloudflare customers for the names that belong to none of your domains.",
     "progress": "The one of your domain. Its progress is unknown.",
+    "moving": "Certificate change: step {{step}} of 4",
+    "expected": "The change should be over around {{date}}.",
+    "step": {
+      "installed": "Certificate of your domain installed on BunkerWeb",
+      "received": "Certificate received by Cloudflare",
+      "active": "Certificate shown by Cloudflare at each visit",
+      "alone": "Certificate shared by all Cloudflare customers no longer accepted"
+    },
     "choice": {
       "off": "Do not ask",
       "log": "Watch",

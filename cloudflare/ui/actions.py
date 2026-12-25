@@ -58,6 +58,8 @@ CHECKS = ("trust", "aop")
 OVERDUE = timedelta(days=14)
 # cf-manage-aop-certs leaves that long to the TLS sessions opened with the shared certificate.
 EXCLUSIVE_AFTER = timedelta(hours=25)
+# Before that, its hourly passes upload the certificate and turn it on, then see it active.
+ACTIVE_AFTER = timedelta(hours=2)
 PERIODS = {"minute": timedelta(minutes=1), "hour": timedelta(hours=1), "day": timedelta(days=1), "week": timedelta(weeks=1)}
 # Addresses of each check, so that a flood of one does not hide the other. The instances may keep tens of thousands of them, which take a
 # browser half a minute to display.
@@ -185,9 +187,10 @@ def _zone_status(raw):
 def _zone_certificates(raw):
     """The zones with a certificate of their own, by ID, and the services relying on it. Nothing is stored before the first one."""
     state = loads(raw) if raw else {"zones": {}, "services": {}}
-    # "end" is when the certificate that Cloudflare presents expires, "since" when the zone became ready.
+    # "end" is when the certificate that Cloudflare presents expires, "since" when the zone became ready, "changed" when the instances got
+    # something new to accept.
     zones = {
-        zone: {"name": str(stored["name"])} | {key: datetime.fromisoformat(stored[key]) if key in stored else None for key in ("end", "since")}
+        zone: {"name": str(stored["name"])} | {key: datetime.fromisoformat(stored[key]) if key in stored else None for key in ("end", "since", "changed")}
         for zone, stored in state["zones"].items()
     }
     services = {name: {"zones": {zone: zones[zone] for zone in service["zones"]}, "only": service["only"]} for name, service in state["services"].items()}
@@ -478,7 +481,18 @@ class Page:
             progress = _say("pulls.until", date=exclusive)
         else:
             progress = _say("pulls.soon")
-        return _cell(text, progress, detected, state=_worst(states))
+        cell = _cell(text, progress, detected, state=_worst(states))
+        if progress["key"] in ("pulls.setup", "pulls.until", "pulls.soon"):
+            cell["change"] = self.change(zones)
+        return cell
+
+    def change(self, zones):
+        """How far a service is from accepting the certificate of its zones only. The one that is the furthest from it tells."""
+        step = min((4 if zone["since"] else 3 if zone["end"] else 2 for zone in zones), default=1)
+        expected = None
+        if step in (2, 3) and all(zone["changed"] for zone in zones):
+            expected = _say("pulls.expected", date=max(self.now, *(zone["changed"] + ACTIVE_AFTER for zone in zones)) + EXCLUSIVE_AFTER)
+        return {"step": step, "title": _say("pulls.moving", step=step), "expected": expected}
 
     def presented(self, name, settings):
         """The state of a service that requires a client certificate, given the one that Cloudflare presents for each of its zones."""

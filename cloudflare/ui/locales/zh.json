@@ -264,6 +264,14 @@
     "soon": "您域名专用的证书。在插件下一次运行之前，也接受所有 Cloudflare 客户共用的证书。",
     "outside": "您域名专用的证书；对于不属于您任何域名的名称，接受所有 Cloudflare 客户共用的证书。",
     "progress": "您域名专用的证书。进度未知。",
+    "moving": "证书切换：第 {{step}} 步，共 4 步",
+    "expected": "切换预计在 {{date}} 左右完成。",
+    "step": {
+      "installed": "您域名专用的证书已安装到 BunkerWeb",
+      "received": "Cloudflare 已收到证书",
+      "active": "Cloudflare 在每次访问时出示证书",
+      "alone": "不再接受所有 Cloudflare 客户共用的证书"
+    },
     "choice": {
       "off": "不要求",
       "log": "观察",

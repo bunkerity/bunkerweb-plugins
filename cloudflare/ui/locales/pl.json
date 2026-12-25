@@ -264,6 +264,14 @@
     "soon": "Ten Twojej domeny. Ten wspólny dla wszystkich klientów Cloudflare też jest przyjmowany, do następnego uruchomienia wtyczki.",
     "outside": "Ten Twojej domeny, a dla nazw spoza Twoich domen ten wspólny dla wszystkich klientów Cloudflare.",
     "progress": "Ten Twojej domeny. Postęp konfiguracji jest nieznany.",
+    "moving": "Zmiana certyfikatu: krok {{step}} z 4",
+    "expected": "Zmiana powinna się zakończyć około {{date}}.",
+    "step": {
+      "installed": "Certyfikat Twojej domeny zainstalowany w BunkerWeb",
+      "received": "Certyfikat odebrany przez Cloudflare",
+      "active": "Certyfikat okazywany przez Cloudflare przy każdej wizycie",
+      "alone": "Certyfikat wspólny dla wszystkich klientów Cloudflare nie jest już przyjmowany"
+    },
     "choice": {
       "off": "Nie wymagaj",
       "log": "Obserwuj",

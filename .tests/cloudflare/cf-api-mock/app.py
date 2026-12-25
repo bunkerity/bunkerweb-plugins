@@ -30,6 +30,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
 from pathlib import Path
+from threading import Timer
 from urllib.parse import parse_qsl, urlparse
 
 from cryptography import x509
@@ -122,10 +123,10 @@ _lists = {}
 
 
 def present(zone):
-    """Cloudflare presents the latest certificate of the zone, or the shared one while zone AOP is off."""
-    latest = zone["certificates"][-1] if zone["enabled"] else None
+    """Cloudflare presents the latest certificate of the zone, or the shared one if it has none. While zone AOP is off, one that has some gets nothing."""
+    latest = zone["certificates"][-1] if zone["certificates"] else None
     new = Path("/certs/new")
-    new.write_text(latest["certificate"] + latest["private_key"] if latest else Path("/certs/client.pem").read_text())
+    new.write_text(Path("/certs/client.pem").read_text() if not latest else latest["certificate"] + latest["private_key"] if zone["enabled"] else "")
     new.replace(f"/certs/{zone['name']}.pem")
 
 
@@ -155,7 +156,8 @@ def zone_api(zone, body, *route):
             return zone["certificates"]
         case "POST", "origin_tls_client_auth":
             zone["certificates"].append({"id": f"aop-{next(_ids)}", "status": "active", "uploaded_on": datetime.now(timezone.utc).isoformat()} | body)
-            present(zone)
+            # Time for the plugin to turn zone AOP on, as it must.
+            Timer(2, present, [zone]).start()
             return zone["certificates"][-1]
         case "GET", "origin_tls_client_auth", "settings":
             return {"enabled": zone["enabled"]}

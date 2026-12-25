@@ -314,15 +314,14 @@ In `zone` scope, the plugin creates a client certificate, uploads it to Cloudfla
 **Then set `CLOUDFLARE_AOP_SCOPE=zone`, while the scheduler can reach all your instances.** Cloudflare must never present a certificate that they don't know yet: in `enforce` mode, one that misses this step denies everything until the pass that follows its return. The `cf-manage-aop-certs` job takes one step at a time, the first one right away and the others every hour:
 
 1. It creates the certificate and sends it to the instances, without its private key.
-2. It uploads the certificate and its key to Cloudflare, then deletes the key.
-3. It turns on the `Zone-level` setting: from now on, Cloudflare presents this certificate.
-4. It sees that the certificate is active and waits 25 hours, because Cloudflare can resume for a day the TLS sessions that it opened with the shared certificate.
-5. BunkerWeb no longer accepts the shared certificate, and the scheduler logs `Zone AOP for example.com is ready to reject the shared certificate`.
+2. It uploads the certificate and its key to Cloudflare, deletes the key and turns on the `Zone-level` setting: from now on, Cloudflare presents this certificate.
+3. It sees that the certificate is active and waits 25 hours, because Cloudflare can resume for a day the TLS sessions that it opened with the shared certificate.
+4. BunkerWeb no longer accepts the shared certificate, and the scheduler logs `Zone AOP for example.com is ready to reject the shared certificate`.
 
-This takes a little more than a day, and the [status page](#status-page) shows how far it has got. In the meantime BunkerWeb accepts both certificates: the change denies no visitor, and you are as protected as in `global` scope. NGINX also reloads once an hour, for about three days at first, then for two days when a new certificate is delivered and when an old one goes away: that is how an instance that was unreachable still learns about it.
+This takes a little more than a day, and the [status page](#status-page) shows how far it has got: the step that each service has reached, and when the change should be over. In the meantime BunkerWeb accepts both certificates, and you are as protected as in `global` scope. During step 2, Cloudflare may present no certificate for a moment, and `enforce` denies the visits that come right then. To let them in, stay in `log` until the status page shows that Cloudflare received the certificate. NGINX also reloads once an hour, for about three days at first, then for two days when a new certificate is delivered and when an old one goes away: that is how an instance that was unreachable still learns about it.
 
 > [!NOTE]
-> If you skipped the steps above and Authenticated Origin Pulls was never on in the zone, `enforce` denies everything until step 3: Cloudflare has no certificate to present.
+> If you skipped the steps above and Authenticated Origin Pulls was never on in the zone, `enforce` denies everything until step 2: Cloudflare has no certificate to present.
 
 **Afterwards:**
 

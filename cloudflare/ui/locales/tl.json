@@ -264,6 +264,14 @@
     "soon": "Ang sa iyong domain. Tinatanggap din ang pinagsasaluhan ng lahat ng customer ng Cloudflare, hanggang sa susunod na takbo ng plugin.",
     "outside": "Ang sa iyong domain, at ang pinagsasaluhan ng lahat ng customer ng Cloudflare para sa mga pangalang hindi kabilang sa alinman sa iyong mga domain.",
     "progress": "Ang sa iyong domain. Hindi alam ang pag-usad nito.",
+    "moving": "Pagpapalit ng certificate: hakbang {{step}} ng 4",
+    "expected": "Dapat matapos ang pagpapalit bandang {{date}}.",
+    "step": {
+      "installed": "Naka-install na sa BunkerWeb ang certificate ng iyong domain",
+      "received": "Natanggap na ng Cloudflare ang certificate",
+      "active": "Ipinapakita ng Cloudflare ang certificate sa bawat pagbisita",
+      "alone": "Hindi na tinatanggap ang certificate na pinagsasaluhan ng lahat ng customer ng Cloudflare"
+    },
     "choice": {
       "off": "Huwag hingin",
       "log": "Bantayan",

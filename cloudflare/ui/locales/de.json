@@ -264,6 +264,14 @@
     "soon": "Das Zertifikat Ihrer Domain. Das Zertifikat, das alle Cloudflare-Kunden gemeinsam haben, wird bis zum nächsten Durchlauf des Plugins ebenfalls angenommen.",
     "outside": "Das Zertifikat Ihrer Domain, und für die Namen, die zu keiner Ihrer Domains gehören, das Zertifikat, das alle Cloudflare-Kunden gemeinsam haben.",
     "progress": "Das Zertifikat Ihrer Domain. Der Stand ist unbekannt.",
+    "moving": "Zertifikatswechsel: Schritt {{step}} von 4",
+    "expected": "Der Wechsel sollte etwa am {{date}} abgeschlossen sein.",
+    "step": {
+      "installed": "Zertifikat Ihrer Domain auf BunkerWeb installiert",
+      "received": "Zertifikat von Cloudflare empfangen",
+      "active": "Zertifikat wird von Cloudflare bei jedem Besuch vorgezeigt",
+      "alone": "Gemeinsames Zertifikat aller Cloudflare-Kunden wird nicht mehr angenommen"
+    },
     "choice": {
       "off": "Nicht verlangen",
       "log": "Beobachten",

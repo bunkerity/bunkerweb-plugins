@@ -264,6 +264,14 @@
     "soon": "Milik domain Anda. Yang dipakai bersama oleh semua pelanggan Cloudflare juga diterima, sampai plugin berjalan lagi.",
     "outside": "Milik domain Anda, serta yang dipakai bersama oleh semua pelanggan Cloudflare untuk nama yang tidak termasuk domain Anda mana pun.",
     "progress": "Milik domain Anda. Kemajuannya tidak diketahui.",
+    "moving": "Pergantian sertifikat: langkah {{step}} dari 4",
+    "expected": "Pergantian diperkirakan selesai sekitar {{date}}.",
+    "step": {
+      "installed": "Sertifikat domain Anda terpasang di BunkerWeb",
+      "received": "Sertifikat diterima oleh Cloudflare",
+      "active": "Sertifikat ditunjukkan oleh Cloudflare pada setiap kunjungan",
+      "alone": "Sertifikat bersama semua pelanggan Cloudflare tidak lagi diterima"
+    },
     "choice": {
       "off": "Jangan minta",
       "log": "Pantau",

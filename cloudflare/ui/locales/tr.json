@@ -264,6 +264,14 @@
     "soon": "Alan adınızın sertifikası. Tüm Cloudflare müşterilerinin ortak sertifikası da eklentinin bir sonraki çalışmasına kadar kabul ediliyor.",
     "outside": "Alan adınızın sertifikası; alan adlarınızın hiçbirine ait olmayan adlar için de tüm Cloudflare müşterilerinin ortak sertifikası.",
     "progress": "Alan adınızın sertifikası. Kurulumun ilerlemesi bilinmiyor.",
+    "moving": "Sertifika değişimi: 4 adımdan {{step}}. adım",
+    "expected": "Değişimin tahminî bitişi: {{date}}.",
+    "step": {
+      "installed": "Alan adınızın sertifikası BunkerWeb’e yüklendi",
+      "received": "Sertifika Cloudflare’e ulaştı",
+      "active": "Cloudflare sertifikayı her ziyarette gösteriyor",
+      "alone": "Tüm Cloudflare müşterilerinin ortak sertifikası artık kabul edilmiyor"
+    },
     "choice": {
       "off": "İsteme",
       "log": "İzle",

@@ -128,12 +128,14 @@ def manage_zone(client, zone_id, name, previous):
                 raise ValueError("Missing AOP certificate ID")
             path.unlink()
             LOGGER.info(f"Uploaded the AOP certificate for {name}")
+            presented, end = [cert], cert.not_valid_after_utc
         certificates.add(staged)
     elif path.is_file():
         # A previous upload may have succeeded despite a lost response, or the owner supplied a certificate.
         path.unlink()
         LOGGER.info(f"Cloudflare already has an AOP certificate for {name}, removed the staged key")
-    # Not before Cloudflare lists a valid certificate, on a subsequent run.
+    # In the same run as the upload: with a zone certificate and this setting off, Cloudflare presents nothing at all, not
+    # even the shared certificate that the Global setting asks for. The instances already accept both.
     if not enabled and end > NOW and not timed_out and certificates <= delivered:
         if not api.settings.update(zone_id=zone_id, enabled=True).enabled:
             raise ValueError("AOP was not enabled")

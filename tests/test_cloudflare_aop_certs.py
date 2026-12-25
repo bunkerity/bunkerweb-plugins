@@ -85,7 +85,7 @@ def job(job, tmp_path, monkeypatch):
 
     def establish(**settings):
         """Generate, upload and enable, then let the shared certificate go."""
-        for _ in range(3):
+        for _ in range(2):
             job.run(**settings)
         job.remote["zone"][0].status = "active"
         job.run(**settings)
@@ -124,9 +124,7 @@ def test_stages_delivers_uploads_then_waits_for_active_and_tls_sessions(job, cap
     assert uploaded.certificate == public
     private = job.certs.create.call_args.kwargs["private_key"]
     assert serialization.load_pem_private_key(private.encode(), password=None).public_key() == cert.public_key()
-    job.settings.update.assert_not_called()
-    assert not job.events
-    assert job.run() == 1
+    # Right away: until then, Cloudflare presents no certificate at all.
     job.settings.update.assert_called_once_with(zone_id="zone", enabled=True)
     assert datetime.fromisoformat(job.state()["zones"]["zone"]["end"]) == cert.not_valid_after_utc
     assert "since" not in job.state()["zones"]["zone"]
@@ -161,8 +159,8 @@ def test_redelivers_for_two_days_after_each_change_without_rewriting_the_cache(j
     job.now += timedelta(hours=1)
     assert job.run() == 1
     job.certs.create.assert_called_once()
-    assert not job.events
-    # Cloudflare lists it from now on, which gives its end.
+    # Its end is known from now on.
+    assert job.events
     assert job.run() == 1
     job.events.clear()
     job.now += timedelta(hours=46)
@@ -346,8 +344,6 @@ def test_failing_zone_keeps_its_state_while_another_changes(job):
     assert state["zones"]["other"]["certificates"]
     job.settings.get.side_effect = lambda *, zone_id: SimpleNamespace(enabled=zone_id in job.enabled)
     job.certs.create.assert_not_called()
-    assert job.run(**settings) == 1
-    assert job.enabled == {"zone"}
     assert job.run(**settings) == 1
     assert job.enabled == {"zone", "other"}
 

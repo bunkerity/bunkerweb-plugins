@@ -264,6 +264,14 @@
     "soon": "O do seu domínio. O compartilhado por todos os clientes da Cloudflare também é aceito, até a próxima passagem do plugin.",
     "outside": "O do seu domínio, e o compartilhado por todos os clientes da Cloudflare para os nomes que não pertencem a nenhum dos seus domínios.",
     "progress": "O do seu domínio. O andamento é desconhecido.",
+    "moving": "Troca de certificado: etapa {{step}} de 4",
+    "expected": "A troca deve terminar por volta de {{date}}.",
+    "step": {
+      "installed": "Certificado do seu domínio instalado no BunkerWeb",
+      "received": "Certificado recebido pela Cloudflare",
+      "active": "Certificado apresentado pela Cloudflare a cada visita",
+      "alone": "Certificado compartilhado por todos os clientes da Cloudflare não é mais aceito"
+    },
     "choice": {
       "off": "Não pedir",
       "log": "Monitorar",

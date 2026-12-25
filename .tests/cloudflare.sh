@@ -356,7 +356,7 @@ replay hours --later 24
 expect_uploads "a renewed certificate is uploaded a day after its delivery" "zone-com zone-org" ""
 replay hours --later 1
 wait_for "example.org still accepts the shared certificate" presents client 403 "$org"
-expect "$accepted" "example.com, enabled an hour ago, still accepts the shared certificate" cf-client --cert /certs/client.pem "$aop"
+expect "$accepted" "example.com, active for an hour, still accepts the shared certificate" cf-client --cert /certs/client.pem "$aop"
 replay hours --later 25 --offline
 expect "$accepted" "an instance that the scheduler could not reach goes on as before" cf-client --cert /certs/client.pem "$aop"
 replay hours

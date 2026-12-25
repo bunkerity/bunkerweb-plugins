@@ -105,8 +105,10 @@ service.controls[kind] %} {% set locked = field.locked or not editable %}
   <summary>
     <span class="cloudflare-name fw-semibold">{{ service.name }}</span>
     <span class="cloudflare-side"
-      >{{ icon(service.state) }} {{ tr("state." ~ service.state ~ ".title")
-      }}</span
+      >{{ icon(service.state) }} {{ tr("state." ~ service.state ~ ".title") }}{%
+      if (service.cells.pulls or {}).change %}<br /><small
+        >{{ say(service.cells.pulls.change.title) }}</small
+      >{% endif %}</span
     >
   </summary>
   <p class="mt-2 mb-2">{{ tr("state." ~ service.state ~ ".text") }}</p>
@@ -142,7 +144,25 @@ service.controls[kind] %} {% set locked = field.locked or not editable %}
         </div>
         {% endif %} {% for note in (cell or {}).notes if note.key not in said
         %}<small class="d-block text-break mt-1">{{ say(note) }}</small>{%
-        endfor %}
+        endfor %} {% set change = (cell or {}).change %} {% if change %}
+        <ol class="small ps-3 mt-2 mb-0">
+          {% for step in ("installed", "received", "active", "alone") %} {% set
+          current = loop.index == change.step %}
+          <li
+            class="{{ 'fw-semibold' if current }}"
+            aria-current="{{ 'step' if current else 'false' }}"
+          >
+            <i
+              class="bx {{ 'bx-time-five text-info' if current else 'bx-check text-success' if loop.index < change.step else 'bx-circle text-secondary' }}"
+              aria-hidden="true"
+            ></i>
+            {{ tr("pulls.step." ~ step) }}
+          </li>
+          {% endfor %}
+        </ol>
+        {% if change.expected %}<small class="d-block mt-1"
+          >{{ say(change.expected) }}</small
+        >{% endif %} {% endif %}
       </div>
     </div>
     {% endfor %} {% if editable %}
@@ -235,6 +255,7 @@ service.controls[kind] %} {% set locked = field.locked or not editable %}
   }
   .cloudflare-side {
     flex: 0 1 15rem;
+    text-wrap: balance;
   }
   .cloudflare-line {
     scroll-margin-top: 13rem;
