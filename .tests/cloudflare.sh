@@ -371,6 +371,7 @@ done
 expect "$accepted" "global scope in the same zone: the shared certificate gets in" cf-client --cert /certs/client.pem "$www"
 expect "$accepted" "global scope in the same zone: the certificate of the zone does too" cf-client --cert /certs/example.com.pem "$www"
 expect 403 "global scope in the same zone: a certificate signed by another CA does not" cf-client --cert /certs/rogue.pem "$www"
+expect 403 "global scope with a custom CA: the certificate of another zone does not" cf-client --cert /certs/example.org.pem "$www"
 
 # Where one half of the pair uploaded for example.com can be read: traces <CERTIFICATE|PRIVATE KEY>. The first
 # lines are left out: those of the key hold the modulus, which is in the certificate as well.

@@ -292,7 +292,7 @@ class TestDownloadJob:
 
     def test_an_interrupted_switch_never_trusts_the_former_ca(self, job, monkeypatch):
         first, new = job.url + "/first", job.url + "/new"
-        pem = (PLUGIN / "data/aop_ca.pem").read_text()
+        pem = (PLUGIN / "data/aop_ca.pem").read_text(encoding="utf-8")
         monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
         monkeypatch.setenv("CLOUDFLARE_AOP_CA_URL", first)
         job.pages["/first"] = job.pages["/new"] = (200, pem)

@@ -29,9 +29,9 @@ describe("cloudflare helpers", function()
 	describe("aop_allowed", function()
 		local state = {
 			zones = {
-				a = { certificates = { "old", "new" } },
-				b = { certificates = { "second" } },
-				c = { certificates = { "other" } },
+				a = { name = "example.com", certificates = { "old", "new" } },
+				b = { name = "example.net", certificates = { "second" } },
+				c = { name = "example.org", certificates = { "other" } },
 			},
 			services = {
 				ready = { zones = { "a", "b" }, only = true },
@@ -63,6 +63,19 @@ describe("cloudflare helpers", function()
 					assert.is_false(allowed(nil, nil))
 				end)
 			end
+			it("with a custom CA, only knows the certificate of the zone of the host in " .. scope, function()
+				local function allowed(name, cert, host)
+					return helpers.aop_allowed(scope, state, name, failed, cert, host)
+				end
+				for _, name in ipairs({ "waiting", "missing", "unknown" }) do
+					assert.is_true(allowed(name, "old", "example.com"))
+					assert.is_true(allowed(name, "old", "www.example.com"))
+					assert.is_false(allowed(name, "other", "www.example.com"))
+					assert.is_false(allowed(name, "old", "badexample.com"))
+					assert.is_false(allowed(name, "old", "com"))
+					assert.is_true(helpers.aop_allowed(scope, state, name, "SUCCESS", "custom", "www.example.com"))
+				end
+			end)
 		end
 	end)
 

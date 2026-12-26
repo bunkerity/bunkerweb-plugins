@@ -15,7 +15,9 @@ function _M.failure(bw, peer, reason, enforce, security_mode)
 end
 
 -- A zone certificate is presented to every origin in the zone, including those still in global scope.
-function _M.aop_allowed(scope, state, server, verify, raw)
+-- The shared CA already lets in any customer of Cloudflare, so the certificate of any known zone is as good,
+-- custom hostnames included. Another CA is stricter: "host" is then given, and has to belong to the zone.
+function _M.aop_allowed(scope, state, server, verify, raw, host)
 	local service = scope == "zone" and state and state.services[server]
 	local exclusive = service and service.only
 	if verify == "SUCCESS" and not exclusive then
@@ -27,7 +29,7 @@ function _M.aop_allowed(scope, state, server, verify, raw)
 	local cert = raw:gsub("%s", "")
 	for key, value in pairs(exclusive and service.zones or state.zones) do
 		local zone = state.zones[exclusive and value or key]
-		if zone then
+		if zone and (exclusive or not host or ("." .. host):sub(-#zone.name - 1) == "." .. zone.name) then
 			for _, known in ipairs(zone.certificates) do
 				if known == cert then
 					return true

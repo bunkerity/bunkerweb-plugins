@@ -317,7 +317,7 @@ In `zone` scope, the plugin creates a client certificate, uploads it to Cloudfla
 **Check this first.** Cloudflare presents this certificate to _every_ origin of the zone, not only to BunkerWeb:
 
 - **Other servers that check the shared certificate** will refuse it: another web server, a BunkerWeb that uses the core mTLS plugin, a second BunkerWeb cluster. Make them accept a certificate of your own as well, then upload that one to Cloudflare, in the `Zone-level` section. The plugin uses what it finds in the zone, and only creates a certificate if there is no valid one.
-- **Custom hostnames** (Cloudflare for SaaS) don't belong to the zone. Leave their services in `global` scope, where the certificate of the zone is accepted too.
+- **Custom hostnames** (Cloudflare for SaaS) don't belong to the zone. Leave their services in `global` scope, where the certificate of the zone is accepted too, unless you changed `CLOUDFLARE_AOP_CA_URL`: with another CA, a service only accepts the certificate of the zone that the requested name belongs to.
 - **Durable Objects** (Cloudflare Workers) reach your server without this certificate. BunkerWeb would deny their requests.
 - **Per-hostname certificates** take precedence at Cloudflare, and the plugin doesn't manage them. If you use some, stay in `global` scope and set `CLOUDFLARE_AOP_CA_URL` to the CA that signed them, in `log` mode until the `cf-aop-ca-download` job has succeeded: the plugin never uses the shared CA in its place. Give the scheduler a volume for `/data` as well: without it, `enforce` mode denies everything each time the scheduler starts, until its jobs are done.
 

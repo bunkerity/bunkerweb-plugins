@@ -46,6 +46,7 @@ local pairs = pairs
 local open = io.open
 
 local ENOENT = 2
+local SHARED_CA_URL = "https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem"
 
 -- Strip the request headers an upstream might wrongly believe to come from Cloudflare
 -- (CLOUDFLARE_STRIP_SPOOFED_HEADERS). Module-local: it needs no instance state.
@@ -377,7 +378,8 @@ function cloudflare:access()
 		local verify = var.ssl_client_verify
 		local state = self.datastore:get("plugin_cloudflare_aop_zones", true)
 		local cert = state and var.ssl_client_raw_cert
-		if not aop_allowed(self.variables["CLOUDFLARE_AOP_SCOPE"], state, var.server_name, verify, cert) then
+		local host = self.variables["CLOUDFLARE_AOP_CA_URL"] ~= SHARED_CA_URL and var.host or nil
+		if not aop_allowed(self.variables["CLOUDFLARE_AOP_SCOPE"], state, var.server_name, verify, cert, host) then
 			-- The variable has no value over plain HTTP, which can't carry a certificate at all:
 			-- letting it through would make port 80 a way around the check.
 			local reason = "connection did not present a valid Cloudflare client certificate ("
