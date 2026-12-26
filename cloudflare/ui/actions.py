@@ -893,7 +893,7 @@ def pre_render(**kwargs):
         if page.instances is None:
             ret["error"] = "Could not retrieve the plugin status"
         return ret
-    except Exception as e:
+    except BaseException as e:
         # Never the message itself, as above. Without data, the template says that the page is broken.
         logger = getLogger("UI")
         logger.debug("".join(format_tb(e.__traceback__)))

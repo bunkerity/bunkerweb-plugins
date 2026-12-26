@@ -92,19 +92,17 @@ try:
         LOGGER.info("AOP CA is identical to the cached one, reload is not needed")
         sys_exit(0)
 
-    # Only once its replacement is there: without any selector, the PEM left would pass for one of 1.14, which is trusted.
-    # The PEM goes first, for the same reason.
-    if former := [path.name for path in JOB.job_path.glob("aop_ca-*.conf") if path.name != selector and path.is_file()]:
-        for name in ("aop_ca.pem", *former):
-            removed, err = JOB.del_cache(name)
-            if not removed:
-                raise RuntimeError(f"Could not remove the previous AOP CA: {err}")
-
     cached, err = JOB.cache_file("aop_ca.pem", content, checksum=new_hash)
     if not cached:
         LOGGER.error(f"Error while caching the AOP CA : {err}")
         sys_exit(2)
     cached_any = True
+    # Only once the PEM is that of the new URL: without any selector, it passes for one of 1.14, which is trusted.
+    for path in JOB.job_path.glob("aop_ca-*.conf"):
+        if path.name != selector and path.is_file():
+            removed, err = JOB.del_cache(path.name)
+            if not removed:
+                raise RuntimeError(f"Could not remove the previous AOP CA directive: {err}")
     if selected != CACHED_CA:
         cached, err = JOB.cache_file(selector, CACHED_CA)
         if not cached:

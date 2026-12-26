@@ -387,7 +387,7 @@ With `CLOUDFLARE_EDGE_BAN_RULE=yes`, the plugin creates a WAF custom rule in the
 - **Only the bans of BunkerWeb itself are sent**, up to 10,000 addresses. The decisions of the CrowdSec plugin stay in BunkerWeb, which goes on applying them.
 - **A service may have many domains**, in different zones and accounts. The plugin finds them from its server names: it keeps one list per account, all with the same bans, and one rule per zone. The token of the service has to reach them all, which one token can do for the accounts you are a member of. Otherwise, split the service in two, each with its token. The status page names the domains that the token doesn't reach.
 - **An account that fails doesn't hold the others back.** The job logs an error with the ID of the account, and goes on with the next one.
-- **The plugin never takes over a list of yours.** Apart from the default `bunkerweb_bans` in the account of `CLOUDFLARE_ACCOUNT_ID`, where earlier versions left no description, it only touches the lists whose description contains `BunkerWeb`, which it writes when it creates one. The Free plan allows one list per account: if you already have one, Cloudflare refuses the second, and the job logs it.
+- **The plugin removes every address that is not a current ban from the list it uses.** Before you turn the sync on, make sure that no list of yours has the name in `CLOUDFLARE_BAN_LIST_NAME`, in any of the accounts concerned. As a safeguard, apart from the default `bunkerweb_bans` in the account of `CLOUDFLARE_ACCOUNT_ID`, where earlier versions left no description, it refuses a list whose description doesn't contain `BunkerWeb`, which it writes when it creates one. The Free plan allows one list per account: if you already have one, Cloudflare refuses the second, and the job logs it.
 - **For a rule of your own**, without `CLOUDFLARE_EDGE_BAN_RULE`, set `CLOUDFLARE_ACCOUNT_ID` to the account that must receive the bans. This one uses the global tokens.
 - **The list is common to the whole account.** A ban that BunkerWeb limits to one service applies at Cloudflare to every service that has the rule.
 
@@ -550,8 +550,9 @@ Version 1.14 knows neither the certificate of a zone nor the edge ban rule, and 
 1. Set `CLOUDFLARE_EDGE_BAN_RULE=no`, wait for the next pass of `cf-edge-ban-rule`, and check that its rule is gone from the Cloudflare dashboard.
 2. Set `CLOUDFLARE_AOP_MODE=log` and `CLOUDFLARE_AOP_SCOPE=global`.
 3. At Cloudflare, make sure that the `Global` setting of Authenticated Origin Pulls is on, then turn off `Zone-level`.
-4. Install 1.14, and only go back to `enforce` once the logs show no more visitor without a valid certificate.
-5. If you use `CLOUDFLARE_DENY_NON_TRUSTED_IPS=yes`, check that `cf-trusted-ips-download` succeeded and that `/var/cache/bunkerweb/cloudflare/` holds `ipv4.list` and `ipv6.list`, on each instance too. Version 1.14 doesn't ship these lists: until it has downloaded them, it lets everyone in.
+4. If you use `CLOUDFLARE_DENY_NON_TRUSTED_IPS=yes`, first close your firewall to everything but [Cloudflare's ranges](https://www.cloudflare.com/ips/) and the addresses you trust. Version 1.14 doesn't ship these ranges: until it has downloaded them, it lets everyone in.
+5. Install 1.14, and only go back to `enforce` once the logs show no more visitor without a valid certificate.
+6. Only open the firewall again once `cf-trusted-ips-download` has succeeded and `/var/cache/bunkerweb/cloudflare/` holds `ipv4.list` and `ipv6.list`, on each instance too.
 
 # Troubleshooting
 

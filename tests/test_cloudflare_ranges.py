@@ -283,6 +283,25 @@ class TestDownloadJob:
         job.cache.cache_file("aop_ca-other.conf", b"")
         assert trusted_ca(render_aop(url, job.cache), job.cache) == bundled
 
+    def test_a_ca_that_went_missing_does_not_break_the_configuration(self, job, monkeypatch):
+        """BunkerWeb 1.6.17 runs the jobs of a plugin together, and one may sweep away what another has just cached."""
+        from cloudflare_helpers import CF_AOP_CA_DEFAULT_URL as url
+
+        job.cache.cache_file(f"aop_ca-{sha256(url.encode()).hexdigest()}.conf", b"")
+        assert trusted_ca(render_aop(url, job.cache), job.cache) == ["ssl_trusted_certificate /etc/bunkerweb/plugins/cloudflare/data/aop_ca.pem;"]
+
+    def test_an_interrupted_switch_never_trusts_the_former_ca(self, job, monkeypatch):
+        first, new = job.url + "/first", job.url + "/new"
+        pem = (PLUGIN / "data/aop_ca.pem").read_text()
+        monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
+        monkeypatch.setenv("CLOUDFLARE_AOP_CA_URL", first)
+        job.pages["/first"] = job.pages["/new"] = (200, pem)
+        assert job.run("cf-aop-ca-download.py") == 1
+        monkeypatch.setenv("CLOUDFLARE_AOP_CA_URL", new)
+        monkeypatch.setattr(job.cache, "cache_file", lambda *args, **kwargs: (False, "read-only"))
+        assert job.run("cf-aop-ca-download.py") == 2
+        assert not trusted_ca(render_aop(new, job.cache), job.cache)
+
     @pytest.mark.parametrize("path", ("", "/custom"))
     def test_an_upgrade_keeps_the_ca_in_use_and_downloads_it_again(self, job, monkeypatch, path):
         from cloudflare_helpers import CF_AOP_CA_DEFAULT_URL
