@@ -14,8 +14,9 @@ from dnsrecords_dns import PublicZone  # type: ignore
 PATIENCE = 10.0
 CONNECT_PATIENCE = 2.5
 PAUSE = 1.0
-# In seconds: how long a list of records is good enough to write by, then between two readings of a change that does not show yet.
-FRESH = 5.0
+# In seconds: how long a list of records is good enough to write by, as Cloudflare has no conditions for a change and limits the number of requests.
+# Then between two readings of a change that does not show yet.
+FRESH = 1.0
 PAUSES = (0.5, 1.0, 2.0, 4.0)
 COMMENT = "Managed by BunkerWeb (dnsrecords)"
 # Bad credentials, as certbot knows them. Cloudflare does not always answer 401 or 403.

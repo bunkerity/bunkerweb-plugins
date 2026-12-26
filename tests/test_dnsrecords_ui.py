@@ -831,10 +831,13 @@ def test_only_a_preview_of_these_settings_can_be_applied(save):
     # Everything else can still be saved.
     assert save(old, adds(ttl="600"))[1] == {"DNSRECORDS_TTL": "600"}
     assert save(Database(entry(state="to_create"), **preview), adds(mode="apply"))[1] == {"DNSRECORDS_MODE": "apply"}
+    # What changes in the same save is not in the preview either.
+    unseen = {"saved": False, "errors": [{"field": "mode", "key": "error.unseen"}]}
+    assert save(Database(entry(state="to_create"), **preview), adds(mode="apply", ttl="600")) == (unseen, None)
     # There is nothing to wait for before the first run, and a plugin that already writes goes on.
     first = Database(**SETUP)
     first.state, first.runs = None, []
-    assert save(first, adds(mode="apply"))[1] == {"DNSRECORDS_MODE": "apply"}
+    assert save(first, adds(mode="apply", ttl="600"))[1] == {"DNSRECORDS_MODE": "apply", "DNSRECORDS_TTL": "600"}
     applied = Database(entry(), **SETUP | {"DNSRECORDS_MODE": "apply"})
     applied.plugin["config_changed"] = True
     assert save(applied, adds(ttl="600"))[1] == {"DNSRECORDS_TTL": "600"}
@@ -1747,6 +1750,8 @@ actions["find-address"](button).then(() => console.log(JSON.stringify([input.val
     [
         # Something was typed while waiting, and another tab saved something after this one: only the state that this page made is known to it.
         ({"ended": "2", "seen": "another"}, {"busy": False, "seen": "mine", "saved": '"sent"', "told": ["save.saving", "save.waiting", "update"]}),
+        # A run that ended before these settings were stored says nothing of them.
+        ({"ended": "2", "seen": "first"}, {"busy": False, "seen": "first", "saved": "before", "told": ["save.saving", "save.waiting", "update", "save.late"]}),
         # Three minutes without a run. What was typed is still guarded, whether it was saved or not.
         ({"ended": "1", "seen": "mine"}, {"busy": False, "seen": "mine", "saved": "before", "told": ["save.saving", "save.waiting", "update", "save.late"]}),
         ({"ended": "1", "seen": "first"}, {"busy": False, "seen": "first", "saved": "before", "told": ["save.saving", "save.waiting", "update", "save.late"]}),
@@ -1817,6 +1822,9 @@ now = { ...now, targets: [1], accounts: [] };
 take();
 now = { ...now, accounts: [1], services: { "a.example.com": { account: "2" } } };
 take();
+now = { ...now, services: undefined, proxied: "no" };
+take();
+now = { ...now, proxied: undefined };
 // Saved without a new page: it still shows what the job made of the settings of before, even if everything looks the same again.
 settle({ services: {} });
 now = { ...now, services: {} };
@@ -1825,9 +1833,9 @@ console.log(JSON.stringify(told));
 """
     refused = ["update", "take.unsaved"]
     parts = ["const settle = ", "const leads = ", "const actions = ", 'page.addEventListener("click"']
-    assert script_says(parts, scene) == ["open", "update"] * 2 + refused * 4
+    assert script_says(parts, scene) == ["open", "update"] * 2 + refused * 5
     # Nor when the page itself was opened before the job knew the settings.
-    assert script_says(parts, scene.replace("current: true", "current: false")) == refused * 6
+    assert script_says(parts, scene.replace("current: true", "current: false")) == refused * 7
 
 
 def test_a_name_is_taken_over_and_saved_at_once():

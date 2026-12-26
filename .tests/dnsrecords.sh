@@ -9,10 +9,17 @@ WORKDIR=/tmp/bunkerweb-plugins/dnsrecords
 
 fail() {
 	echo "❌ $1"
-	docker compose logs
-	docker compose unpause >/dev/null 2>&1
-	docker compose down -v
 	exit 1
+}
+
+# Also when the script is interrupted, maybe with a paused container.
+finish() {
+	local status=$?
+	trap - EXIT
+	[ "$status" = 0 ] || docker compose logs
+	docker compose unpause >/dev/null 2>&1
+	docker compose down -v || status=1
+	exit "$status"
 }
 
 # Create working directory (plugin data may be owned by uid 101 from a prior run, so
@@ -38,6 +45,8 @@ fi
 do_and_check_cmd sed -i.bak -e "s@bunkerity/bunkerweb:.*\$@bunkerweb:tests@" -e "s@bunkerity/bunkerweb-scheduler:.*\$@bunkerweb-scheduler:tests@" "$WORKDIR/docker-compose.yml"
 
 cd "$WORKDIR" || exit 1
+trap finish EXIT
+trap "exit 130" INT TERM
 
 client() {
 	docker compose exec -T client python3 /e2e/client.py "$@"
@@ -287,6 +296,5 @@ echo "✅ No secret in the log of the scheduler"
 if [ "$1" = "verbose" ] ; then
 	docker compose logs
 fi
-docker compose down -v
 
 echo "ℹ️ dnsrecords tests done"

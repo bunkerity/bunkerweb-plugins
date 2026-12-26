@@ -1549,8 +1549,8 @@ provider ~ "_" ~ one.key %}
 
     // What decides where a name will lead.
     const leads = () => {
-      const { accounts: from, targets: to, services: own } = read();
-      return JSON.stringify([from, to, own]);
+      const { accounts: from, targets: to, services: own, proxied } = read();
+      return JSON.stringify([from, to, own, proxied]);
     };
     let opened;
 
@@ -1854,7 +1854,8 @@ provider ~ "_" ~ one.key %}
         const now =
           (await post({ action: "status" }).catch(() => {})) ?? before;
         if (now.failed && !before.failed) return refuse(failed);
-        if (now.ended === before.ended) continue;
+        // Another run may end before these settings are stored.
+        if (now.ended === before.ended || now.seen === stored.seen) continue;
         const sent = JSON.stringify(settings);
         if (JSON.stringify(read()) === sent) return reload();
         // What was typed meanwhile is not lost. Never the state that is there now: another tab may have made it.

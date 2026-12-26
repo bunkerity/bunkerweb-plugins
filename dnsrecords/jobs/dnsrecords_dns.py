@@ -114,13 +114,13 @@ class PublicZone(Connector):
     def _exchange(self, message: dns.message.Message, server: str) -> dns.message.Message:
         return dns.query.udp_with_fallback(message, server, timeout=SERVER_PATIENCE)[0]
 
-    def _served(self, zone: str, name: str, rtypes: Tuple[str, ...] = ("A", "AAAA")) -> Optional[Set[Tuple[str, str]]]:
+    def _served(self, zone: str, name: str) -> Optional[Set[Tuple[str, str]]]:
         """The type and content of the addresses, or of the alias, that the name servers of a zone have for a name. None if they cannot tell."""
         servers = self._nameservers(zone)
         for server in servers.copy():
             found: Set[Tuple[str, str]] = set()
             try:
-                for rtype in rtypes:
+                for rtype in ("A", "AAAA"):
                     question = dns.message.make_query(name, rtype)
                     question.flags &= ~dns.flags.RD
                     answer = self._exchange(question, server)
@@ -150,9 +150,9 @@ class PublicZone(Connector):
     def visible(self, zone: str, name: str, records: List[Record]) -> Optional[bool]:
         wanted = {(record["type"], record["content"]) for record in records if record["type"] in {"A", "AAAA", "CNAME"}}
         alias = any(rtype == "CNAME" for rtype, _ in wanted)
-        found = self._served(zone, name, ("A", "AAAA") if alias else tuple(sorted({rtype for rtype, _ in wanted})))
+        found = self._served(zone, name)
         if found is None:
             return None
-        # Behind its proxy, or in place of an alias, the provider answers with addresses of its own.
+        # Behind its proxy, or in place of an alias, the provider answers with addresses of its own. Not only at the apex: Cloudflare can do it for any alias.
         replaced = any(record["proxied"] for record in records) or alias and self.flattens
         return found == wanted or replaced and any(rtype != "CNAME" for rtype, _ in found)

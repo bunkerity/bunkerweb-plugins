@@ -380,7 +380,7 @@ CREDENTIALS = {
 
 
 def credentials(provider, tmp_path):
-    (tmp_path / "key.pem").write_text(KEY)
+    (tmp_path / "key.pem").write_text(KEY, encoding="utf-8")
     return {key: str(tmp_path / value) if value == "key.pem" else value for key, value in CREDENTIALS[provider].items()}
 
 
@@ -1142,7 +1142,7 @@ def test_a_silent_process_is_killed(program, monkeypatch, tmp_path):
     assert done["one.example.com"] == []
     assert said(done["two.example.com"]) == ("no_answer", {}, True)
     assert said(done["three.example.com"]) == ("no_answer", {}, False)
-    assert run(["ps", "-p", (tmp_path / "pid").read_text()], capture_output=True).returncode == 1
+    assert run(["ps", "-p", (tmp_path / "pid").read_text(encoding="utf-8")], capture_output=True).returncode == 1
     started = monotonic()
     for zone in ("example.com", "example.net"):
         with pytest.raises(Problem) as raised:
@@ -1185,7 +1185,7 @@ def test_secrets_only_go_through_the_input(program, monkeypatch, tmp_path):
     monkeypatch.setenv("REQUESTS_CA_BUNDLE", "/ca.pem")
     seen = tmp_path / "seen"
     program(f"open({str(seen)!r}, 'w').write(json.dumps([request['options'], sys.argv, dict(os.environ)]))\n{FIRST}").read("example.com", ["one.example.com"])
-    options, arguments, environment = json.loads(seen.read_text())
+    options, arguments, environment = json.loads(seen.read_text(encoding="utf-8"))
     assert options["auth_token"] == "SECRET"
     assert "SECRET" not in json.dumps([arguments, environment])
     assert (environment["https_proxy"], environment["REQUESTS_CA_BUNDLE"], environment["PATH"]) == ("http://192.0.2.1:3128", "/ca.pem", environ["PATH"])
@@ -1217,7 +1217,7 @@ def test_a_module_that_this_version_of_lexicon_does_not_have(monkeypatch, tmp_pa
     (tmp_path / "lexicon" / "_private" / "providers").mkdir(parents=True)
     for name in ("lexicon", "lexicon/_private", "lexicon/_private/providers"):
         (tmp_path / name / "__init__.py").touch()
-    (tmp_path / "lexicon" / "config.py").write_text("class ConfigResolver:\n    pass\n")
+    (tmp_path / "lexicon" / "config.py").write_text("class ConfigResolver:\n    pass\n", encoding="utf-8")
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))
     with pytest.raises(Problem) as raised:
         Lexicon("ovh", CREDENTIALS["ovh"]).read("example.com", ["app.example.com"])

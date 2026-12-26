@@ -473,7 +473,8 @@ def test_name_server_without_an_address(servers, resolver):
     "name, records, seen",
     [
         ("bw.example.com", [record("A", "192.0.2.7"), record("AAAA", "2001:db8::7")], True),
-        ("bw.example.com", [record("AAAA", "2001:db8::7")], True),
+        # An address that the provider no longer has is still served.
+        ("bw.example.com", [record("AAAA", "2001:db8::7")], False),
         ("bw.example.com", [record("A", "192.0.2.8")], False),
         ("bw.example.com", [record("A", "192.0.2.7"), record("A", "192.0.2.8")], False),
         ("bw.example.com", [record("CNAME", "bw.example.net")], False),
@@ -482,7 +483,7 @@ def test_name_server_without_an_address(servers, resolver):
         ("www.example.com", [record("A", "192.0.2.7")], False),
         ("absent.example.com", [record("A", "192.0.2.7")], False),
         # The other types of the name are not what is checked.
-        ("bw.example.com", [record("A", "192.0.2.7"), record("TXT", '"kept"')], True),
+        ("bw.example.com", [record("A", "192.0.2.7"), record("AAAA", "2001:db8::7"), record("TXT", '"kept"')], True),
         # Behind the proxy, the addresses are those of the provider.
         ("bw.example.com", [record("A", "203.0.113.7", True)], True),
         ("bw.example.com", [record("CNAME", "bw.example.net", True)], True),
@@ -504,8 +505,8 @@ def test_visible_when_the_provider_flattens_aliases(servers):
     assert zone.visible("example.com", "bw.example.com", [record("A", "192.0.2.8", False)]) is False
 
 
-def test_one_question_is_enough_for_a_name_in_place(servers):
+def test_one_question_is_enough_for_an_alias(servers):
     zone = PublicZone()
     zone.visible("example.com", "www.example.com", [record("CNAME", "bw.example.com")])
     zone.visible("example.com", "bw.example.com", [record("A", "192.0.2.7")])
-    assert [name for server in servers.values() for name, _ in server.asked] == ["www.example.com", "bw.example.com"]
+    assert [name for server in servers.values() for name, _ in server.asked] == ["www.example.com", "bw.example.com", "bw.example.com"]

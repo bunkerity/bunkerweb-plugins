@@ -468,6 +468,8 @@ def test_apply_without_a_previous_read(dns_server, by_hand):
         ),
         # The name was created.
         ("raced5", None, [("add", 300, "A", "192.0.2.9")], [], [record("A", "192.0.2.2")]),
+        # It was delegated.
+        ("raced6", None, [("add", 300, "NS", "ns1.example.net.")], [], [record("A", "192.0.2.2")]),
     ],
 )
 def test_name_changed_between_reading_and_writing(dns_server, by_hand, credentials, name, before, meanwhile, delete, create):

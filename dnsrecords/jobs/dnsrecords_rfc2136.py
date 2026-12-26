@@ -214,6 +214,9 @@ class Rfc2136(PublicZone):
             # Next to any other type, the server would ignore the alias and still say that all is well, once the addresses are deleted.
             for rtype in OTHERS:
                 update.absent(owner, rtype)
+        elif create and name != zone:
+            # Delegated since it was read: nobody would see its addresses.
+            update.absent(owner, "NS")
         for record in delete:
             update.delete(owner, record["type"], text(record))
         for record in create:

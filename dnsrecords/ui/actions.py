@@ -1071,6 +1071,9 @@ def _save(db, posted, seen):
         return refused(*({"field": fields[key], "key": "error.invalid"} for key in shared.keys() - checked.keys()))
     if not writes:
         return {"saved": True, "changed": False}
+    if writes.get("DNSRECORDS_MODE") == "apply" and len(writes) > 1 and _proposes(db):
+        # What changes in this very save is not in the preview.
+        return refused({"field": "mode", "key": "error.unseen"})
 
     def save():
         wait_applying()
@@ -1139,6 +1142,12 @@ def _outdated(db):
         return False
     runs = _runs(db.get_jobs())
     return not (runs and _current(db, runs, float(stored["last_update"])))
+
+
+def _proposes(db):
+    """Whether the last run worked out where a name must lead. Not before the first settings, which can be applied at once."""
+    stored = db.get_job_cache_file(JOB, "state.json", plugin_id="dnsrecords", with_info=True)
+    return bool(stored) and any(name.get("wanted") for name in loads(stored["data"])["names"])
 
 
 def pre_render(**kwargs):

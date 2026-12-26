@@ -611,7 +611,7 @@
     "njalla": "Chez Njalla, créez un jeton d’API dans les réglages de votre compte.",
     "nsone": "Chez NS1, créez une clé d’API qui a le droit de voir et de gérer vos domaines.",
     "ovh": "Chez OVH, créez une clé d’application avec les droits GET, POST, PUT et DELETE sur « /domain/zone/* ». Vous recevez trois valeurs à copier ici.",
-    "pdns": "Dans la configuration de PowerDNS, activez l’API avec « api=yes » et « webserver=yes ». La clé est la valeur de « api-key ». L’adresse ressemble à « http://192.0.2.10:8081 », et BunkerWeb doit pouvoir la joindre.",
+    "pdns": "Dans la configuration de PowerDNS, activez l’API avec « api=yes » et « webserver=yes ». La clé est la valeur de « api-key ». L’adresse ressemble à « http://192.0.2.10:8081 », et BunkerWeb doit pouvoir la joindre. Avec « http », la clé circule en clair : gardez-la sur un réseau privé, ou utilisez « https ».",
     "porkbun": "Chez Porkbun, ouvrez « API Access » et créez une clé. Activez ensuite « API Access » dans les détails de chaque domaine à gérer.",
     "rfc2136": "Créez une clé avec la commande « tsig-keygen » et ajoutez-la à la configuration du serveur. Autorisez-la ensuite à modifier vos domaines, avec « update-policy » ou « allow-update ».",
     "route53": "Chez AWS, créez une clé d’accès pour un utilisateur IAM qui peut lister vos domaines dans Route 53, et lire et changer leur contenu.",
@@ -696,6 +696,7 @@
     "name_twice": "Un de ces noms est déjà dans une autre exception.",
     "names_needed": "Indiquez les noms de cette exception.",
     "stale": "Rien n’a été enregistré : ces réglages ont changé depuis l’ouverture de cette page. Rechargez-la, puis refaites vos changements.",
-    "outdated": "Cet aperçu date d’avant vos derniers changements. Attendez le prochain passage du plugin, dans l’heure au plus tard, rechargez cette page, puis choisissez « Appliquer »."
+    "outdated": "Cet aperçu date d’avant vos derniers changements. Attendez le prochain passage du plugin, dans l’heure au plus tard, rechargez cette page, puis choisissez « Appliquer ».",
+    "unseen": "Cet aperçu ne montre pas les autres changements que vous enregistrez maintenant. Enregistrez-les d’abord en « Aperçu », attendez le prochain passage du plugin, rechargez cette page, puis choisissez « Appliquer »."
   }
 }

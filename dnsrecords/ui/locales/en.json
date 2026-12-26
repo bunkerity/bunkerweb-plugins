@@ -611,7 +611,7 @@
     "njalla": "At Njalla, create an API token in the settings of your account.",
     "nsone": "At NS1, create an API key that is allowed to view and manage your domains.",
     "ovh": "At OVH, create an application key with the GET, POST, PUT and DELETE rights on “/domain/zone/*”. You get three values to copy here.",
-    "pdns": "In the configuration of PowerDNS, turn the API on with “api=yes” and “webserver=yes”. The key is the value of “api-key”. The address looks like “http://192.0.2.10:8081”, and BunkerWeb must be able to reach it.",
+    "pdns": "In the configuration of PowerDNS, turn the API on with “api=yes” and “webserver=yes”. The key is the value of “api-key”. The address looks like “http://192.0.2.10:8081”, and BunkerWeb must be able to reach it. With “http”, the key crosses the network unencrypted: keep it to a private network, or use “https”.",
     "porkbun": "At Porkbun, open “API Access” and create a key. Then turn “API Access” on in the details of each domain to manage.",
     "rfc2136": "Create a key with the “tsig-keygen” command and add it to the configuration of the server. Then allow it to change your domains, with “update-policy” or “allow-update”.",
     "route53": "At AWS, create an access key for an IAM user that can list your domains in Route 53, and read and change their content.",
@@ -696,6 +696,7 @@
     "name_twice": "One of these names is already in another exception.",
     "names_needed": "Enter the names of this exception.",
     "stale": "Nothing was saved: these settings have changed since this page was opened. Reload it, then make your changes again.",
-    "outdated": "This preview is older than your last changes. Wait for the next run of the plugin, within the hour, reload this page, then choose “Apply”."
+    "outdated": "This preview is older than your last changes. Wait for the next run of the plugin, within the hour, reload this page, then choose “Apply”.",
+    "unseen": "This preview does not show the other changes that you are saving now. Save them in “Preview” first, wait for the next run of the plugin, reload this page, then choose “Apply”."
   }
 }
