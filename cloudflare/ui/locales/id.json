@@ -1,0 +1,432 @@
+{
+  "broken": "Halaman ini tidak dapat dibuat. Log UI web menjelaskan penyebabnya.",
+  "unknown": "Tidak diketahui",
+  "date": "{{date}}",
+  "more": "{{number}} lagi",
+  "verdict": {
+    "fix": {
+      "title": "Ada yang perlu diperbaiki",
+      "text": "Mulai dari poin pertama di bawah: itu yang paling mendesak."
+    },
+    "unsure": {
+      "title": "Tak ada yang perlu diperbaiki, tetapi ada yang belum diperiksa",
+      "text": "Daftar di bawah menyebutkan yang mana."
+    },
+    "ok": {
+      "title": "Semuanya beres",
+      "text": "Plugin berjalan dan melakukan apa yang diminta pengaturan Anda."
+    },
+    "unused": {
+      "title": "Belum ada layanan yang memakai Cloudflare",
+      "text": "Buka sebuah layanan, pilih plugin Cloudflare, lalu aktifkan."
+    }
+  },
+  "fact": {
+    "services": "Layanan yang memakai plugin ini",
+    "bans": "Alamat yang dilarang di Cloudflare",
+    "updating": "Sedang diperbarui"
+  },
+  "fix": {
+    "heading": "Perlu diperbaiki",
+    "todo": "Yang harus dilakukan",
+    "instances": {
+      "title": "Beberapa instans BunkerWeb tidak merespons",
+      "why": "Halaman ini tidak tahu apa-apa tentang instans tersebut, dan bisa jadi layanan Anda tidak dilindunginya.",
+      "action": "Periksa statusnya di halaman Instans, lalu baca lognya."
+    },
+    "ranges": {
+      "title": "Kunjungan langsung tidak bisa diblokir",
+      "why": "Instans ini tidak punya daftar alamat Cloudflare. Mereka tidak bisa membedakan Cloudflare dari yang lain, sehingga semua orang dibiarkan masuk.",
+      "action": "Mulai ulang instans ini. Jika belum cukup, pasang ulang plugin."
+    },
+    "refused": {
+      "title": "Layanan ini menolak pengunjung",
+      "why": "Layanan ini mewajibkan sertifikat Cloudflare, tetapi Cloudflare tidak menunjukkannya untuk domain yang tertera di sampingnya: semua pengunjung domain tersebut ditolak.",
+      "action": "Agar pengunjung bisa langsung masuk, pilih “Pantau” untuk sertifikat Cloudflare di setiap layanan ini. Setelah itu, perbaiki poin tentang domainnya, di bawah."
+    },
+    "self_signed": {
+      "title": "Cloudflare menolak sertifikat server Anda",
+      "why": "BunkerWeb menunjukkan sertifikat yang ditandatangani sendiri (self-signed), dan mode yang dipilih di Cloudflare tidak menerimanya. Pengunjung domain yang tertera di samping layanan ini melihat pesan kesalahan.",
+      "action": "Pastikan “Diurus plugin” dipilih untuk sertifikat HTTPS layanan ini, lalu matikan pengaturan di bawah."
+    },
+    "plain": {
+      "title": "Cloudflare tidak mengenkripsi koneksinya ke BunkerWeb",
+      "why": "Pengunjung Anda bisa mendapat galat (terlalu banyak pengalihan), atau apa yang mereka kirim bisa dibaca di tengah jalan.",
+      "action": "Di Cloudflare, pilih mode enkripsi Full (strict), setelah setiap situs di domain tersebut punya sertifikat yang valid."
+    },
+    "unpresented": {
+      "title": "Cloudflare tidak menunjukkan sertifikat yang diminta layanan Anda",
+      "why": "Layanan yang mewajibkannya menolak semua pengunjung domain. Layanan lain hanya mencatatnya.",
+      "action": "Di Cloudflare, aktifkan Authenticated Origin Pulls, pada tingkat yang tertera di samping domain."
+    },
+    "paused": {
+      "title": "Cloudflare sedang dijeda untuk domain ini",
+      "why": "Pengunjung mencapai server Anda secara langsung. Layanan yang hanya menerima Cloudflare menolak mereka, layanan lain kehilangan perlindungannya, dan peramban bisa menampilkan peringatan sertifikat.",
+      "action": "Di Cloudflare, akhiri jeda tersebut."
+    },
+    "late": {
+      "title": "Pekerjaan otomatis tidak lagi berjalan",
+      "why": "Sertifikat tidak lagi diperbarui, dan halaman ini mungkin sudah usang.",
+      "action": "Pastikan scheduler berjalan, lalu baca lognya."
+    },
+    "no_certificate": {
+      "title": "Sertifikat HTTPS tidak ada",
+      "why": "Cloudflare tidak bisa menjangkau layanan ini lewat HTTPS, kecuali layanan itu punya sertifikat dari sumber lain.",
+      "action": "Pastikan token Cloudflare diizinkan membuat sertifikat. Jika layanan ini punya sertifikat sendiri, pilih “Saya urus sendiri” di masing-masing layanan."
+    },
+    "certificate": {
+      "title": "Sertifikat HTTPS akan segera kedaluwarsa",
+      "why": "Sertifikat ini seharusnya sudah diperbarui. Setelah kedaluwarsa, pengunjung Anda bisa mendapat galat.",
+      "action": "Pastikan token Cloudflare diizinkan membuat sertifikat, lalu baca log pekerjaannya."
+    },
+    "zone_certificate": {
+      "title": "Sertifikat yang ditunjukkan Cloudflare ke BunkerWeb segera kedaluwarsa",
+      "why": "Setelah kedaluwarsa, semua pengunjung domain ditolak, bahkan oleh layanan yang hanya mencatat bahwa sertifikat tidak ada.",
+      "action": "Plugin seharusnya sudah memperbaruinya: baca log pekerjaannya. Jika Anda sendiri yang menambahkan sertifikat ini di Cloudflare, tambahkan yang baru di sana."
+    },
+    "zone_pulls": {
+      "title": "Cloudflare masih menunjukkan sertifikat yang tidak diminta layanan mana pun",
+      "why": "Layanan Anda bisa menolaknya, dan setelah kedaluwarsa semua pengunjung domain ditolak.",
+      "action": "Di Cloudflare, pastikan dulu Authenticated Origin Pulls aktif pada tingkat Global, atau pilih “Pantau” di layanan yang mewajibkan sertifikat itu. Setelah itu, matikan pada tingkat domain (Zone-level). Atau buat layanan di domain tersebut meminta sertifikat ini."
+    },
+    "cf-trusted-ips-download": {
+      "title": "Daftar alamat Cloudflare tidak bisa diperbarui",
+      "why": "Daftar terakhir yang diketahui tetap dipakai. Jika sejak itu Cloudflare menambah alamat, pengunjung yang datang lewat alamat tersebut bisa ditolak.",
+      "action": "Buka halaman Pekerjaan, baca log pekerjaan ini, lalu jalankan lagi."
+    },
+    "cf-manage-origin-certs": {
+      "title": "Sertifikat HTTPS tidak bisa diperiksa",
+      "why": "Sertifikat mungkin tidak dibuat atau diperbarui.",
+      "action": "Buka halaman Pekerjaan, baca log pekerjaan ini, lalu jalankan lagi."
+    },
+    "cf-aop-ca-download": {
+      "title": "Acuan untuk mengenali Cloudflare tidak bisa diperbarui",
+      "why": "Acuan terakhir yang diketahui tetap dipakai. Jika sejak itu sudah berubah, sertifikat Cloudflare mungkin tidak lagi dikenali.",
+      "action": "Buka halaman Pekerjaan, baca log pekerjaan ini, lalu jalankan lagi."
+    },
+    "cf-manage-aop-certs": {
+      "title": "Sertifikat domain Anda tidak bisa diperiksa",
+      "why": "Sertifikat mungkin tidak dibuat atau diperbarui, dan layanan Anda mungkin terus menerima sertifikat yang dipakai bersama oleh semua pelanggan Cloudflare.",
+      "action": "Buka halaman Pekerjaan, baca log pekerjaan ini, lalu jalankan lagi."
+    },
+    "cf-edge-ban-sync": {
+      "title": "Larangan tidak bisa dikirim ke Cloudflare",
+      "why": "Larangan baru mungkin belum ada di sana, dan alamat yang sejak itu sudah dibebaskan mungkin masih diblokir.",
+      "action": "Buka halaman Pekerjaan, baca log pekerjaan ini, lalu jalankan lagi."
+    },
+    "cf-edge-ban-rule": {
+      "title": "Aturan pemblokir alamat terlarang tidak bisa diperiksa",
+      "why": "Aturan itu mungkin tidak ada atau sudah usang di Cloudflare.",
+      "action": "Buka halaman Pekerjaan, baca log pekerjaan ini, lalu jalankan lagi."
+    },
+    "cf-zone-status": {
+      "title": "Status domain Anda tidak bisa dibaca di Cloudflare",
+      "why": "Keterangan halaman ini tentang domain Anda mungkin sudah usang.",
+      "action": "Buka halaman Pekerjaan, baca log pekerjaan ini, lalu jalankan lagi."
+    },
+    "unreadable": {
+      "title": "Plugin tidak punya akses ke domain Cloudflare Anda",
+      "why": "Plugin tidak bisa mengelola sertifikat domain Anda maupun aturan pemblokir alamat terlarang. Tanpa token yang valid, sertifikat HTTPS juga tidak bisa dibuat.",
+      "action": "Periksa token Cloudflare layanan ini: token harus valid dan diizinkan membaca domain Anda."
+    },
+    "outside": {
+      "title": "Beberapa nama tidak termasuk domain Cloudflare Anda mana pun",
+      "why": "Nama-nama ini tidak tercakup oleh sertifikat domain Anda maupun aturan pemblokir alamat terlarang.",
+      "action": "Izinkan token Cloudflare membaca domainnya, atau hapus nama-nama ini dari layanan."
+    },
+    "rule_setup": {
+      "title": "Alamat terlarang tidak diblokir di Cloudflare",
+      "why": "Anda memintanya, tetapi BunkerWeb belum mengirim larangannya ke Cloudflare.",
+      "action": "Isi pengaturan di bawah."
+    },
+    "rule": {
+      "title": "Alamat terlarang mungkin tidak diblokir di Cloudflare",
+      "why": "Anda memintanya, tetapi aturan pemblokirnya tidak ada atau tidak bisa dipastikan.",
+      "action": "Pastikan token Cloudflare diizinkan mengelola aturan firewall, lalu baca log pekerjaannya."
+    },
+    "lost_rule": {
+      "title": "Ada aturan pemblokir yang tertinggal di Cloudflare",
+      "why": "Tidak ada lagi token yang bisa membaca domain ini, sehingga plugin tidak bisa memperbarui aturan itu ataupun menghapusnya. Aturan itu mungkin terus memblokir alamat yang sejak itu sudah dibebaskan BunkerWeb.",
+      "action": "Beri lagi sebuah token Cloudflare akses ke domain ini: plugin akan memperbarui aturan itu, atau menghapusnya. Jika tidak bisa, hapus sendiri aturan itu di Cloudflare."
+    },
+    "full": {
+      "title": "Cloudflare tidak memverifikasi sertifikat server Anda",
+      "why": "Cloudflare akan menerima server apa pun yang menyamar sebagai server Anda.",
+      "action": "Di Cloudflare, pilih mode enkripsi Full (strict), setelah setiap situs di domain tersebut punya sertifikat yang valid."
+    }
+  },
+  "unchecked": {
+    "heading": "Tidak bisa diperiksa",
+    "settings": "Pengaturan layanan Anda tidak bisa dibaca.",
+    "statuses": "Instans tidak bisa dibaca: tidak ada tanda bahwa plugin berjalan.",
+    "metrics": "Tidak ada instans yang memberikan angkanya: tidak diketahui apakah ada kunjungan yang diblokir.",
+    "jobs": "Riwayat pekerjaan otomatis tidak bisa dibaca.",
+    "never": "Pekerjaan otomatis ini belum pernah berjalan.",
+    "bans": "Jumlah alamat yang dilarang di Cloudflare belum diketahui.",
+    "status": "Status domain Cloudflare Anda belum diketahui. Status dibaca setiap jam.",
+    "zones": "Plugin tidak bisa membaca domain Cloudflare Anda. Beri token valid yang diizinkan untuk itu.",
+    "ssl": "Mode enkripsi yang dipilih di Cloudflare tidak bisa dibaca. Token mungkin tidak diizinkan.",
+    "pulls": "Tidak diketahui apakah Cloudflare menunjukkan sertifikatnya untuk domain ini. Token mungkin tidak diizinkan membacanya.",
+    "authority": "Anda memilih otoritas sertifikat sendiri: halaman ini tidak bisa memastikan apakah Cloudflare menunjukkan sertifikat yang benar.",
+    "stored_certificate": "Sertifikat HTTPS layanan ini tidak bisa dibaca.",
+    "zone_certificates": "Sertifikat domain Anda tidak bisa dibaca.",
+    "rules": "Status aturan pemblokir alamat terlarang tidak bisa dibaca."
+  },
+  "technical": {
+    "heading": "Rincian teknis",
+    "where": "Di Cloudflare",
+    "setting": "Pengaturan",
+    "permission": "Izin token",
+    "job": "Pekerjaan",
+    "instance": "Instans",
+    "addresses": "Daftar alamat Cloudflare diperbarui",
+    "domains": "Domain dibaca di Cloudflare",
+    "bans": "Larangan dikirim ke Cloudflare",
+    "never": "Belum ada yang berhasil baru-baru ini"
+  },
+  "note": {
+    "expires": "kedaluwarsa pada {{date}}",
+    "expired": "sudah kedaluwarsa pada {{date}}",
+    "last_run": "terakhir dijalankan: {{date}}",
+    "last_success": "Terakhir berhasil: {{date}}",
+    "no_success": "Belum ada yang berhasil baru-baru ini",
+    "unknown_certificate": "sertifikat tidak dikenal",
+    "unconfirmed": "belum dipastikan"
+  },
+  "services": {
+    "heading": "Layanan Anda",
+    "others": "Layanan yang tidak memakai Cloudflare: {{number}}",
+    "none": "Tidak ada layanan yang memakai plugin ini.",
+    "unreadable": "Pengaturan layanan Anda tidak bisa dibaca.",
+    "settings": "Token Cloudflare dan opsi lanjutan",
+    "search": "Cari",
+    "search_hint": "Layanan, domain, atau alamat",
+    "show": "Tampilkan",
+    "all": "Semua",
+    "no_match": "Tidak ada yang cocok dengan pencarian Anda."
+  },
+  "state": {
+    "fix": {
+      "title": "Perlu diperbaiki",
+      "text": "Daftar di bagian atas halaman menjelaskan yang harus dilakukan."
+    },
+    "unknown": {
+      "title": "Belum dipastikan",
+      "text": "Tidak ada tanda bahwa plugin menyaring kunjungan layanan ini."
+    },
+    "closed": {
+      "title": "Hanya Cloudflare",
+      "text": "Hanya kunjungan yang lewat Cloudflare yang bisa masuk."
+    },
+    "watch": {
+      "title": "Dipantau, tidak diblokir",
+      "text": "Kunjungan yang tidak lewat Cloudflare dicatat, tetapi tetap masuk."
+    },
+    "open": {
+      "title": "Terbuka bagi kunjungan langsung",
+      "text": "Siapa pun yang tahu alamat server Anda bisa masuk tanpa lewat Cloudflare."
+    },
+    "off": {
+      "title": "Tidak memakai Cloudflare",
+      "text": "BunkerWeb tidak melakukan hal khusus untuk layanan ini."
+    }
+  },
+  "web_only": "Hanya layanan web",
+  "zone": {
+    "label": "Domain di Cloudflare",
+    "help": "Domain di akun Cloudflare Anda yang menaungi layanan ini.",
+    "none": "Tidak ada",
+    "paused": "Dijeda di Cloudflare: {{names}}",
+    "outside": "Tidak ada di domain Anda mana pun: {{names}}"
+  },
+  "clients": {
+    "label": "Kunjungan langsung",
+    "help": "Kunjungan yang mencapai server Anda tanpa lewat Cloudflare.",
+    "blocked": "Diblokir",
+    "noted": "Dicatat, tidak diblokir",
+    "allowed": "Diizinkan",
+    "detect": "BunkerWeb dalam mode deteksi untuk layanan ini: tidak ada yang diblokir.",
+    "choice": {
+      "no": "Biarkan masuk",
+      "yes": "Blokir"
+    },
+    "effect": {
+      "no": "Siapa pun yang tahu alamat server Anda akan bisa masuk tanpa lewat Cloudflare.",
+      "yes": "Hanya kunjungan yang lewat Cloudflare yang akan masuk, bahkan kunjungan Anda pun ditolak jika langsung ke server. Pastikan dulu layanan ini berstatus Proxied (awan oranye) di halaman DNS Cloudflare.",
+      "detect": "BunkerWeb dalam mode deteksi untuk layanan ini: kunjungan ini hanya akan dicatat.",
+      "paused": "Cloudflare dijeda untuk {{names}}: pengunjungnya langsung ke server Anda, dan semuanya akan ditolak.",
+      "outside": "Nama-nama ini tidak ada di domain Cloudflare mana pun yang bisa dibaca token: {{names}}. Jika pengunjungnya langsung ke server Anda, semuanya akan ditolak.",
+      "unsure": "Halaman ini tidak bisa memastikan bahwa layanan ini lewat Cloudflare. Jika tidak, semua pengunjungnya akan ditolak."
+    }
+  },
+  "pulls": {
+    "label": "Sertifikat Cloudflare",
+    "help": "Pada setiap kunjungan, Cloudflare bisa membuktikan identitasnya dengan menunjukkan sertifikat, seperti kartu identitas.",
+    "required": "Diwajibkan",
+    "noted": "Diperiksa, tetapi tidak ada yang diblokir",
+    "off": "Tidak diminta",
+    "replaced": "Digantikan oleh pengaturan plugin mTLS",
+    "shared": "Yang dipakai bersama oleh semua pelanggan Cloudflare.",
+    "custom": "Yang ditandatangani otoritas pilihan Anda.",
+    "own": "Hanya milik domain Anda.",
+    "setup": "Milik domain Anda, sedang disiapkan. Sementara itu, yang dipakai bersama oleh semua pelanggan Cloudflare juga diterima.",
+    "until": "Milik domain Anda. Yang dipakai bersama oleh semua pelanggan Cloudflare juga diterima, sampai {{date}}.",
+    "soon": "Milik domain Anda. Yang dipakai bersama oleh semua pelanggan Cloudflare juga diterima, sampai plugin berjalan lagi.",
+    "outside": "Milik domain Anda, serta yang dipakai bersama oleh semua pelanggan Cloudflare untuk nama yang tidak termasuk domain Anda mana pun.",
+    "progress": "Milik domain Anda. Kemajuannya tidak diketahui.",
+    "moving": "Pergantian sertifikat: langkah {{step}} dari 4",
+    "expected": "Pergantian diperkirakan selesai sekitar {{date}}.",
+    "step": {
+      "installed": "Sertifikat domain Anda terpasang di BunkerWeb",
+      "received": "Sertifikat diterima oleh Cloudflare",
+      "active": "Sertifikat ditunjukkan oleh Cloudflare pada setiap kunjungan",
+      "alone": "Sertifikat bersama semua pelanggan Cloudflare tidak lagi diterima"
+    },
+    "choice": {
+      "off": "Jangan minta",
+      "log": "Pantau",
+      "enforce": "Wajibkan"
+    },
+    "effect": {
+      "off": "BunkerWeb tidak akan memeriksa sertifikat ini lagi.",
+      "log": "Kunjungan yang datang tanpa sertifikat ini akan masuk, dan akan didaftar di halaman ini.",
+      "clean": "Tidak ada kunjungan terbaru yang akan ditolak.",
+      "noted": "Kunjungan terbaru yang seharusnya ditolak: {{number}}. Lihat dulu asalnya, di kunjungan mencurigakan di bawah.",
+      "unwatched": "Kunjungan yang datang tanpa sertifikat ini akan ditolak. Untuk mengetahui yang mana lebih dulu, pilih “Pantau” selama beberapa hari.",
+      "detect": "BunkerWeb dalam mode deteksi untuk layanan ini: kunjungan tanpa sertifikat ini hanya akan dicatat.",
+      "plain": "Semua pengunjung {{names}} akan ditolak: di sana Cloudflare tidak mengenkripsi koneksinya ke BunkerWeb, sehingga tidak bisa menunjukkan sertifikatnya.",
+      "unpresented": "Semua pengunjung {{names}} akan ditolak: di sana Cloudflare tidak menunjukkan sertifikat ini. Aktifkan dulu Authenticated Origin Pulls di Cloudflare.",
+      "unsure": "Halaman ini tidak bisa memastikan bahwa Cloudflare menunjukkan sertifikat ini untuk setiap nama di layanan ini. Untuk nama yang tidak, semua pengunjung akan ditolak.",
+      "unseen": "Halaman ini belum bisa mengetahui siapa yang akan ditolak. Tetap gunakan “Pantau” selama beberapa hari, dengan semua instans berjalan dan metrik layanan ini aktif."
+    }
+  },
+  "ssl": {
+    "label": "Koneksi dari Cloudflare ke server Anda",
+    "help": "Paruh kedua perjalanan, setelah kunjungan sampai di Cloudflare.",
+    "verified": "Terenkripsi dan terverifikasi",
+    "encrypted": "Terenkripsi, tidak diverifikasi",
+    "plain": "Tidak terenkripsi",
+    "refused": "Ditolak Cloudflare",
+    "mode": "Mode yang dipilih di Cloudflare: {{mode}}"
+  },
+  "certificate": {
+    "label": "Sertifikat HTTPS",
+    "help": "Sertifikat yang ditunjukkan server Anda kepada Cloudflare. Plugin membuat dan memperbaruinya.",
+    "valid": "Berlaku sampai {{date}}",
+    "expired": "Kedaluwarsa pada {{date}}",
+    "other": "BunkerWeb lebih dulu memakai sertifikat lain, karena pengaturan {{setting}}. Sertifikat dari plugin hanya akan dipakai jika sertifikat itu tidak ada.",
+    "unmanaged": "Tidak dikelola plugin",
+    "pending": "Belum dibuat",
+    "missing": "Tidak ada",
+    "no_token": "Plugin memerlukan token Cloudflare untuk membuatnya.",
+    "choice": {
+      "yes": "Diurus plugin",
+      "no": "Saya urus sendiri"
+    },
+    "effect": {
+      "yes": "Plugin akan membuat sertifikat dan memperbaruinya. Hanya Cloudflare yang mengenalinya: peramban yang langsung ke server akan menampilkan peringatan.",
+      "no": "Plugin tidak akan lagi menyediakan sertifikat untuk layanan ini. Tanpa sertifikat lain, pengunjung Anda akan melihat galat.",
+      "no_token": "Plugin memerlukan token Cloudflare untuk membuatnya: tambahkan di opsi lanjutan."
+    }
+  },
+  "rule": {
+    "label": "Alamat terlarang diblokir di Cloudflare",
+    "help": "Alamat yang dilarang BunkerWeb dihentikan sebelum mencapai server Anda.",
+    "on": "Ya",
+    "off": "Tidak",
+    "missing": "Belum terpasang",
+    "unconfirmed": "Belum dipastikan",
+    "suspended": "Ditangguhkan",
+    "suspended_in": "Seseorang mematikan aturan ini di Cloudflare: {{names}}",
+    "changed": "Melakukan hal lain",
+    "changed_to": "Seseorang mengubah tindakan aturan ini di Cloudflare: {{actions}}",
+    "choice": {
+      "no": "Tidak",
+      "yes": "Ya"
+    },
+    "effect": {
+      "no": "Cloudflare akan meloloskan alamat terlarang. BunkerWeb tetap memblokirnya.",
+      "yes": "Plugin akan mengirim larangan BunkerWeb ke akun Cloudflare Anda, dalam sebuah daftar alamat, dan menambahkan aturan firewall ke domain Anda. Larangan dari semua layanan Anda ikut berlaku, meskipun layanan ini dalam mode deteksi atau alamatnya ada di daftar putihnya. Paket gratis mengizinkan satu daftar per akun dan lima aturan per domain.",
+      "setup": "Tidak ada yang diblokir di Cloudflare sampai BunkerWeb mengirim larangannya ke sana. Setelah disimpan, halaman ini akan mendaftar pengaturan yang harus diisi. Sejak saat itu, larangan dari semua layanan Anda ikut berlaku, meskipun layanan ini dalam mode deteksi atau alamatnya ada di daftar putihnya."
+    }
+  },
+  "token": {
+    "label": "Token Cloudflare",
+    "help": "Kunci yang memungkinkan plugin bertindak di Cloudflare. Satu token dapat mencakup beberapa domain, bahkan di beberapa akun Cloudflare.",
+    "saved": "Token sudah disimpan. Token tidak pernah ditampilkan: ketik yang lain untuk menggantinya.",
+    "none": "Belum ada token.",
+    "permissions": "Berikan hanya izin untuk fitur yang Anda gunakan. Untuk sertifikat: Zone:Read, SSL and Certificates:Edit. Untuk alamat yang diblokir: Zone:Read, Zone WAF:Edit, Account Filter Lists:Edit.",
+    "create": "Buat token di Cloudflare"
+  },
+  "visits": {
+    "heading": "Kunjungan mencurigakan",
+    "text": "Kunjungan ini tidak lewat Cloudflare, atau tidak ada yang membuktikannya. BunkerWeb hanya menyimpan yang terbaru.",
+    "limits": "Tidak dihitung di sini: layanan TCP dan UDP, yang kunjungan terblokirnya hanya ada di log, dan layanan yang metriknya dimatikan.",
+    "none": "Tidak ada kunjungan mencurigakan belakangan ini.",
+    "unknown": "Tidak diketahui: tidak ada instans yang memberikan angkanya.",
+    "unwatched": "Tidak ada layanan Anda yang memeriksa asal kunjungannya.",
+    "default_server": "Bukan nama layanan mana pun",
+    "trust": "Kunjungan langsung, tanpa Cloudflare",
+    "aop": "Kunjungan tanpa bukti bahwa asalnya dari Cloudflare",
+    "why": "Biasanya Cloudflare membuktikan identitasnya dengan sertifikat. Di sini, sertifikat itu tidak ada atau tidak diterima.",
+    "denied": "Diblokir",
+    "noted": "Dibiarkan masuk",
+    "before": "Dibiarkan masuk sebelum pemblokiran diaktifkan",
+    "count": "Kunjungan: {{number}}",
+    "last": "Terakhir: {{date}}",
+    "addresses": "Asal kunjungan",
+    "partial": "Alamat lama yang tidak ditampilkan: {{number}}",
+    "message": "Pesan terakhir di log"
+  },
+  "bans": {
+    "heading": "Alamat yang dilarang di Cloudflare",
+    "blocked": "BunkerWeb melarang alamat ini dan mengirimnya ke Cloudflare, yang memblokirnya untuk:",
+    "listed": "BunkerWeb melarang alamat ini dan mengirimnya ke Cloudflare, yang belum memblokirnya untuk layanan mana pun. Untuk itu, buka sebuah layanan dan jawab “Ya” pada “Alamat terlarang diblokir di Cloudflare”.",
+    "none": "Tidak ada alamat yang dilarang saat ini.",
+    "updating": "Cloudflare sedang menerapkan perubahan. Daftar akan muncul lagi dalam satu menit.",
+    "known": "BunkerWeb tidak bisa mengirim larangan terbarunya ke Cloudflare. Ini daftar terakhir yang diketahui, dari {{date}}: yang diblokir Cloudflare bisa berbeda.",
+    "last": "Pembaruan terakhir yang berhasil:",
+    "manage": "Lihat atau cabut larangan di BunkerWeb"
+  },
+  "scope": {
+    "label": "Sertifikat yang diterima",
+    "choice": {
+      "global": "Milik semua pelanggan Cloudflare",
+      "zone": "Milik domain saya"
+    },
+    "effect": {
+      "global": "Pelanggan Cloudflare lain bisa menyamar sebagai Anda. Di Cloudflare, pastikan dulu Authenticated Origin Pulls aktif pada tingkat Global, atau pilih “Pantau” di sini: jika tidak, semua pengunjung bisa ditolak. Setelah itu, matikan pada tingkat domain (Zone-level), sebelum sertifikatnya kedaluwarsa.",
+      "zone": "Plugin akan membuat sertifikat untuk domain Anda di Cloudflare, lalu tidak menerima yang lain. Token Cloudflare memerlukan izin Zone:Read dan SSL and Certificates:Edit.",
+      "no_token": "Plugin memerlukan token Cloudflare untuk membuat sertifikat ini. Sampai saat itu, plugin menerima milik semua pelanggan Cloudflare."
+    }
+  },
+  "use": {
+    "label": "Gunakan Cloudflare untuk layanan ini",
+    "help": "BunkerWeb menemukan alamat asli pengunjung Anda di balik Cloudflare, dan pilihan di halaman ini berlaku.",
+    "choice": {
+      "yes": "Ya",
+      "no": "Tidak"
+    },
+    "effect": {
+      "yes": "Pilih ini jika pengunjung layanan ini lewat Cloudflare. Tidak ada kunjungan yang akan diblokir. Jika token Cloudflare sudah diisi, plugin juga akan membuat sertifikat HTTPS yang hanya dikenali Cloudflare.",
+      "blocking": "Pilihan lain pada layanan ini sudah memblokir kunjungan, dan akan langsung berlaku: semua pengunjung yang tidak lewat Cloudflare akan ditolak.",
+      "no": "BunkerWeb akan menganggap alamat Cloudflare sebagai alamat pengunjung Anda, dan bisa melarangnya. Kunjungan langsung akan masuk, dan sertifikat HTTPS dari plugin tidak akan dipakai lagi."
+    }
+  },
+  "save": {
+    "submit": "Simpan",
+    "cancel": "Batal",
+    "confirm": "Saya mengerti bahwa pengunjung bisa ditolak atau melihat galat.",
+    "saving": "Menyimpan…",
+    "saved": "Tersimpan. BunkerWeb menerapkannya ke pengunjung Anda dalam waktu sekitar satu menit.",
+    "unchanged": "BunkerWeb mempertahankan nilai lama: pengaturan ini masih draf, atau berasal dari tempat lain.",
+    "locked": "Diatur di luar antarmuka ini (variabel lingkungan, label Docker…): ubah di sana.",
+    "gone": "Layanan ini sudah tidak ada. Muat ulang halaman.",
+    "failed": "Tidak ada yang disimpan. Muat ulang halaman lalu coba lagi.",
+    "reader": "Hanya administrator yang bisa mengubah pilihan ini."
+  },
+  "link": {
+    "jobs": "Pekerjaan",
+    "instances": "Instans"
+  }
+}

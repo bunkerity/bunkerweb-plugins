@@ -17,8 +17,12 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Jobs whose cache is never read by an instance, so nothing has to be shipped.
+# Jobs that need no marker, most of them because no instance reads their cache.
 EXEMPT = {
+    "cf-edge-ban-rule.py": "ban_rules.json is read by the next run of this same job",
+    "cf-edge-ban-sync.py": "edge_bans.json is read from the database by the web UI",
+    "cf-zone-status.py": "zone_status.json is read from the database by the web UI",
+    "cf-manage-aop-certs.py": "aop_zones.json is delivered by the run that writes it, which exits 1 or 3",
     # The ownership registry the push job keeps for itself, scheduler-side only.
     "syswarden-ban-push.py": "pushed.json is read by the next run of this same job",
     # ui/actions.py reads this straight from the database, which is always current.

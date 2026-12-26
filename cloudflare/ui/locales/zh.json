@@ -1,0 +1,432 @@
+{
+  "broken": "无法生成此页面。原因请查看 Web UI 的日志。",
+  "unknown": "未知",
+  "date": "{{date}}",
+  "more": "另有 {{number}} 个",
+  "verdict": {
+    "fix": {
+      "title": "有问题需要处理",
+      "text": "请从下面的第一项开始，它最紧急。"
+    },
+    "unsure": {
+      "title": "没有需要处理的问题，但有些检查未能完成",
+      "text": "下面的列表列出了是哪些。"
+    },
+    "ok": {
+      "title": "一切正常",
+      "text": "插件正在运行，并按您的设置工作。"
+    },
+    "unused": {
+      "title": "还没有服务使用 Cloudflare",
+      "text": "打开一个服务，选择 Cloudflare 插件并启用。"
+    }
+  },
+  "fact": {
+    "services": "使用此插件的服务",
+    "bans": "在 Cloudflare 上被封禁的地址",
+    "updating": "正在更新"
+  },
+  "fix": {
+    "heading": "待处理",
+    "todo": "处理方法",
+    "instances": {
+      "title": "部分 BunkerWeb 实例没有响应",
+      "why": "本页面无法得知它们的任何情况，它们可能并没有在保护您的服务。",
+      "action": "在“实例”页面检查它们的状态，然后查看它们的日志。"
+    },
+    "ranges": {
+      "title": "无法阻止直接访问",
+      "why": "这些实例没有 Cloudflare 的地址列表。它们分不清 Cloudflare 和其他来源，所以会放行所有人。",
+      "action": "重启这些实例。如果还不行，请重新安装插件。"
+    },
+    "refused": {
+      "title": "这些服务正在拒绝访问者",
+      "why": "它们要求 Cloudflare 的证书，但 Cloudflare 没有为旁边列出的域名出示证书：这些域名的所有访问者都会被拒绝。",
+      "action": "要立即放行访问者，请在这些服务中把“Cloudflare 的证书”设为“观察”。然后处理下面关于其域名的那一项。"
+    },
+    "self_signed": {
+      "title": "Cloudflare 拒绝您服务器的证书",
+      "why": "BunkerWeb 向它出示的是自签名证书，而在 Cloudflare 上选择的模式不接受这种证书。这些服务旁边列出的域名，其访问者会看到错误。",
+      "action": "请确认这些服务的 HTTPS 证书选择了“由插件管理”，然后关闭下面的设置。"
+    },
+    "plain": {
+      "title": "Cloudflare 到 BunkerWeb 的连接没有加密",
+      "why": "访问者可能会遇到错误（重定向次数过多），或者他们发送的内容可能在途中被读取。",
+      "action": "在 Cloudflare 上选择 Full (strict) 加密模式，但要先确保该域名下的每个站点都有有效证书。"
+    },
+    "unpresented": {
+      "title": "Cloudflare 没有出示您的服务要求的证书",
+      "why": "要求该证书的服务会拒绝该域名的所有访问者。其他服务只做记录。",
+      "action": "在 Cloudflare 上按域名旁标注的级别开启 Authenticated Origin Pulls。"
+    },
+    "paused": {
+      "title": "该域名的 Cloudflare 已暂停",
+      "why": "访问者会直接连到您的服务器。只接受 Cloudflare 的服务会拒绝他们，其他服务会失去 Cloudflare 的保护，浏览器可能会显示证书警告。",
+      "action": "在 Cloudflare 上结束暂停。"
+    },
+    "late": {
+      "title": "自动任务已停止运行",
+      "why": "证书不再续期，本页面的信息可能已过时。",
+      "action": "确认调度程序正在运行，然后查看它的日志。"
+    },
+    "no_certificate": {
+      "title": "缺少 HTTPS 证书",
+      "why": "Cloudflare 无法通过 HTTPS 连接这些服务，除非它们有来自别处的证书。",
+      "action": "确认 Cloudflare 令牌有权创建证书。如果这些服务有自己的证书，请在每个服务中选择“我自己管理”。"
+    },
+    "certificate": {
+      "title": "HTTPS 证书即将过期",
+      "why": "它本应已经续期。一旦过期，访问者可能会遇到错误。",
+      "action": "确认 Cloudflare 令牌有权创建证书，然后查看该任务的日志。"
+    },
+    "zone_certificate": {
+      "title": "Cloudflare 向 BunkerWeb 出示的证书即将过期",
+      "why": "一旦过期，该域名的所有访问者都会被拒绝，即使是只记录证书缺失的服务也一样。",
+      "action": "插件本应已经续期：请查看该任务的日志。如果这个证书是您自己在 Cloudflare 上添加的，请在那里添加一个新的。"
+    },
+    "zone_pulls": {
+      "title": "Cloudflare 仍在出示没有服务要求的证书",
+      "why": "您的服务可能会拒绝它，而且一旦它过期，该域名的所有访问者都会被拒绝。",
+      "action": "请先在 Cloudflare 上确认 Authenticated Origin Pulls 已在 Global 级别开启，或者在要求该证书的服务中选择“观察”。然后在域名级别（Zone-level）将其关闭。或者让该域名下的服务要求此证书。"
+    },
+    "cf-trusted-ips-download": {
+      "title": "无法更新 Cloudflare 的地址列表",
+      "why": "仍在使用上一次获取的列表。如果 Cloudflare 之后新增了地址，经这些地址来的访问者可能会被拒绝。",
+      "action": "打开“任务”页面，查看此任务的日志，然后重新运行。"
+    },
+    "cf-manage-origin-certs": {
+      "title": "无法检查 HTTPS 证书",
+      "why": "证书可能没有被创建或续期。",
+      "action": "打开“任务”页面，查看此任务的日志，然后重新运行。"
+    },
+    "cf-aop-ca-download": {
+      "title": "无法更新用于识别 Cloudflare 的参照证书",
+      "why": "仍在使用上一次获取的版本。如果它之后有变化，可能无法再识别 Cloudflare 的证书。",
+      "action": "打开“任务”页面，查看此任务的日志，然后重新运行。"
+    },
+    "cf-manage-aop-certs": {
+      "title": "无法检查您域名的证书",
+      "why": "证书可能没有被创建或续期，您的服务可能仍在接受所有 Cloudflare 客户共用的那个证书。",
+      "action": "打开“任务”页面，查看此任务的日志，然后重新运行。"
+    },
+    "cf-edge-ban-sync": {
+      "title": "无法把封禁发送到 Cloudflare",
+      "why": "那里可能缺少新的封禁，之后已解封的地址可能仍被阻止。",
+      "action": "打开“任务”页面，查看此任务的日志，然后重新运行。"
+    },
+    "cf-edge-ban-rule": {
+      "title": "无法检查阻止被封禁地址的规则",
+      "why": "Cloudflare 上的该规则可能缺失或已过时。",
+      "action": "打开“任务”页面，查看此任务的日志，然后重新运行。"
+    },
+    "cf-zone-status": {
+      "title": "无法从 Cloudflare 读取您域名的状态",
+      "why": "本页面关于您域名的信息可能已过时。",
+      "action": "打开“任务”页面，查看此任务的日志，然后重新运行。"
+    },
+    "unreadable": {
+      "title": "插件无法访问您的 Cloudflare 域名",
+      "why": "它既无法管理您域名的证书，也无法管理阻止被封禁地址的规则。没有有效令牌，它也无法创建 HTTPS 证书。",
+      "action": "检查这些服务的 Cloudflare 令牌：它必须有效，并有权读取您的域名。"
+    },
+    "outside": {
+      "title": "有些名称不属于您的任何 Cloudflare 域名",
+      "why": "域名证书和阻止被封禁地址的规则都不覆盖它们。",
+      "action": "允许 Cloudflare 令牌读取它们所属的域名，或者从服务中删除这些名称。"
+    },
+    "rule_setup": {
+      "title": "被封禁的地址没有在 Cloudflare 上被阻止",
+      "why": "您要求阻止，但 BunkerWeb 还没有把封禁发送到 Cloudflare。",
+      "action": "填写下面的设置。"
+    },
+    "rule": {
+      "title": "被封禁的地址可能没有在 Cloudflare 上被阻止",
+      "why": "您要求阻止，但用于阻止它们的规则缺失或无法确认。",
+      "action": "确认 Cloudflare 令牌有权管理防火墙规则，然后查看该任务的日志。"
+    },
+    "lost_rule": {
+      "title": "Cloudflare 上遗留了一条阻止规则",
+      "why": "已经没有令牌能读取该域名，因此插件既无法更新这条规则，也无法删除它。它可能仍在阻止 BunkerWeb 之后已解封的地址。",
+      "action": "让某个 Cloudflare 令牌重新可以访问该域名：插件会更新或删除这条规则。如果做不到，请自行在 Cloudflare 上删除该规则。"
+    },
+    "full": {
+      "title": "Cloudflare 没有验证您服务器的证书",
+      "why": "它会接受任何冒充您服务器的服务器。",
+      "action": "在 Cloudflare 上选择 Full (strict) 加密模式，但要先确保该域名下的每个站点都有有效证书。"
+    }
+  },
+  "unchecked": {
+    "heading": "未能检查的项目",
+    "settings": "无法读取您服务的设置。",
+    "statuses": "无法读取实例信息：没有任何迹象表明插件正在运行。",
+    "metrics": "没有实例提供统计数据：无法得知是否有访问被阻止。",
+    "jobs": "无法读取自动任务的历史记录。",
+    "never": "这些自动任务尚未运行过。",
+    "bans": "尚不知道在 Cloudflare 上被封禁的地址数量。",
+    "status": "尚不知道您 Cloudflare 域名的状态。该状态每小时读取一次。",
+    "zones": "插件无法读取您的 Cloudflare 域名。请提供一个有权读取的有效令牌。",
+    "ssl": "无法读取在 Cloudflare 上选择的加密模式。令牌可能没有此权限。",
+    "pulls": "无法得知 Cloudflare 是否为这些域名出示证书。令牌可能没有读取权限。",
+    "authority": "您选择了自己的证书颁发机构：本页面无法判断 Cloudflare 出示的证书是否正确。",
+    "stored_certificate": "无法读取这些服务的 HTTPS 证书。",
+    "zone_certificates": "无法读取您域名的证书。",
+    "rules": "无法读取阻止被封禁地址的规则的状态。"
+  },
+  "technical": {
+    "heading": "技术细节",
+    "where": "在 Cloudflare 上",
+    "setting": "设置",
+    "permission": "令牌的权限",
+    "job": "任务",
+    "instance": "实例",
+    "addresses": "Cloudflare 地址列表更新时间",
+    "domains": "从 Cloudflare 读取域名时间",
+    "bans": "向 Cloudflare 发送封禁时间",
+    "never": "近期没有成功记录"
+  },
+  "note": {
+    "expires": "{{date}} 过期",
+    "expired": "已于 {{date}} 过期",
+    "last_run": "上次运行：{{date}}",
+    "last_success": "上次成功：{{date}}",
+    "no_success": "近期没有成功记录",
+    "unknown_certificate": "未知证书",
+    "unconfirmed": "未确认"
+  },
+  "services": {
+    "heading": "您的服务",
+    "others": "未使用 Cloudflare 的服务：{{number}}",
+    "none": "没有服务使用此插件。",
+    "unreadable": "无法读取您服务的设置。",
+    "settings": "Cloudflare 令牌和高级选项",
+    "search": "搜索",
+    "search_hint": "服务、域名或地址",
+    "show": "显示",
+    "all": "全部",
+    "no_match": "没有符合搜索条件的内容。"
+  },
+  "state": {
+    "fix": {
+      "title": "待处理",
+      "text": "页面顶部的列表说明了该怎么做。"
+    },
+    "unknown": {
+      "title": "未确认",
+      "text": "没有任何迹象表明插件在过滤此服务的访问。"
+    },
+    "closed": {
+      "title": "仅限 Cloudflare",
+      "text": "只有经过 Cloudflare 的访问才能进入。"
+    },
+    "watch": {
+      "title": "观察中，未阻止",
+      "text": "绕过 Cloudflare 的访问会被记录，但仍能进入。"
+    },
+    "open": {
+      "title": "允许直接访问",
+      "text": "任何知道您服务器地址的人都可以绕过 Cloudflare。"
+    },
+    "off": {
+      "title": "未使用 Cloudflare",
+      "text": "BunkerWeb 对此服务不做任何特殊处理。"
+    }
+  },
+  "web_only": "仅限 Web 服务",
+  "zone": {
+    "label": "Cloudflare 上的域名",
+    "help": "此服务所属的、您 Cloudflare 账户中的域名。",
+    "none": "无",
+    "paused": "在 Cloudflare 上已暂停：{{names}}",
+    "outside": "不在您的任何域名中：{{names}}"
+  },
+  "clients": {
+    "label": "直接访问",
+    "help": "不经过 Cloudflare、直接连到您服务器的访问。",
+    "blocked": "已阻止",
+    "noted": "仅记录，不阻止",
+    "allowed": "允许",
+    "detect": "此服务的 BunkerWeb 处于检测模式：不会阻止任何访问。",
+    "choice": {
+      "no": "放行",
+      "yes": "阻止"
+    },
+    "effect": {
+      "no": "任何知道您服务器地址的人都将能够绕过 Cloudflare。",
+      "yes": "只有经过 Cloudflare 的访问才能进入，您自己直接连服务器也不行。请先确认此服务在 Cloudflare 的 DNS 页面中为 Proxied（橙色云朵）。",
+      "detect": "此服务的 BunkerWeb 处于检测模式：这些访问只会被记录。",
+      "paused": "{{names}} 的 Cloudflare 已暂停：其访问者会直接连到您的服务器，他们将全部被拒绝。",
+      "outside": "这些名称不在令牌可读取的任何 Cloudflare 域名中：{{names}}。如果其访问者直接连到您的服务器，他们将全部被拒绝。",
+      "unsure": "本页面无法确认此服务是否经过 Cloudflare。如果没有经过，它的所有访问者都将被拒绝。"
+    }
+  },
+  "pulls": {
+    "label": "Cloudflare 的证书",
+    "help": "每次访问时，Cloudflare 可以出示一个证书来证明身份，就像出示身份证一样。",
+    "required": "必须出示",
+    "noted": "会检查，但不阻止",
+    "off": "不要求",
+    "replaced": "已被 mTLS 插件的设置取代",
+    "shared": "所有 Cloudflare 客户共用的证书。",
+    "custom": "由您选择的颁发机构签发的证书。",
+    "own": "仅限您域名专用的证书。",
+    "setup": "您域名专用的证书，正在设置中。在此期间，也接受所有 Cloudflare 客户共用的证书。",
+    "until": "您域名专用的证书。在 {{date}} 之前，也接受所有 Cloudflare 客户共用的证书。",
+    "soon": "您域名专用的证书。在插件下一次运行之前，也接受所有 Cloudflare 客户共用的证书。",
+    "outside": "您域名专用的证书；对于不属于您任何域名的名称，接受所有 Cloudflare 客户共用的证书。",
+    "progress": "您域名专用的证书。进度未知。",
+    "moving": "证书切换：第 {{step}} 步，共 4 步",
+    "expected": "切换预计在 {{date}} 左右完成。",
+    "step": {
+      "installed": "您域名专用的证书已安装到 BunkerWeb",
+      "received": "Cloudflare 已收到证书",
+      "active": "Cloudflare 在每次访问时出示证书",
+      "alone": "不再接受所有 Cloudflare 客户共用的证书"
+    },
+    "choice": {
+      "off": "不要求",
+      "log": "观察",
+      "enforce": "必须出示"
+    },
+    "effect": {
+      "off": "BunkerWeb 将不再检查此证书。",
+      "log": "没有出示此证书的访问仍能进入，并会列在本页面上。",
+      "clean": "近期没有访问会被拒绝。",
+      "noted": "近期本会被拒绝的访问次数：{{number}}。请先在下面的可疑访问中查看它们的来源。",
+      "unwatched": "没有出示此证书的访问将被拒绝。想先知道是哪些访问，请选择“观察”并持续几天。",
+      "detect": "此服务的 BunkerWeb 处于检测模式：没有此证书的访问只会被记录。",
+      "plain": "{{names}} 的所有访问者都将被拒绝：Cloudflare 到 BunkerWeb 的连接在那里没有加密，因此无法出示证书。",
+      "unpresented": "{{names}} 的所有访问者都将被拒绝：Cloudflare 没有在那里出示此证书。请先在 Cloudflare 上开启 Authenticated Origin Pulls。",
+      "unsure": "本页面无法确认 Cloudflare 是否为此服务的每个名称都出示此证书。没有出示的名称，其所有访问者都将被拒绝。",
+      "unseen": "本页面还无法判断谁会被拒绝。请保持“观察”几天，期间所有实例都要在运行，此服务的指标统计也要开启。"
+    }
+  },
+  "ssl": {
+    "label": "Cloudflare 到您服务器的连接",
+    "help": "访问到达 Cloudflare 之后的后半段路程。",
+    "verified": "已加密并验证",
+    "encrypted": "已加密，未验证",
+    "plain": "未加密",
+    "refused": "被 Cloudflare 拒绝",
+    "mode": "在 Cloudflare 上选择的模式：{{mode}}"
+  },
+  "certificate": {
+    "label": "HTTPS 证书",
+    "help": "您的服务器向 Cloudflare 出示的证书。插件负责创建和续期。",
+    "valid": "有效期至 {{date}}",
+    "expired": "已于 {{date}} 过期",
+    "other": "由于设置 {{setting}}，BunkerWeb 会优先使用另一个证书。只有在没有那个证书时，才会用到插件的证书。",
+    "unmanaged": "不由插件管理",
+    "pending": "尚未创建",
+    "missing": "缺失",
+    "no_token": "插件需要 Cloudflare 令牌才能创建证书。",
+    "choice": {
+      "yes": "由插件管理",
+      "no": "我自己管理"
+    },
+    "effect": {
+      "yes": "插件将创建证书并续期。只有 Cloudflare 认可它：直接连服务器的浏览器会显示警告。",
+      "no": "插件将不再为此服务提供证书。如果没有其他证书，访问者会看到错误。",
+      "no_token": "插件需要 Cloudflare 令牌才能创建证书：请在高级选项中添加。"
+    }
+  },
+  "rule": {
+    "label": "在 Cloudflare 上阻止被封禁的地址",
+    "help": "被 BunkerWeb 封禁的地址在到达您的服务器之前就会被拦下。",
+    "on": "是",
+    "off": "否",
+    "missing": "未设置",
+    "unconfirmed": "未确认",
+    "suspended": "已停用",
+    "suspended_in": "有人在 Cloudflare 上关闭了该规则：{{names}}",
+    "changed": "执行的是其他操作",
+    "changed_to": "有人在 Cloudflare 上修改了该规则的操作：{{actions}}",
+    "choice": {
+      "no": "否",
+      "yes": "是"
+    },
+    "effect": {
+      "no": "Cloudflare 将放行被封禁的地址。BunkerWeb 仍会阻止它们。",
+      "yes": "插件会将 BunkerWeb 的封禁以地址列表的形式发送到您的 Cloudflare 账户，并为您的域名添加一条防火墙规则。您所有服务的封禁都会生效，即使此服务处于检测模式，或该地址在它的白名单中。免费套餐允许每个账户一个列表，每个域名五条规则。",
+      "setup": "在 BunkerWeb 把封禁发送到 Cloudflare 之前，Cloudflare 上不会阻止任何地址。保存后，本页面会列出需要填写的设置。此后，您所有服务的封禁都会生效，即使此服务处于检测模式，或该地址在它的白名单中。"
+    }
+  },
+  "token": {
+    "label": "Cloudflare 令牌",
+    "help": "允许插件在 Cloudflare 上执行操作的密钥。一个令牌可以覆盖多个域名，甚至跨多个 Cloudflare 账户。",
+    "saved": "令牌已保存。它永远不会显示：输入另一个即可替换。",
+    "none": "还没有令牌。",
+    "permissions": "只授予所用功能的权限。用于证书：Zone:Read, SSL and Certificates:Edit。用于被封禁的地址：Zone:Read, Zone WAF:Edit, Account Filter Lists:Edit。",
+    "create": "在 Cloudflare 创建令牌"
+  },
+  "visits": {
+    "heading": "可疑访问",
+    "text": "这些访问没有经过 Cloudflare，或无法证明经过了它。BunkerWeb 只保留最近的记录。",
+    "limits": "此处不统计：TCP 和 UDP 服务（被阻止的访问只记录在日志中），以及关闭了指标统计的服务。",
+    "none": "近期没有可疑访问。",
+    "unknown": "未知：没有实例提供统计数据。",
+    "unwatched": "您的服务都没有检查访问来源。",
+    "default_server": "不属于任何服务的名称",
+    "trust": "未经 Cloudflare 的直接访问",
+    "aop": "无法证明来自 Cloudflare 的访问",
+    "why": "Cloudflare 通常用证书证明自己的身份。这里的证书缺失或不被接受。",
+    "denied": "已阻止",
+    "noted": "已放行",
+    "before": "在开启阻止之前已放行",
+    "count": "访问次数：{{number}}",
+    "last": "最近一次：{{date}}",
+    "addresses": "来源地址",
+    "partial": "未列出的较早地址：{{number}}",
+    "message": "日志中的最后一条消息"
+  },
+  "bans": {
+    "heading": "在 Cloudflare 上被封禁的地址",
+    "blocked": "BunkerWeb 封禁了这些地址并发送给了 Cloudflare，Cloudflare 为以下对象阻止它们：",
+    "listed": "BunkerWeb 封禁了这些地址并发送给了 Cloudflare，但 Cloudflare 还没有为任何服务阻止它们。要阻止，请打开一个服务，在“在 Cloudflare 上阻止被封禁的地址”中选择“是”。",
+    "none": "目前没有被封禁的地址。",
+    "updating": "Cloudflare 正在应用更改。列表会在一分钟内恢复。",
+    "known": "BunkerWeb 无法将最新的封禁发送到 Cloudflare。以下是最后一份已知列表，日期为 {{date}}：Cloudflare 实际阻止的地址可能有所不同。",
+    "last": "上次成功更新：",
+    "manage": "在 BunkerWeb 中查看或解除封禁"
+  },
+  "scope": {
+    "label": "接受哪个证书",
+    "choice": {
+      "global": "所有 Cloudflare 客户共用的",
+      "zone": "我的域名专用的"
+    },
+    "effect": {
+      "global": "其他 Cloudflare 客户可能冒充您。请先在 Cloudflare 上确认 Authenticated Origin Pulls 已在 Global 级别开启，或者在这里选择“观察”：否则所有访问者都可能被拒绝。然后，在该域名的证书过期之前，在域名级别（Zone-level）将其关闭。",
+      "zone": "插件将在 Cloudflare 上为您的域名创建证书，之后只接受该证书。Cloudflare 令牌需要 Zone:Read 和 SSL and Certificates:Edit 权限。",
+      "no_token": "插件需要 Cloudflare 令牌才能创建此证书。在此之前，它接受所有 Cloudflare 客户共用的证书。"
+    }
+  },
+  "use": {
+    "label": "为此服务使用 Cloudflare",
+    "help": "BunkerWeb 会找出 Cloudflare 背后访问者的真实地址，本页面的选项随之生效。",
+    "choice": {
+      "yes": "是",
+      "no": "否"
+    },
+    "effect": {
+      "yes": "如果此服务的访问者经过 Cloudflare，请选择此项。不会阻止任何访问。如果设置了 Cloudflare 令牌，插件还会创建一个只有 Cloudflare 认可的 HTTPS 证书。",
+      "blocking": "此服务的其他选项已设为阻止访问，并会立即生效：所有不经过 Cloudflare 的访问者都将被拒绝。",
+      "no": "BunkerWeb 会把 Cloudflare 的地址当作访问者的地址，并可能封禁它们。直接访问可以进入，插件的 HTTPS 证书将不再使用。"
+    }
+  },
+  "save": {
+    "submit": "保存",
+    "cancel": "取消",
+    "confirm": "我明白访问者可能会被拒绝或看到错误。",
+    "saving": "正在保存…",
+    "saved": "已保存。BunkerWeb 会在一分钟左右将其应用到访问者。",
+    "unchanged": "BunkerWeb 保留了原值：此设置是草稿，或者来自别处。",
+    "locked": "该项在本界面之外设置（环境变量、Docker 标签等）：请到那里修改。",
+    "gone": "此服务已不存在。请重新加载页面。",
+    "failed": "未保存任何内容。请重新加载页面后重试。",
+    "reader": "只有管理员可以更改这些选项。"
+  },
+  "link": {
+    "jobs": "任务",
+    "instances": "实例"
+  }
+}

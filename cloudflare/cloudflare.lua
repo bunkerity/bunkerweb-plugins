@@ -1,3 +1,4 @@
+local cjson = require("cjson")
 local class = require("middleclass")
 local cloudflare_helpers = require("cloudflare.cloudflare_helpers")
 local ipmatcher = require("resty.ipmatcher")
@@ -17,6 +18,7 @@ local HTTP_SERVICE_UNAVAILABLE = ngx.HTTP_SERVICE_UNAVAILABLE
 local HTTP_INTERNAL_SERVER_ERROR = ngx.HTTP_INTERNAL_SERVER_ERROR
 local HTTP_OK = ngx.HTTP_OK
 local get_deny_status = utils.get_deny_status
+local get_security_mode = utils.get_security_mode
 local get_phase = ngx.get_phase
 local parse_pem_cert = ssl.parse_pem_cert
 local parse_pem_priv_key = ssl.parse_pem_priv_key
@@ -24,38 +26,36 @@ local ssl_server_name = ssl.server_name
 local get_variable = utils.get_variable
 local get_multiple_variables = utils.get_multiple_variables
 local has_variable = utils.has_variable
-local has_not_variable = utils.has_not_variable
 local read_files = utils.read_files
 local ipmatcher_new = ipmatcher.new
+local aop_allowed = cloudflare_helpers.aop_allowed
+local failure = cloudflare_helpers.failure
 local match_trusted = cloudflare_helpers.match_trusted
 local classify_cache = cloudflare_helpers.classify_cache
 local parse_additional = cloudflare_helpers.parse_additional
 local cache_key = cloudflare_helpers.cache_key
+local cert_key = cloudflare_helpers.cert_key
+local parse_trusted_ips = cloudflare_helpers.parse_trusted_ips
 local trusted_list_empty = cloudflare_helpers.trusted_list_empty
+local is_spoofed_header = cloudflare_helpers.is_spoofed_header
 local clear_header = ngx_req.clear_header
+local get_headers = ngx_req.get_headers
+local md5 = ngx.md5
 local tostring = tostring
-local ipairs = ipairs
-local insert = table.insert
+local pairs = pairs
 local open = io.open
 
--- Client-supplied request headers that an upstream might trust as coming from
--- Cloudflare. Stripped when the connection is NOT from a trusted Cloudflare IP
--- (CLOUDFLARE_STRIP_SPOOFED_HEADERS) so a direct-to-origin attacker can't spoof them.
-local CF_HEADERS = {
-	"CF-Connecting-IP",
-	"CF-Connecting-IPv6",
-	"True-Client-IP",
-	"CF-IPCountry",
-	"CF-RAY",
-	"CF-Visitor",
-	"CF-Worker",
-}
+local ENOENT = 2
+local SHARED_CA_URL = "https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem"
 
--- Strip client-supplied Cloudflare headers (defence-in-depth when the peer is not a
--- trusted Cloudflare IP). Module-local: it needs no instance state.
-local function strip_cf_headers()
-	for _, header in ipairs(CF_HEADERS) do
-		clear_header(header)
+-- Strip the request headers an upstream might wrongly believe to come from Cloudflare
+-- (CLOUDFLARE_STRIP_SPOOFED_HEADERS). Module-local: it needs no instance state.
+local function strip_cf_headers(trusted)
+	-- 0: every header, without the default limit of 100.
+	for name in pairs(get_headers(0)) do
+		if is_spoofed_header(name, trusted) then
+			clear_header(name)
+		end
 	end
 end
 
@@ -80,6 +80,7 @@ function cloudflare:initialize(ctx)
 			ipv6 = trusted_ips.ipv6 or {},
 			additional = parse_additional(self.variables["CLOUDFLARE_ADDITIONAL_TRUSTED_FROM"]),
 		}
+		self.ranges_id = md5(tostring(trusted_ips.id) .. tostring(self.variables["CLOUDFLARE_ADDITIONAL_TRUSTED_FROM"]))
 	end
 end
 
@@ -109,8 +110,8 @@ function cloudflare:set()
 	-- Only advertise HTTPS as configured once an origin certificate is actually
 	-- loaded for this server, otherwise BunkerWeb may enable a TLS vhost with no
 	-- usable certificate until the daily cert job catches up.
-	if self.variables["CLOUDFLARE_API_TOKEN"] ~= "" and self.variables["CLOUDFLARE_MANAGE_ORIGIN_CERTS"] == "yes" then
-		local data = self.internalstore:get("plugin_cloudflare_" .. self.ctx.bw.server_name, true)
+	if self.variables["CLOUDFLARE_MANAGE_ORIGIN_CERTS"] == "yes" then
+		local data = self.internalstore:get(cert_key(self.ctx.bw.server_name), true)
 		if data then
 			https_configured = "yes"
 			self.ctx.bw.https_configured = "yes"
@@ -120,108 +121,75 @@ function cloudflare:set()
 end
 
 function cloudflare:init()
-	-- Check if init is needed
-	if not self:is_needed() then
+	if self.is_loading then
 		return self:ret(true, "init not needed")
 	end
-	-- Read trusted_ips downloaded by cf-trusted-ips-download.py. "additional" comes
-	-- from the CLOUDFLARE_ADDITIONAL_TRUSTED_FROM setting (parsed per-request), no job
-	-- writes an additional.list, so only ipv4/ipv6 are read from disk here.
-	local trusted_ips = {
-		["ipv4"] = {},
-		["ipv6"] = {},
-		["additional"] = {},
-	}
-	local i = 0
-	for _, kind in ipairs({ "ipv4", "ipv6" }) do
-		local f = open("/var/cache/bunkerweb/cloudflare/" .. kind .. ".list", "r")
-		if f then
-			for line in f:lines() do
-				insert(trusted_ips[kind], line)
-				i = i + 1
-			end
-			f:close()
+	if not self:is_needed() then
+		-- An explicit opt-out must clear the backup even on the last service.
+		return self:load_certificates()
+	end
+	-- Read the ranges cached by cf-trusted-ips-download.py or, until it has cached any, the ones
+	-- shipped with the plugin. "additional" comes from the CLOUDFLARE_ADDITIONAL_TRUSTED_FROM
+	-- setting (parsed per-request).
+	local data = self:read_cached({ "/var/cache/bunkerweb/cloudflare/trusted_ips.conf" })
+	local ok
+	if not data then
+		ok, data = read_files({ "/etc/bunkerweb/plugins/cloudflare/data/trusted_ips.conf" })
+		if not ok then
+			self.logger:log(ERR, "can't read any cloudflare trusted IPs list : " .. data)
+			data = { "" }
 		end
 	end
+	local trusted_ips = parse_trusted_ips(data[1])
+	trusted_ips.id = md5(data[1])
 	-- Load them into datastore
-	local ok, err = self.datastore:set("plugin_cloudflare_trusted_ips", trusted_ips, nil, true)
+	local err
+	ok, err = self.datastore:set("plugin_cloudflare_trusted_ips", trusted_ips, nil, true)
 	if not ok then
 		return self:ret(false, "can't store cloudflare trusted IPs list into datastore : " .. err)
 	end
-	self.logger:log(INFO, "successfully loaded " .. tostring(i) .. " IP/network")
+	self.logger:log(INFO, "successfully loaded " .. tostring(#trusted_ips.ipv4 + #trusted_ips.ipv6) .. " IP/network")
 
-	local ret_ok, ret_err = true, "success"
-	if
-		has_variable("USE_CLOUDFLARE", "yes")
-		and has_not_variable("CLOUDFLARE_API_TOKEN", "")
-		and has_variable("CLOUDFLARE_MANAGE_ORIGIN_CERTS", "yes")
-	then
-		local multisite
-		multisite, err = get_variable("MULTISITE", false)
-		if not multisite then
-			return self:ret(false, "can't get MULTISITE variable : " .. err)
-		end
-		if multisite == "yes" then
-			local vars
-			vars, err = get_multiple_variables({
-				"SERVER_NAME",
-				"USE_CLOUDFLARE",
-				"CLOUDFLARE_API_TOKEN",
-				"CLOUDFLARE_MANAGE_ORIGIN_CERTS",
-			})
-			if not vars then
-				return self:ret(false, "can't get SERVER_NAME variable : " .. err)
-			end
-			for server_name, multisite_vars in pairs(vars) do
-				if
-					multisite_vars["USE_CLOUDFLARE"] == "yes"
-					and multisite_vars["CLOUDFLARE_API_TOKEN"] ~= ""
-					and multisite_vars["CLOUDFLARE_MANAGE_ORIGIN_CERTS"] == "yes"
-					and server_name ~= "global"
-				then
-					local check, data = read_files({
-						"/var/cache/bunkerweb/cloudflare/" .. server_name .. "/origin_cert.pem",
-						"/var/cache/bunkerweb/cloudflare/" .. server_name .. "/private.key",
-					})
-					if not check then
-						self.logger:log(ERR, "error while reading files : " .. data)
-						ret_ok = false
-						ret_err = "error reading files"
-					else
-						check, err = self:load_data(data, multisite_vars["SERVER_NAME"])
-						if not check then
-							self.logger:log(ERR, "error while loading data : " .. err)
-							ret_ok = false
-							ret_err = "error loading data"
-						end
-					end
-				end
-			end
+	data, err = self:read_cached({ "/var/cache/bunkerweb/cloudflare/aop_zones.json" })
+	if data then
+		ok, data = pcall(cjson.decode, data[1])
+		if not ok or type(data) ~= "table" or type(data.zones) ~= "table" or type(data.services) ~= "table" then
+			self.logger:log(ERR, "invalid Cloudflare AOP zone cache")
 		else
-			local server_name
-			server_name, err = get_variable("SERVER_NAME", false)
-			if not server_name then
-				return self:ret(false, "can't get SERVER_NAME variable : " .. err)
-			end
-			local check, data = read_files({
-				"/var/cache/bunkerweb/cloudflare/" .. server_name:match("%S+") .. "/origin_cert.pem",
-				"/var/cache/bunkerweb/cloudflare/" .. server_name:match("%S+") .. "/private.key",
-			})
-			if not check then
-				self.logger:log(ERR, "error while reading files : " .. data)
-				ret_ok = false
-				ret_err = "error reading files"
-			else
-				check, err = self:load_data(data, server_name)
-				if not check then
-					self.logger:log(ERR, "error while loading data : " .. err)
-					ret_ok = false
-					ret_err = "error loading data"
-				end
+			ok, err = self.datastore:set("plugin_cloudflare_aop_zones", data, nil, true)
+			if not ok then
+				self.logger:log(ERR, "can't store Cloudflare AOP zones into datastore : " .. err)
 			end
 		end
-	else
-		ret_err = "cloudflare is not used"
+	elseif err then
+		self.logger:log(ERR, "can't read Cloudflare AOP zones : " .. err)
+	end
+
+	return self:load_certificates()
+end
+
+function cloudflare:load_certificates()
+	local multisite, err = get_variable("MULTISITE", false)
+	if not multisite then
+		return self:ret(false, "can't get MULTISITE variable : " .. err)
+	end
+	local vars
+	vars, err = get_multiple_variables({ "SERVER_NAME", "USE_CLOUDFLARE", "CLOUDFLARE_MANAGE_ORIGIN_CERTS" })
+	if not vars then
+		return self:ret(false, "can't get SERVER_NAME variable : " .. err)
+	end
+	local ret_ok, ret_err = true, "success"
+	for scope, service in pairs(vars) do
+		-- Without multisite the only service is described by the global scope
+		if (scope == "global") == (multisite ~= "yes") and service["SERVER_NAME"] ~= "" then
+			local server_name = scope == "global" and service["SERVER_NAME"]:match("%S+") or scope
+			local enabled = service["USE_CLOUDFLARE"] == "yes" and service["CLOUDFLARE_MANAGE_ORIGIN_CERTS"] == "yes"
+			local ok, load_err = self:load_certificate(server_name, enabled and service["SERVER_NAME"])
+			if not ok then
+				self.logger:log(ERR, "error while loading the certificate of " .. server_name .. " : " .. load_err)
+				ret_ok, ret_err = false, "error loading certificates"
+			end
+		end
 	end
 	return self:ret(ret_ok, ret_err)
 end
@@ -236,7 +204,7 @@ function cloudflare:ssl_certificate()
 		return self:ret(true, "no SNI provided")
 	end
 	local data
-	data, err = self.internalstore:get("plugin_cloudflare_" .. server_name, true)
+	data, err = self.internalstore:get(cert_key(server_name), true)
 	if not data and err ~= "not found" then
 		return self:ret(
 			false,
@@ -246,6 +214,56 @@ function cloudflare:ssl_certificate()
 		return self:ret(true, "certificate/key data found", data)
 	end
 	return self:ret(true, "cloudflare is not used")
+end
+
+-- Read files that a job cached or, when one can't be read, what was last read of them. A scheduler that
+-- starts without its disk, as with BunkerWeb's Kubernetes manifests, sends an empty cache first and the
+-- files again only once its jobs are done. Returns nil, without an error, when there was never any.
+function cloudflare:read_cached(files, server_names)
+	-- On each reload, BunkerWeb clears the keys that start with "plugin".
+	local key = "cloudflare_last_" .. files[1]
+	local ok, data = read_files(files)
+	if not ok then
+		local last = self.internalstore:get(key)
+		if last then
+			self.logger:log(WARN, "keeping what was last read : " .. data)
+			return cjson.decode(last)
+		end
+		local file, _, errno = open(files[1], "r")
+		if file then
+			file:close()
+		end
+		return nil, errno ~= ENOENT and data or nil
+	end
+	if server_names then
+		data[3] = {}
+		for name in server_names:gmatch("%S+") do
+			data[3][name:lower()] = true
+		end
+	end
+	local err
+	ok, err = self.internalstore:set(key, cjson.encode(data))
+	if not ok then
+		self.logger:log(WARN, "can't keep a copy of " .. files[1] .. " : " .. err)
+	end
+	return data
+end
+
+-- Load the origin certificate cached for a service. Having none is no error: a service that only
+-- uses the filtering never gets one, although managing the certificates is the default.
+function cloudflare:load_certificate(service, server_names)
+	local cache_dir = "/var/cache/bunkerweb/cloudflare/" .. service
+	local cert = cache_dir .. "/origin_cert.pem"
+	if not server_names then
+		return self.internalstore:delete("cloudflare_last_" .. cert)
+	end
+	local data, err = self:read_cached({ cert, cache_dir .. "/private.key" }, server_names)
+	if err then
+		return false, "error while reading files : " .. err
+	elseif not data then
+		return true
+	end
+	return self:load_data(data, server_names)
 end
 
 function cloudflare:load_data(data, server_name)
@@ -263,10 +281,12 @@ function cloudflare:load_data(data, server_name)
 	-- Cache parsed cert/key in the internalstore (worker-local, like the letsencrypt
 	-- core plugin) so private keys never reach the API-exposed datastore.
 	for key in server_name:gmatch("%S+") do
-		local ok
-		ok, err = self.internalstore:set("plugin_cloudflare_" .. key, { cert_chain, priv_key }, nil, true)
-		if not ok then
-			return false, "error while setting data into internalstore : " .. err
+		if not data[3] or data[3][key:lower()] then
+			local ok
+			ok, err = self.internalstore:set(cert_key(key), { cert_chain, priv_key }, nil, true)
+			if not ok then
+				return false, "error while setting data into internalstore : " .. err
+			end
 		end
 	end
 	return true
@@ -297,10 +317,52 @@ function cloudflare:peer_trust(addr)
 	return verdict
 end
 
+-- The same for the TCP peer of the request, nil when it can't be told: the callers then let it through,
+-- so that neither an unreadable list nor an internal error denies Cloudflare's visitors.
+function cloudflare:trust_verdict()
+	if trusted_list_empty(self.trusted_ips) then
+		self.logger:log(WARN, "cloudflare trusted IP list is incomplete, can't check the address")
+		return nil
+	end
+	local peer = var.realip_remote_addr
+	local verdict, err = self:peer_trust(peer)
+	if verdict == nil then
+		self.logger:log(ERR, "error while checking if " .. tostring(peer) .. " is trusted : " .. tostring(err))
+	end
+	return verdict
+end
+
+local function record_failure(self, metric, peer, reason, enforce)
+	self:set_metric("counters", metric, 1)
+	self:set_metric("tables", metric, failure(self.ctx.bw, peer, reason, enforce, get_security_mode(self.ctx)))
+end
+
+local function deny_untrusted(self, peer)
+	local reason = peer .. " is not trusted"
+	record_failure(self, "failed_cloudflare_trust", peer, reason, true)
+	return self:ret(true, reason, get_deny_status())
+end
+
 function cloudflare:access()
 	-- Check if access is needed
 	if not self:is_needed() then
 		return self:ret(true, "cloudflare not activated")
+	end
+
+	-- The address first: a client outside Cloudflare has no valid certificate either, and would pass
+	-- for a visitor turned away by a wrong setting at Cloudflare.
+	local peer = var.realip_remote_addr
+	local deny = self.variables["CLOUDFLARE_DENY_NON_TRUSTED_IPS"] == "yes"
+	local strip = self.variables["CLOUDFLARE_STRIP_SPOOFED_HEADERS"] == "yes"
+	local verdict
+	if deny or strip then
+		verdict = self:trust_verdict()
+	end
+	if verdict and strip then
+		strip_cf_headers(verdict ~= "ko")
+	end
+	if deny and verdict == "ko" then
+		return deny_untrusted(self, peer)
 	end
 
 	-- Authenticated Origin Pulls (mTLS) — HTTP only. The connection only verifies when it
@@ -314,68 +376,32 @@ function cloudflare:access()
 		and (get_variable("USE_MTLS", true, self.ctx)) ~= "yes"
 	then
 		local verify = var.ssl_client_verify
-		-- An empty/nil verify means ssl_verify_client wasn't emitted (the origin-pull CA
-		-- hasn't been downloaded yet by cf-aop-ca-download.py): fail OPEN so we never deny
-		-- everyone while not ready. "NONE"/"FAILED:*" means the CA IS wired and the peer
-		-- presented no / an invalid client cert — that is a genuine non-Cloudflare origin.
-		if verify == nil or verify == "" then
-			self.logger:log(
-				WARN,
-				"Authenticated Origin Pulls enabled but the origin-pull CA isn't loaded yet, not enforcing"
-			)
-		elseif verify ~= "SUCCESS" then
-			self:set_metric("counters", "failed_cloudflare_aop", 1)
-			if self.variables["CLOUDFLARE_AOP_MODE"] == "enforce" then
-				return self:ret(
-					true,
-					"connection did not present a valid Cloudflare client certificate (ssl_client_verify="
-						.. verify
-						.. ")",
-					get_deny_status()
-				)
+		local state = self.datastore:get("plugin_cloudflare_aop_zones", true)
+		local cert = state and var.ssl_client_raw_cert
+		local host = self.variables["CLOUDFLARE_AOP_CA_URL"] ~= SHARED_CA_URL and var.host or nil
+		if not aop_allowed(self.variables["CLOUDFLARE_AOP_SCOPE"], state, var.server_name, verify, cert, host) then
+			-- The variable has no value over plain HTTP, which can't carry a certificate at all:
+			-- letting it through would make port 80 a way around the check.
+			local reason = "connection did not present a valid Cloudflare client certificate ("
+				.. (verify and "ssl_client_verify=" .. verify or "plain HTTP")
+				.. ")"
+			if verify == "SUCCESS" then
+				reason = "the shared Cloudflare client certificate is no longer accepted for this service"
 			end
-			self.logger:log(
-				WARN,
-				"Authenticated Origin Pulls: ssl_client_verify=" .. verify .. " (log mode, request allowed)"
-			)
+			local enforce = self.variables["CLOUDFLARE_AOP_MODE"] == "enforce"
+			if not enforce then
+				reason = "Authenticated Origin Pulls: " .. reason .. ", log mode, request allowed"
+			end
+			record_failure(self, "failed_cloudflare_aop", peer, reason, enforce)
+			if enforce then
+				return self:ret(true, reason, get_deny_status())
+			end
+			self.logger:log(WARN, reason)
 		end
 	end
 
-	-- Trust verdict is needed for the deny feature and/or header stripping.
-	local deny = self.variables["CLOUDFLARE_DENY_NON_TRUSTED_IPS"] == "yes"
-	local strip = self.variables["CLOUDFLARE_STRIP_SPOOFED_HEADERS"] == "yes"
-	if not deny and not strip then
-		return self:ret(true, "cloudflare trust check not needed")
-	end
-
-	-- Fail open until the trusted ranges have loaded, so we never deny everyone (or
-	-- cache a bogus "ko" for a legitimate IP) during the brief window before the
-	-- cf-trusted-ips-download.py job has populated the list.
-	if trusted_list_empty(self.trusted_ips) then
-		return self:ret(true, "cloudflare trusted IP list not loaded yet, allowing")
-	end
-
-	local realip_remote_addr = var.realip_remote_addr
-	local verdict, err = self:peer_trust(realip_remote_addr)
-	if verdict == nil then
-		-- Fail open: never deny because of an internal error.
-		self.logger:log(
-			ERR,
-			"error while checking if " .. tostring(realip_remote_addr) .. " is trusted : " .. tostring(err)
-		)
-		return self:ret(true, "trust check error (fail open)")
-	end
-
-	local trusted = verdict ~= "ko"
-	if strip and not trusted then
-		strip_cf_headers()
-	end
-	if deny and not trusted then
-		self:set_metric("counters", "failed_cloudflare_trust", 1)
-		return self:ret(true, realip_remote_addr .. " is not trusted", get_deny_status())
-	end
-	if trusted then
-		return self:ret(true, realip_remote_addr .. " is trusted (type : " .. verdict .. ")")
+	if verdict and verdict ~= "ko" then
+		return self:ret(true, peer .. " is trusted (type : " .. verdict .. ")")
 	end
 	return self:ret(true, "cloudflare access checks passed")
 end
@@ -389,28 +415,20 @@ function cloudflare:preread()
 	if self.variables["CLOUDFLARE_DENY_NON_TRUSTED_IPS"] ~= "yes" then
 		return self:ret(true, "cloudflare trust check not needed")
 	end
-	-- Fail open until the trusted ranges have loaded (see access()).
-	if trusted_list_empty(self.trusted_ips) then
-		return self:ret(true, "cloudflare trusted IP list not loaded yet, allowing")
-	end
-	local realip_remote_addr = var.realip_remote_addr
-	local verdict, err = self:peer_trust(realip_remote_addr)
-	if verdict == nil then
-		self.logger:log(
-			ERR,
-			"error while checking if " .. tostring(realip_remote_addr) .. " is trusted : " .. tostring(err)
-		)
-		return self:ret(true, "trust check error (fail open)")
-	end
+	local peer = var.realip_remote_addr
+	local verdict = self:trust_verdict()
 	if verdict == "ko" then
-		self:set_metric("counters", "failed_cloudflare_trust", 1)
-		return self:ret(true, realip_remote_addr .. " is not trusted", get_deny_status())
+		-- BunkerWeb 1.6.20 does not collect stream metrics. The denial appears in the log.
+		return deny_untrusted(self, peer)
 	end
-	return self:ret(true, realip_remote_addr .. " is trusted (type : " .. verdict .. ")")
+	if not verdict then
+		return self:ret(true, "cloudflare trust check not possible, allowing")
+	end
+	return self:ret(true, peer .. " is trusted (type : " .. verdict .. ")")
 end
 
 function cloudflare:is_in_cache(ele)
-	local ok, data = self.cachestore_local:get(cache_key(self.ctx.bw.server_name, ele))
+	local ok, data = self.cachestore_local:get(cache_key(self.ranges_id, ele))
 	if not ok then
 		return false, data
 	end
@@ -418,7 +436,7 @@ function cloudflare:is_in_cache(ele)
 end
 
 function cloudflare:add_to_cache(ele, value)
-	local ok, err = self.cachestore_local:set(cache_key(self.ctx.bw.server_name, ele), value, 86400)
+	local ok, err = self.cachestore_local:set(cache_key(self.ranges_id, ele), value, 86400)
 	if not ok then
 		return false, err
 	end

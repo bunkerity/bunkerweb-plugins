@@ -1,0 +1,432 @@
+{
+  "broken": "이 페이지를 만들 수 없습니다. 이유는 웹 UI 로그에 나와 있습니다.",
+  "unknown": "알 수 없음",
+  "date": "{{date}}",
+  "more": "{{number}}개 더",
+  "verdict": {
+    "fix": {
+      "title": "해결해야 할 문제가 있습니다",
+      "text": "아래 첫 번째 항목부터 처리하세요. 가장 급한 항목입니다."
+    },
+    "unsure": {
+      "title": "해결할 문제는 없지만 일부 항목을 확인하지 못했습니다",
+      "text": "어떤 항목인지 아래 목록에 나와 있습니다."
+    },
+    "ok": {
+      "title": "모두 정상입니다",
+      "text": "플러그인이 실행 중이며 설정한 대로 작동합니다."
+    },
+    "unused": {
+      "title": "아직 Cloudflare를 사용하는 서비스가 없습니다",
+      "text": "서비스를 열고 Cloudflare 플러그인을 선택한 다음 켜세요."
+    }
+  },
+  "fact": {
+    "services": "이 플러그인을 사용하는 서비스",
+    "bans": "Cloudflare에서 차단한 주소",
+    "updating": "업데이트 중"
+  },
+  "fix": {
+    "heading": "해결할 항목",
+    "todo": "해야 할 일",
+    "instances": {
+      "title": "일부 BunkerWeb 인스턴스가 응답하지 않습니다",
+      "why": "이 페이지에서는 해당 인스턴스의 상태를 전혀 알 수 없으며, 서비스가 보호되지 않고 있을 수 있습니다.",
+      "action": "인스턴스 페이지에서 상태를 확인한 다음 해당 인스턴스의 로그를 읽어 보세요."
+    },
+    "ranges": {
+      "title": "직접 방문을 차단할 수 없습니다",
+      "why": "이 인스턴스에는 Cloudflare 주소 목록이 없습니다. Cloudflare와 다른 접속을 구별할 수 없어 모두 들여보냅니다.",
+      "action": "해당 인스턴스를 다시 시작하세요. 그래도 해결되지 않으면 플러그인을 다시 설치하세요."
+    },
+    "refused": {
+      "title": "다음 서비스는 방문자를 거부하고 있습니다",
+      "why": "Cloudflare의 인증서를 요구하지만, 옆에 표시된 도메인에는 Cloudflare가 인증서를 제시하지 않습니다. 이 도메인의 모든 방문자가 거부됩니다.",
+      "action": "방문자를 바로 들여보내려면 해당 서비스마다 Cloudflare 인증서 항목에서 “감시”를 선택하세요. 그런 다음 아래에서 해당 도메인에 관한 항목을 해결하세요."
+    },
+    "self_signed": {
+      "title": "Cloudflare가 서버의 인증서를 거부합니다",
+      "why": "BunkerWeb이 자체 서명 인증서를 제시하는데, Cloudflare에서 선택한 모드는 이를 받아들이지 않습니다. 이 서비스 옆에 표시된 도메인의 방문자에게는 오류가 표시됩니다.",
+      "action": "해당 서비스의 HTTPS 인증서 항목에서 “플러그인이 관리”가 선택되어 있는지 확인한 다음, 아래 설정을 끄세요."
+    },
+    "plain": {
+      "title": "Cloudflare가 BunkerWeb으로의 연결을 암호화하지 않습니다",
+      "why": "방문자에게 오류(리디렉션이 너무 많음)가 표시되거나, 방문자가 보내는 내용이 중간에 읽힐 수 있습니다.",
+      "action": "도메인의 모든 사이트에 유효한 인증서가 준비되면 Cloudflare에서 Full (strict) 암호화 모드를 선택하세요."
+    },
+    "unpresented": {
+      "title": "서비스가 요청하는 인증서를 Cloudflare가 제시하지 않습니다",
+      "why": "이 인증서를 필수로 하는 서비스는 도메인의 모든 방문자를 거부합니다. 나머지 서비스는 기록만 합니다.",
+      "action": "Cloudflare에서 도메인 옆에 표시된 수준의 Authenticated Origin Pulls를 켜세요."
+    },
+    "paused": {
+      "title": "이 도메인의 Cloudflare가 일시 중지되었습니다",
+      "why": "방문자가 서버에 직접 접속합니다. Cloudflare만 허용하는 서비스는 방문자를 거부하고, 다른 서비스는 Cloudflare의 보호를 받지 못하며, 브라우저에 인증서 경고가 표시될 수 있습니다.",
+      "action": "Cloudflare에서 일시 중지를 해제하세요."
+    },
+    "late": {
+      "title": "자동 작업이 더 이상 실행되지 않습니다",
+      "why": "인증서가 더 이상 갱신되지 않으며, 이 페이지의 정보가 오래된 것일 수 있습니다.",
+      "action": "스케줄러가 실행 중인지 확인한 다음 로그를 읽어 보세요."
+    },
+    "no_certificate": {
+      "title": "HTTPS 인증서가 없습니다",
+      "why": "다른 곳에서 받은 인증서가 없으면 Cloudflare가 HTTPS로 이 서비스에 접속할 수 없습니다.",
+      "action": "Cloudflare 토큰에 인증서를 만들 권한이 있는지 확인하세요. 서비스에 자체 인증서가 있으면 각 서비스에서 “직접 관리”를 선택하세요."
+    },
+    "certificate": {
+      "title": "HTTPS 인증서가 곧 만료됩니다",
+      "why": "이미 갱신되었어야 합니다. 만료되면 방문자에게 오류가 표시될 수 있습니다.",
+      "action": "Cloudflare 토큰에 인증서를 만들 권한이 있는지 확인한 다음 작업 로그를 읽어 보세요."
+    },
+    "zone_certificate": {
+      "title": "Cloudflare가 BunkerWeb에 제시하는 인증서가 곧 만료됩니다",
+      "why": "만료되면 도메인의 모든 방문자가 거부됩니다. 인증서가 없는 것을 기록만 하는 서비스에서도 거부됩니다.",
+      "action": "플러그인이 이미 갱신했어야 하므로 작업 로그를 읽어 보세요. 이 인증서를 Cloudflare에 직접 추가했다면 거기에서 새 인증서를 추가하세요."
+    },
+    "zone_pulls": {
+      "title": "어떤 서비스도 요청하지 않는 인증서를 Cloudflare가 아직 제시하고 있습니다",
+      "why": "서비스가 이 인증서를 거부할 수 있으며, 만료되면 도메인의 모든 방문자가 거부됩니다.",
+      "action": "먼저 Cloudflare에서 Authenticated Origin Pulls가 Global 수준에서 켜져 있는지 확인하거나, 인증서를 필수로 하는 서비스에서 “감시”를 선택하세요. 그런 다음 도메인 수준(Zone-level)에서 끄세요. 또는 도메인의 서비스가 이 인증서를 요청하도록 설정하세요."
+    },
+    "cf-trusted-ips-download": {
+      "title": "Cloudflare 주소 목록을 업데이트하지 못했습니다",
+      "why": "마지막으로 확인된 목록을 계속 사용합니다. 그 뒤에 Cloudflare가 주소를 추가했다면 그 주소를 거쳐 오는 방문자가 거부될 수 있습니다.",
+      "action": "작업 페이지를 열어 이 작업의 로그를 읽은 다음 다시 실행하세요."
+    },
+    "cf-manage-origin-certs": {
+      "title": "HTTPS 인증서를 확인하지 못했습니다",
+      "why": "인증서가 생성되거나 갱신되지 않을 수 있습니다.",
+      "action": "작업 페이지를 열어 이 작업의 로그를 읽은 다음 다시 실행하세요."
+    },
+    "cf-aop-ca-download": {
+      "title": "Cloudflare를 식별하는 데 쓰는 기준 정보를 업데이트하지 못했습니다",
+      "why": "마지막으로 확인된 정보를 계속 사용합니다. 그 뒤에 바뀌었다면 Cloudflare의 인증서를 더 이상 인식하지 못할 수 있습니다.",
+      "action": "작업 페이지를 열어 이 작업의 로그를 읽은 다음 다시 실행하세요."
+    },
+    "cf-manage-aop-certs": {
+      "title": "도메인 인증서를 확인하지 못했습니다",
+      "why": "인증서가 생성되거나 갱신되지 않을 수 있고, 서비스가 모든 Cloudflare 고객이 함께 쓰는 인증서를 계속 허용할 수 있습니다.",
+      "action": "작업 페이지를 열어 이 작업의 로그를 읽은 다음 다시 실행하세요."
+    },
+    "cf-edge-ban-sync": {
+      "title": "차단 목록을 Cloudflare에 보내지 못했습니다",
+      "why": "새로 차단한 주소가 Cloudflare에 없을 수 있고, 그 뒤에 해제한 주소가 여전히 차단되어 있을 수 있습니다.",
+      "action": "작업 페이지를 열어 이 작업의 로그를 읽은 다음 다시 실행하세요."
+    },
+    "cf-edge-ban-rule": {
+      "title": "차단된 주소를 막는 규칙을 확인하지 못했습니다",
+      "why": "Cloudflare에 규칙이 없거나 오래된 상태일 수 있습니다.",
+      "action": "작업 페이지를 열어 이 작업의 로그를 읽은 다음 다시 실행하세요."
+    },
+    "cf-zone-status": {
+      "title": "Cloudflare에서 도메인 상태를 읽지 못했습니다",
+      "why": "이 페이지에 나온 도메인 정보가 오래된 것일 수 있습니다.",
+      "action": "작업 페이지를 열어 이 작업의 로그를 읽은 다음 다시 실행하세요."
+    },
+    "unreadable": {
+      "title": "플러그인이 Cloudflare 도메인에 접근할 수 없습니다",
+      "why": "도메인의 인증서도, 차단된 주소를 막는 규칙도 관리할 수 없습니다. 유효한 토큰이 없으면 HTTPS 인증서도 만들 수 없습니다.",
+      "action": "해당 서비스의 Cloudflare 토큰을 확인하세요. 토큰이 유효해야 하고 도메인을 읽을 권한이 있어야 합니다."
+    },
+    "outside": {
+      "title": "일부 이름이 어느 Cloudflare 도메인에도 속하지 않습니다",
+      "why": "도메인의 인증서도, 차단된 주소를 막는 규칙도 이 이름에는 적용되지 않습니다.",
+      "action": "Cloudflare 토큰이 해당 도메인을 읽을 수 있게 하거나, 서비스에서 이 이름을 제거하세요."
+    },
+    "rule_setup": {
+      "title": "차단된 주소가 Cloudflare에서 차단되지 않습니다",
+      "why": "이 기능을 켰지만 BunkerWeb이 아직 차단 목록을 Cloudflare에 보내지 않습니다.",
+      "action": "아래 설정을 입력하세요."
+    },
+    "rule": {
+      "title": "차단된 주소가 Cloudflare에서 차단되지 않을 수 있습니다",
+      "why": "이 기능을 켰지만, 주소를 막는 규칙이 없거나 확인되지 않았습니다.",
+      "action": "Cloudflare 토큰에 방화벽 규칙을 관리할 권한이 있는지 확인한 다음 작업 로그를 읽어 보세요."
+    },
+    "lost_rule": {
+      "title": "Cloudflare에 차단 규칙이 남아 있습니다",
+      "why": "이 도메인을 읽을 수 있는 토큰이 더 이상 없어서, 플러그인이 규칙을 업데이트할 수도 제거할 수도 없습니다. 그 뒤에 BunkerWeb이 해제한 주소를 규칙이 계속 차단하고 있을 수 있습니다.",
+      "action": "Cloudflare 토큰이 이 도메인에 다시 접근할 수 있게 하세요. 플러그인이 규칙을 업데이트하거나 제거합니다. 그럴 수 없다면 Cloudflare에서 직접 규칙을 삭제하세요."
+    },
+    "full": {
+      "title": "Cloudflare가 서버의 인증서를 검증하지 않습니다",
+      "why": "내 서버를 사칭하는 어떤 서버든 받아들이게 됩니다.",
+      "action": "도메인의 모든 사이트에 유효한 인증서가 준비되면 Cloudflare에서 Full (strict) 암호화 모드를 선택하세요."
+    }
+  },
+  "unchecked": {
+    "heading": "확인하지 못한 항목",
+    "settings": "서비스 설정을 읽지 못했습니다.",
+    "statuses": "인스턴스를 읽지 못했습니다. 플러그인이 실행 중인지 알 수 없습니다.",
+    "metrics": "어느 인스턴스도 수치를 보내지 않았습니다. 방문이 차단되었는지 알 수 없습니다.",
+    "jobs": "자동 작업 기록을 읽지 못했습니다.",
+    "never": "다음 자동 작업은 아직 실행된 적이 없습니다.",
+    "bans": "Cloudflare에서 차단한 주소 수를 아직 알 수 없습니다.",
+    "status": "Cloudflare 도메인 상태를 아직 알 수 없습니다. 상태는 한 시간마다 읽습니다.",
+    "zones": "플러그인이 Cloudflare 도메인을 읽을 수 없습니다. 읽을 권한이 있는 유효한 토큰을 입력하세요.",
+    "ssl": "Cloudflare에서 선택한 암호화 모드를 읽지 못했습니다. 토큰에 권한이 없을 수 있습니다.",
+    "pulls": "Cloudflare가 이 도메인에 인증서를 제시하는지 알 수 없습니다. 토큰에 읽을 권한이 없을 수 있습니다.",
+    "authority": "자체 인증 기관을 선택했으므로, Cloudflare가 올바른 인증서를 제시하는지 이 페이지에서는 알 수 없습니다.",
+    "stored_certificate": "해당 서비스의 HTTPS 인증서를 읽지 못했습니다.",
+    "zone_certificates": "도메인 인증서를 읽지 못했습니다.",
+    "rules": "차단된 주소를 막는 규칙의 상태를 읽지 못했습니다."
+  },
+  "technical": {
+    "heading": "기술 세부 정보",
+    "where": "Cloudflare에서",
+    "setting": "설정",
+    "permission": "토큰 권한",
+    "job": "작업",
+    "instance": "인스턴스",
+    "addresses": "Cloudflare 주소 목록 업데이트",
+    "domains": "Cloudflare에서 도메인 읽기",
+    "bans": "Cloudflare에 차단 목록 전송",
+    "never": "최근 성공 기록 없음"
+  },
+  "note": {
+    "expires": "만료 예정: {{date}}",
+    "expired": "만료됨: {{date}}",
+    "last_run": "마지막 실행: {{date}}",
+    "last_success": "마지막 성공: {{date}}",
+    "no_success": "최근 성공 기록 없음",
+    "unknown_certificate": "알 수 없는 인증서",
+    "unconfirmed": "확인되지 않음"
+  },
+  "services": {
+    "heading": "내 서비스",
+    "others": "Cloudflare를 사용하지 않는 서비스: {{number}}",
+    "none": "이 플러그인을 사용하는 서비스가 없습니다.",
+    "unreadable": "서비스 설정을 읽지 못했습니다.",
+    "settings": "Cloudflare 토큰 및 고급 옵션",
+    "search": "검색",
+    "search_hint": "서비스, 도메인 또는 주소",
+    "show": "표시",
+    "all": "전체",
+    "no_match": "검색 결과가 없습니다."
+  },
+  "state": {
+    "fix": {
+      "title": "해결 필요",
+      "text": "해야 할 일은 페이지 위쪽 목록에 나와 있습니다."
+    },
+    "unknown": {
+      "title": "확인되지 않음",
+      "text": "플러그인이 이 서비스의 방문을 거르고 있는지 알 수 없습니다."
+    },
+    "closed": {
+      "title": "Cloudflare만 허용",
+      "text": "Cloudflare를 거쳐 온 방문만 들어올 수 있습니다."
+    },
+    "watch": {
+      "title": "감시 중, 차단 안 함",
+      "text": "Cloudflare를 우회한 방문은 기록되지만 들어올 수 있습니다."
+    },
+    "open": {
+      "title": "직접 방문 허용",
+      "text": "서버 주소를 아는 사람은 누구나 Cloudflare를 우회할 수 있습니다."
+    },
+    "off": {
+      "title": "Cloudflare 미사용",
+      "text": "BunkerWeb은 이 서비스에 별도의 처리를 하지 않습니다."
+    }
+  },
+  "web_only": "웹 서비스 전용",
+  "zone": {
+    "label": "Cloudflare의 도메인",
+    "help": "Cloudflare 계정의 도메인 중 이 서비스가 속한 도메인입니다.",
+    "none": "없음",
+    "paused": "Cloudflare에서 일시 중지됨: {{names}}",
+    "outside": "어느 도메인에도 속하지 않음: {{names}}"
+  },
+  "clients": {
+    "label": "직접 방문",
+    "help": "Cloudflare를 거치지 않고 서버에 접속하는 방문입니다.",
+    "blocked": "차단됨",
+    "noted": "기록만 하고 차단 안 함",
+    "allowed": "허용됨",
+    "detect": "이 서비스에서 BunkerWeb은 탐지 모드입니다. 아무것도 차단하지 않습니다.",
+    "choice": {
+      "no": "허용",
+      "yes": "차단"
+    },
+    "effect": {
+      "no": "서버 주소를 아는 사람은 누구나 Cloudflare를 우회할 수 있게 됩니다.",
+      "yes": "Cloudflare를 거친 방문만 들어올 수 있습니다. 서버에 직접 접속하면 본인도 거부됩니다. 먼저 Cloudflare의 DNS 페이지에서 이 서비스가 Proxied(주황색 구름) 상태인지 확인하세요.",
+      "detect": "이 서비스에서 BunkerWeb은 탐지 모드이므로, 이런 방문은 기록만 됩니다.",
+      "paused": "{{names}}의 Cloudflare가 일시 중지되어 있습니다. 방문자가 서버에 직접 접속하므로 모두 거부됩니다.",
+      "outside": "다음 이름은 토큰으로 읽을 수 있는 어느 Cloudflare 도메인에도 속하지 않습니다: {{names}}. 방문자가 서버에 직접 접속한다면 모두 거부됩니다.",
+      "unsure": "이 서비스가 Cloudflare를 거치는지 이 페이지에서는 확인할 수 없습니다. 거치지 않는다면 모든 방문자가 거부됩니다."
+    }
+  },
+  "pulls": {
+    "label": "Cloudflare의 인증서",
+    "help": "Cloudflare는 방문마다 신분증처럼 인증서를 제시해 자신이 누구인지 증명할 수 있습니다.",
+    "required": "필수",
+    "noted": "확인만 하고 차단 안 함",
+    "off": "요청 안 함",
+    "replaced": "mTLS 플러그인 설정으로 대체됨",
+    "shared": "모든 Cloudflare 고객이 함께 쓰는 인증서입니다.",
+    "custom": "선택한 인증 기관이 서명한 인증서입니다.",
+    "own": "내 도메인 전용 인증서만 허용합니다.",
+    "setup": "내 도메인 전용 인증서를 설정하는 중입니다. 그동안에는 모든 Cloudflare 고객이 함께 쓰는 인증서도 허용됩니다.",
+    "until": "내 도메인 전용 인증서입니다. 모든 Cloudflare 고객이 함께 쓰는 인증서도 {{date}}까지 허용됩니다.",
+    "soon": "내 도메인 전용 인증서입니다. 플러그인이 다음에 실행될 때까지는 모든 Cloudflare 고객이 함께 쓰는 인증서도 허용됩니다.",
+    "outside": "내 도메인 전용 인증서를 사용하며, 어느 도메인에도 속하지 않는 이름에는 모든 Cloudflare 고객이 함께 쓰는 인증서를 허용합니다.",
+    "progress": "내 도메인 전용 인증서입니다. 진행 상황은 알 수 없습니다.",
+    "moving": "인증서 전환: 4단계 중 {{step}}단계",
+    "expected": "전환은 {{date}}경에 끝날 예정입니다.",
+    "step": {
+      "installed": "내 도메인 전용 인증서를 BunkerWeb에 설치",
+      "received": "Cloudflare가 인증서를 수신",
+      "active": "Cloudflare가 방문할 때마다 인증서를 제시",
+      "alone": "모든 Cloudflare 고객이 함께 쓰는 인증서를 더 이상 허용하지 않음"
+    },
+    "choice": {
+      "off": "요청 안 함",
+      "log": "감시",
+      "enforce": "필수"
+    },
+    "effect": {
+      "off": "BunkerWeb이 더 이상 이 인증서를 확인하지 않습니다.",
+      "log": "이 인증서 없이 온 방문도 들어올 수 있으며, 이 페이지에 표시됩니다.",
+      "clean": "최근 방문 중 거부되었을 방문은 없습니다.",
+      "noted": "거부되었을 최근 방문: {{number}}. 먼저 아래 의심스러운 방문에서 어디에서 온 것인지 확인하세요.",
+      "unwatched": "이 인증서 없이 온 방문은 거부됩니다. 어떤 방문이 거부될지 먼저 알아보려면 며칠 동안 “감시”를 선택하세요.",
+      "detect": "이 서비스에서 BunkerWeb은 탐지 모드이므로, 이 인증서가 없는 방문은 기록만 됩니다.",
+      "plain": "{{names}}의 모든 방문자가 거부됩니다. 이 도메인에서는 Cloudflare가 BunkerWeb 연결을 암호화하지 않아 인증서를 제시할 수 없습니다.",
+      "unpresented": "{{names}}의 모든 방문자가 거부됩니다. 이 도메인에는 Cloudflare가 이 인증서를 제시하지 않습니다. 먼저 Cloudflare에서 Authenticated Origin Pulls를 켜세요.",
+      "unsure": "Cloudflare가 이 서비스의 모든 이름에 이 인증서를 제시하는지 이 페이지에서는 확인할 수 없습니다. 제시하지 않는 이름에서는 모든 방문자가 거부됩니다.",
+      "unseen": "누가 거부될지 이 페이지에서는 아직 알 수 없습니다. 며칠 동안 “감시”를 유지하세요. 그동안 모든 인스턴스가 실행 중이고 이 서비스의 메트릭이 켜져 있어야 합니다."
+    }
+  },
+  "ssl": {
+    "label": "Cloudflare에서 서버로의 연결",
+    "help": "방문이 Cloudflare에 도착한 뒤 서버까지 가는 나머지 구간입니다.",
+    "verified": "암호화 및 검증됨",
+    "encrypted": "암호화됨, 검증 안 됨",
+    "plain": "암호화 안 됨",
+    "refused": "Cloudflare가 거부함",
+    "mode": "Cloudflare에서 선택한 모드: {{mode}}"
+  },
+  "certificate": {
+    "label": "HTTPS 인증서",
+    "help": "서버가 Cloudflare에 제시하는 인증서입니다. 플러그인이 만들고 갱신합니다.",
+    "valid": "유효 기간: {{date}}까지",
+    "expired": "만료됨: {{date}}",
+    "other": "{{setting}} 설정 때문에 BunkerWeb이 다른 인증서를 먼저 사용합니다. 플러그인의 인증서는 그 인증서가 없을 때만 사용됩니다.",
+    "unmanaged": "플러그인이 관리하지 않음",
+    "pending": "아직 생성 안 됨",
+    "missing": "없음",
+    "no_token": "플러그인이 인증서를 만들려면 Cloudflare 토큰이 필요합니다.",
+    "choice": {
+      "yes": "플러그인이 관리",
+      "no": "직접 관리"
+    },
+    "effect": {
+      "yes": "플러그인이 인증서를 만들고 갱신합니다. 이 인증서는 Cloudflare만 인식하므로, 브라우저로 서버에 직접 접속하면 경고가 표시됩니다.",
+      "no": "플러그인이 이 서비스에 더 이상 인증서를 제공하지 않습니다. 다른 인증서가 없으면 방문자에게 오류가 표시됩니다.",
+      "no_token": "플러그인이 인증서를 만들려면 Cloudflare 토큰이 필요합니다. 고급 옵션에서 토큰을 추가하세요."
+    }
+  },
+  "rule": {
+    "label": "차단된 주소를 Cloudflare에서도 차단",
+    "help": "BunkerWeb이 차단한 주소를 서버에 도달하기 전에 막습니다.",
+    "on": "예",
+    "off": "아니요",
+    "missing": "적용 안 됨",
+    "unconfirmed": "확인되지 않음",
+    "suspended": "중단됨",
+    "suspended_in": "누군가 Cloudflare에서 규칙을 껐습니다: {{names}}",
+    "changed": "다른 동작을 함",
+    "changed_to": "누군가 Cloudflare에서 규칙의 동작을 바꿨습니다: {{actions}}",
+    "choice": {
+      "no": "아니요",
+      "yes": "예"
+    },
+    "effect": {
+      "no": "Cloudflare는 차단된 주소를 통과시킵니다. BunkerWeb은 계속 차단합니다.",
+      "yes": "플러그인이 BunkerWeb의 차단 정보를 주소 목록으로 Cloudflare 계정에 보내고 도메인에 방화벽 규칙을 추가합니다. 이 서비스가 탐지 모드이거나 주소가 이 서비스의 화이트리스트에 있더라도, 모든 서비스의 차단이 적용됩니다. 무료 요금제는 계정당 목록 1개, 도메인당 규칙 5개를 허용합니다.",
+      "setup": "BunkerWeb이 차단 목록을 Cloudflare에 보내기 전까지는 Cloudflare에서 아무것도 차단되지 않습니다. 저장하면 입력해야 할 설정이 이 페이지에 표시됩니다. 그 뒤에는 이 서비스가 탐지 모드이거나 주소가 이 서비스의 화이트리스트에 있더라도, 모든 서비스의 차단이 적용됩니다."
+    }
+  },
+  "token": {
+    "label": "Cloudflare 토큰",
+    "help": "플러그인이 Cloudflare에서 작업할 수 있게 하는 키입니다. 토큰 하나로 여러 Cloudflare 계정에 있는 여러 도메인까지 처리할 수 있습니다.",
+    "saved": "토큰이 저장되어 있습니다. 토큰은 절대 표시되지 않습니다. 바꾸려면 다른 토큰을 입력하세요.",
+    "none": "아직 토큰이 없습니다.",
+    "permissions": "사용하는 기능의 권한만 부여하세요. 인증서: Zone:Read, SSL and Certificates:Edit. 차단된 주소: Zone:Read, Zone WAF:Edit, Account Filter Lists:Edit.",
+    "create": "Cloudflare에서 토큰 만들기"
+  },
+  "visits": {
+    "heading": "의심스러운 방문",
+    "text": "Cloudflare를 거치지 않았거나 거쳤다는 증거가 없는 방문입니다. BunkerWeb은 가장 최근 기록만 보관합니다.",
+    "limits": "여기에 포함되지 않는 항목: TCP 및 UDP 서비스(차단된 방문은 로그에서만 확인 가능), 메트릭을 끈 서비스.",
+    "none": "최근 의심스러운 방문이 없습니다.",
+    "unknown": "알 수 없음: 어느 인스턴스도 수치를 보내지 않았습니다.",
+    "unwatched": "방문이 어디에서 오는지 확인하는 서비스가 없습니다.",
+    "default_server": "어느 서비스에도 없는 이름",
+    "trust": "Cloudflare를 거치지 않은 직접 방문",
+    "aop": "Cloudflare에서 왔다는 증거가 없는 방문",
+    "why": "보통 Cloudflare는 인증서로 자신이 누구인지 증명합니다. 여기서는 인증서가 없거나 허용되지 않았습니다.",
+    "denied": "차단됨",
+    "noted": "통과됨",
+    "before": "차단을 켜기 전에 통과됨",
+    "count": "방문: {{number}}",
+    "last": "마지막 방문: {{date}}",
+    "addresses": "접속한 곳",
+    "partial": "표시되지 않은 이전 주소: {{number}}",
+    "message": "로그의 마지막 메시지"
+  },
+  "bans": {
+    "heading": "Cloudflare에서 차단한 주소",
+    "blocked": "BunkerWeb이 이 주소들을 차단하고 Cloudflare에 보냈으며, Cloudflare는 다음에 대해 차단합니다:",
+    "listed": "BunkerWeb이 이 주소들을 차단하고 Cloudflare에 보냈지만, Cloudflare는 아직 어떤 서비스에서도 차단하지 않습니다. 차단하려면 서비스를 열고 “차단된 주소를 Cloudflare에서도 차단” 항목에서 “예”를 선택하세요.",
+    "none": "현재 차단된 주소가 없습니다.",
+    "updating": "Cloudflare가 변경 사항을 적용하는 중입니다. 목록은 1분 안에 다시 표시됩니다.",
+    "known": "BunkerWeb이 최신 차단 목록을 Cloudflare에 보내지 못했습니다. 마지막으로 확인된 {{date}} 목록입니다. Cloudflare가 실제로 차단하는 주소와 다를 수 있습니다.",
+    "last": "마지막으로 성공한 업데이트:",
+    "manage": "BunkerWeb에서 차단 확인 또는 해제"
+  },
+  "scope": {
+    "label": "허용할 인증서",
+    "choice": {
+      "global": "모든 Cloudflare 고객용 인증서",
+      "zone": "내 도메인 인증서"
+    },
+    "effect": {
+      "global": "다른 Cloudflare 고객이 나인 것처럼 통과할 수 있습니다. 먼저 Cloudflare에서 Authenticated Origin Pulls가 Global 수준에서 켜져 있는지 확인하거나, 여기에서 “감시”를 선택하세요. 그러지 않으면 모든 방문자가 거부될 수 있습니다. 그런 다음 도메인의 인증서가 만료되기 전에 도메인 수준(Zone-level)에서 끄세요.",
+      "zone": "플러그인이 Cloudflare에 도메인용 인증서를 만든 다음, 그 인증서만 허용합니다. Cloudflare 토큰에는 Zone:Read 및 SSL and Certificates:Edit 권한이 필요합니다.",
+      "no_token": "플러그인이 이 인증서를 만들려면 Cloudflare 토큰이 필요합니다. 그전까지는 모든 Cloudflare 고객용 인증서를 허용합니다."
+    }
+  },
+  "use": {
+    "label": "이 서비스에 Cloudflare 사용",
+    "help": "BunkerWeb이 Cloudflare 뒤에 있는 방문자의 실제 주소를 찾아내며, 이 페이지의 선택 사항이 적용됩니다.",
+    "choice": {
+      "yes": "예",
+      "no": "아니요"
+    },
+    "effect": {
+      "yes": "이 서비스의 방문자가 Cloudflare를 거친다면 선택하세요. 어떤 방문도 차단되지 않습니다. Cloudflare 토큰이 설정되어 있으면 플러그인이 Cloudflare만 인식하는 HTTPS 인증서도 만듭니다.",
+      "blocking": "이 서비스의 다른 선택 사항이 이미 방문을 차단하도록 되어 있으며 즉시 적용됩니다. Cloudflare를 거치지 않는 방문자는 모두 거부됩니다.",
+      "no": "BunkerWeb이 Cloudflare의 주소를 방문자의 주소로 간주하여 차단할 수 있습니다. 직접 방문은 들어올 수 있고, 플러그인의 HTTPS 인증서는 더 이상 사용되지 않습니다."
+    }
+  },
+  "save": {
+    "submit": "저장",
+    "cancel": "취소",
+    "confirm": "방문자가 거부되거나 오류를 볼 수 있다는 점을 이해했습니다.",
+    "saving": "저장 중…",
+    "saved": "저장되었습니다. BunkerWeb이 약 1분 안에 방문자에게 적용합니다.",
+    "unchanged": "BunkerWeb이 이전 값을 유지했습니다. 이 설정이 초안이거나 다른 곳에서 지정된 값입니다.",
+    "locked": "이 인터페이스 밖에서 설정되었습니다(환경 변수, Docker 레이블 등). 해당 위치에서 변경하세요.",
+    "gone": "이 서비스는 더 이상 존재하지 않습니다. 페이지를 새로 고치세요.",
+    "failed": "아무것도 저장되지 않았습니다. 페이지를 새로 고친 후 다시 시도하세요.",
+    "reader": "관리자만 이 항목을 변경할 수 있습니다."
+  },
+  "link": {
+    "jobs": "작업",
+    "instances": "인스턴스"
+  }
+}
