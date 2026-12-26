@@ -1,0 +1,113 @@
+# Nothing in here can reach the outside: the network is internal, and the only resolver is the PowerDNS below.
+services:
+  bunkerweb:
+    image: bunkerity/bunkerweb:1.6.20 # sed -> bunkerweb:tests
+    environment:
+      - API_WHITELIST_IP=127.0.0.0/8 192.0.2.0/24
+    networks:
+      default:
+        # Where every name of the test must lead.
+        ipv4_address: 192.0.2.10
+
+  bw-scheduler:
+    image: bunkerity/bunkerweb-scheduler:1.6.20 # sed -> bunkerweb-scheduler:tests
+    depends_on:
+      - bunkerweb
+    volumes:
+      - ./bw-data/plugins:/data/plugins:ro # plugin copied in as ./bw-data/plugins/dnsrecords
+      - ./resolv.conf:/etc/resolv.conf:ro
+      - lib:/data/lib
+    environment:
+      - BUNKERWEB_INSTANCES=192.0.2.10
+      - API_WHITELIST_IP=127.0.0.0/8 192.0.2.0/24
+      - LOG_LEVEL=info
+      - MULTISITE=yes
+      - SERVER_NAME=app.example.com example.com example.net bw.example.net site.example.net hand.example.net www.example.org app.example.org
+      # --- dnsrecords: the mode is left out on purpose, it must be "preview" ---
+      - USE_DNSRECORDS=yes
+      - DNSRECORDS_DELETE_AFTER=0
+      - DNSRECORDS_CLOUDFLARE_API_URL=http://192.0.2.20:8080/client/v4
+      - app.example.com_SERVER_NAME=app.example.com old.example.com foreign.example.com
+      - example.net_SERVER_NAME=example.net alias.example.net mail.example.net www.example.net
+      - www.example.org_SERVER_NAME=www.example.org example.org foreign.example.org pair.example.org staff.example.org
+      # --- the first account, for the domains that no other one has: example.net, on PowerDNS. Its credentials are those of Let's Encrypt ---
+      - DNSRECORDS_PROVIDER=pdns
+      - LETS_ENCRYPT_DNS_PROVIDER=pdns
+      - LETS_ENCRYPT_DNS_CREDENTIAL_ITEM=dns_pdns_endpoint http://192.0.2.53:8081
+      - LETS_ENCRYPT_DNS_CREDENTIAL_ITEM_1=dns_pdns_api_key dnsrecords-powerdns-key
+      # --- example.com, on the Cloudflare mock, whose token has spaces: it only works if the quotes are understood ---
+      - DNSRECORDS_PROVIDER_1=cloudflare
+      - DNSRECORDS_CREDENTIALS_1=api_token="e2e cloudflare token"
+      - DNSRECORDS_DOMAINS_1=example.com
+      # --- example.org, on BIND ---
+      - DNSRECORDS_PROVIDER_2=rfc2136
+      - DNSRECORDS_CREDENTIALS_2=server=192.0.2.54 name=dnsrecords secret=ZG5zZG5zZG5zZG5zZG5zZG5zZG5zZG5zZG5zZG5zZG5z algorithm=HMAC-SHA256
+      - DNSRECORDS_DOMAINS_2=example.org
+      # --- where the names lead: app.example.org is also under *.example.org, but it has its own target ---
+      - DNSRECORDS_TARGET=192.0.2.10
+      - DNSRECORDS_TARGET_1=bw.example.net
+      - DNSRECORDS_TARGET_NAMES_1=example.com example.net alias.example.net mail.example.net www.example.net example.org *.example.org
+      - DNSRECORDS_TARGET_2=192.0.2.10
+      - DNSRECORDS_TARGET_NAMES_2=app.example.org
+      # --- nothing that would call the outside, or deny the client ---
+      - SEND_ANONYMOUS_REPORT=no
+      - USE_BUNKERNET=no
+      - USE_BAD_BEHAVIOR=no
+      - USE_LIMIT_REQ=no
+      - USE_LIMIT_CONN=no
+      - USE_BLACKLIST=no
+      - USE_GREYLIST=no
+      - USE_WHITELIST=no
+      - USE_DNSBL=no
+      - USE_MODSECURITY=no
+
+  # Two real DNS servers, and the API of Cloudflare as far as the plugin uses it.
+  powerdns:
+    build: ./powerdns
+    networks:
+      default:
+        # What the zone says of its name server.
+        ipv4_address: 192.0.2.53
+
+  bind:
+    build: ./bind
+    platform: linux/amd64
+    networks:
+      default:
+        ipv4_address: 192.0.2.54
+
+  cloudflare-mock:
+    image: bunkerity/bunkerweb-scheduler:1.6.20 # sed -> bunkerweb-scheduler:tests
+    init: true
+    entrypoint:
+      ["python3", "-u", "/server.py", "e2e cloudflare token", "example.com"]
+    volumes:
+      - ./cloudflare-mock/server.py:/server.py:ro
+    networks:
+      default:
+        ipv4_address: 192.0.2.20
+
+  # Stands for a visitor, and tells the script what the zones and the database hold.
+  client:
+    image: bunkerity/bunkerweb-scheduler:1.6.20 # sed -> bunkerweb-scheduler:tests
+    init: true
+    entrypoint: ["sleep", "infinity"]
+    volumes:
+      - ./client.py:/e2e/client.py:ro
+      - ./resolv.conf:/etc/resolv.conf:ro
+      # The contract of state.json looks for the plugin next to its own directory.
+      - ./dnsrecords_contract.py:/e2e/tests/dnsrecords_contract.py:ro
+      - ./bw-data/plugins/dnsrecords:/e2e/dnsrecords:ro
+      - lib:/data/lib
+
+volumes:
+  lib:
+
+networks:
+  default:
+    internal: true
+    ipam:
+      config:
+        - subnet: 192.0.2.0/24
+          # Keep dynamic allocations outside the fixed addresses above.
+          ip_range: 192.0.2.128/25

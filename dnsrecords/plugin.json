@@ -1,0 +1,192 @@
+{
+  "id": "dnsrecords",
+  "name": "DNS records",
+  "description": "Beta: not tried on a real account of every DNS provider yet. Create and update the DNS records of your services at your DNS provider, behind the Cloudflare proxy or not.",
+  "version": "1.14",
+  "stream": "yes",
+  "settings": {
+    "USE_DNSRECORDS": {
+      "context": "multisite",
+      "default": "no",
+      "help": "Manage the DNS records of the names of this service. The DNS accounts, the default target and the other options are set on the plugin page, which also shows all the services.",
+      "id": "use-dnsrecords",
+      "label": "Manage DNS records",
+      "regex": "^(yes|no)$",
+      "type": "check"
+    },
+    "DNSRECORDS_ACCOUNT": {
+      "context": "multisite",
+      "default": "",
+      "help": "The name of the DNS account of this service, as the plugin page shows it in the DNS account tab. If empty, the one that has the domain of each name.",
+      "id": "dnsrecords-service-account",
+      "label": "DNS account",
+      "regex": "^([A-Za-z0-9._-]{1,64})?$",
+      "type": "text"
+    },
+    "DNSRECORDS_SERVICE_TARGET": {
+      "context": "multisite",
+      "default": "",
+      "help": "Where the names of this service must lead: public IPv4 (A) and IPv6 (AAAA) addresses separated by spaces, or a single host name (CNAME). If empty, the default target.",
+      "id": "dnsrecords-service-target",
+      "label": "Target of this service",
+      "regex": "^([A-Za-z0-9._:-]+( +[A-Za-z0-9._:-]+)*)?$",
+      "type": "multivalue",
+      "separator": " "
+    },
+    "DNSRECORDS_PROXIED": {
+      "context": "multisite",
+      "default": "yes",
+      "help": "Cloudflare only. yes: visitors go through Cloudflare, which hides the address of BunkerWeb. no: they come straight to BunkerWeb, whose address becomes public. Archives keep it, so it stays known even if you change your mind. No effect at the other providers, where the names lead straight to BunkerWeb.",
+      "id": "dnsrecords-proxied",
+      "label": "Behind the Cloudflare proxy",
+      "regex": "^(yes|no)$",
+      "type": "check"
+    },
+    "DNSRECORDS_MODE": {
+      "context": "global",
+      "default": "preview",
+      "help": "preview: the plugin page shows what would change, and nothing is written at the DNS provider. apply: the changes are made.",
+      "id": "dnsrecords-mode",
+      "label": "Mode",
+      "regex": "^(preview|apply)$",
+      "type": "select",
+      "select": ["preview", "apply"]
+    },
+    "DNSRECORDS_ACCOUNT_NAME": {
+      "context": "global",
+      "default": "",
+      "help": "What the services call this account in DNSRECORDS_ACCOUNT: letters, digits, '.', '_' and '-', in upper or lower case. If empty, its provider (e.g. 'cloudflare').",
+      "id": "dnsrecords-account-name",
+      "label": "Account name",
+      "regex": "^([A-Za-z0-9._-]{1,64})?$",
+      "type": "text",
+      "multiple": "dnsrecords-account"
+    },
+    "DNSRECORDS_PROVIDER": {
+      "context": "global",
+      "default": "",
+      "help": "Where the DNS zones of this account are hosted.",
+      "id": "dnsrecords-provider",
+      "label": "DNS provider",
+      "regex": "^(cloudflare|cloudns|desec|digitalocean|dnsimple|dnsmadeeasy|dynu|gandi|gehirn|google|hetzner|infomaniak|ionos|linode|luadns|njalla|nsone|ovh|pdns|porkbun|rfc2136|route53|scaleway|transip)?$",
+      "type": "select",
+      "select": [
+        "",
+        "cloudflare",
+        "cloudns",
+        "desec",
+        "digitalocean",
+        "dnsimple",
+        "dnsmadeeasy",
+        "dynu",
+        "gandi",
+        "gehirn",
+        "google",
+        "hetzner",
+        "infomaniak",
+        "ionos",
+        "linode",
+        "luadns",
+        "njalla",
+        "nsone",
+        "ovh",
+        "pdns",
+        "porkbun",
+        "rfc2136",
+        "route53",
+        "scaleway",
+        "transip"
+      ],
+      "multiple": "dnsrecords-account"
+    },
+    "DNSRECORDS_CREDENTIALS": {
+      "context": "global",
+      "default": "",
+      "help": "The credentials of this account: key=value pairs separated by spaces (e.g. 'api_token=123456'). A value with spaces goes between quotes. If empty, those of LETS_ENCRYPT_DNS_CREDENTIAL_ITEM when the provider is the same.",
+      "id": "dnsrecords-credentials",
+      "label": "Credentials",
+      "regex": "^.*$",
+      "type": "password",
+      "multiple": "dnsrecords-account"
+    },
+    "DNSRECORDS_DOMAINS": {
+      "context": "global",
+      "default": "",
+      "help": "The DNS zones of this account, separated by spaces (e.g. 'example.com example.org'). Only needed with several accounts, or for a zone that cannot be found automatically.",
+      "id": "dnsrecords-domains",
+      "label": "Domains",
+      "regex": "^([A-Za-z0-9._-]+( +[A-Za-z0-9._-]+)*)?$",
+      "type": "multivalue",
+      "separator": " ",
+      "multiple": "dnsrecords-account"
+    },
+    "DNSRECORDS_TARGET": {
+      "context": "global",
+      "default": "",
+      "help": "Where the names must lead: the public IPv4 (A) and IPv6 (AAAA) addresses of BunkerWeb separated by spaces, or a single host name (CNAME).",
+      "id": "dnsrecords-target",
+      "label": "Target",
+      "regex": "^([A-Za-z0-9._:-]+( +[A-Za-z0-9._:-]+)*)?$",
+      "type": "multivalue",
+      "separator": " ",
+      "multiple": "dnsrecords-target"
+    },
+    "DNSRECORDS_TARGET_NAMES": {
+      "context": "global",
+      "default": "",
+      "help": "The names that this target is for, separated by spaces: app.example.com, or *.example.com for all those below it. If empty, every name that has no target of its own.",
+      "id": "dnsrecords-target-names",
+      "label": "Names with this target",
+      "regex": "^((\\*\\.)?[A-Za-z0-9._-]+( +(\\*\\.)?[A-Za-z0-9._-]+)*)?$",
+      "type": "multivalue",
+      "separator": " ",
+      "multiple": "dnsrecords-target"
+    },
+    "DNSRECORDS_TAKE_OVER_NAMES": {
+      "context": "global",
+      "default": "",
+      "help": "The names whose existing A, AAAA and CNAME records the plugin may replace, and one day delete, as if it had created them: app.example.com, or *.example.com for all those below it. The others are left alone and shown on the plugin page.",
+      "id": "dnsrecords-take-over-names",
+      "label": "Names to take over",
+      "regex": "^((\\*\\.)?[A-Za-z0-9._-]+( +(\\*\\.)?[A-Za-z0-9._-]+)*)?$",
+      "type": "multivalue",
+      "separator": " "
+    },
+    "DNSRECORDS_TTL": {
+      "context": "global",
+      "default": "auto",
+      "help": "How long resolvers may keep the records, in seconds (60 to 86400), or auto. Always auto behind the Cloudflare proxy.",
+      "id": "dnsrecords-ttl",
+      "label": "TTL",
+      "regex": "^(auto|[6-9]\\d|[1-9]\\d{2,3}|[1-7]\\d{4}|8[0-5]\\d{3}|86[0-3]\\d{2}|86400)$",
+      "type": "text"
+    },
+    "DNSRECORDS_DELETE_AFTER": {
+      "context": "global",
+      "default": "24",
+      "help": "Hours before the records of a name that was removed from BunkerWeb are deleted (0: at the next run), or never.",
+      "id": "dnsrecords-delete-after",
+      "label": "Delete after",
+      "regex": "^(never|\\d{1,4})$",
+      "type": "text"
+    },
+    "DNSRECORDS_CLOUDFLARE_API_URL": {
+      "context": "global",
+      "default": "https://api.cloudflare.com/client/v4",
+      "help": "Address of the Cloudflare API, to reach it through a relay.",
+      "id": "dnsrecords-cloudflare-api-url",
+      "label": "Cloudflare API URL",
+      "regex": "^https?://.*$",
+      "type": "text"
+    }
+  },
+  "jobs": [
+    {
+      "name": "dnsrecords-sync",
+      "file": "dnsrecords-sync.py",
+      "every": "hour",
+      "reload": false,
+      "async": true
+    }
+  ]
+}

@@ -130,9 +130,11 @@ jobs:
         if: matrix.lang == 'python'
         run: |
           # requests and urllib3 are needed by tests/test_syswarden_client.py: it loads
-          # syswarden/jobs/syswarden_client.py, the one job module that deliberately owns
-          # the HTTP dependencies so the helper modules stay importable with the stdlib alone.
-          pip install pytest requests urllib3
+          # syswarden/jobs/syswarden_client.py, the module that deliberately owns the
+          # HTTP dependencies so the syswarden helpers stay importable with the stdlib alone.
+          # The others are needed by tests/test_dnsrecords_*.py, which skip what they cannot
+          # import. Their versions are those of the BunkerWeb 1.6.20 images.
+          pip install pytest requests urllib3 dnspython==2.9.2 "dns-lexicon[route53]==3.26.0" cloudflare==5.10.0 jinja2==3.1.6
           # pytest-cov is reporting only: without it the tests still run, as before.
           if pip install pytest-cov; then
             pytest tests/ -q --cov=. --cov-report=
@@ -199,6 +201,7 @@ jobs:
             sentinelone,
             syswarden,
             openappsec,
+            dnsrecords,
           ]
     steps:
       - name: Checkout source code

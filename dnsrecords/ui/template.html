@@ -1,0 +1,2026 @@
+{% set data = pre_render.get("data") %} {% set settings = data and
+data.info_settings %} {% set locked = is_readonly or not user_admin %} {% set
+taking = settings and not locked and not settings.take_over.held %} {% macro
+tr(key) %}<span data-i18n="dnsrecords_page.{{ key }}"
+  >{{ data.info_texts[key] }}</span
+>{% endmacro %} {% macro say(text) %}{% if text is mapping %}<span
+  data-i18n="dnsrecords_page.{{ text.key }}"
+  data-i18n-options="{{ text.options }}"
+  {%
+  if
+  text.date
+  %}data-date="{{ text.date }}"
+  {%
+  endif
+  %}
+  >{{ text.text }}</span
+>{% else %}{{ text }}{% endif %}{% endmacro %} {% macro ways(texts) %}{% for
+text in texts %}{{ say(text) }}{% if not loop.last %}, {% endif %}{% endfor %}{%
+endmacro %} {% macro leads(row) %}{% if row.before %}{{ ways(row.before) }} → {%
+endif %}{{ ways(row.after) }}{% if row.addresses %}<br /><small
+  class="text-secondary"
+  >{{ say(row.addresses) }}</small
+>{% endif %}{% endmacro %} {% macro icon(name) %}<i
+  class="bx {{ {
+  'fix': 'bx-error text-danger',
+  'preview': 'bx-show text-info',
+  'applying': 'bx-time text-info',
+  'outdated': 'bx-time text-info',
+  'behind': 'bx-time text-info',
+  'ok': 'bx-check-circle text-success',
+  'in_place': 'bx-check-circle text-success',
+  'external': 'bx-check-circle text-secondary',
+  'to_create': 'bx-plus-circle text-info',
+  'to_update': 'bx-edit text-info',
+  'to_delete': 'bx-trash text-danger',
+  'waiting': 'bx-time text-secondary',
+  'never': 'bx-time text-secondary',
+  'failed': 'bx-error text-danger',
+  'unreadable': 'bx-error text-danger',
+}.get(name, 'bx-minus-circle text-secondary') }}"
+  aria-hidden="true"
+></i
+>{% endmacro %} {% macro service_page(service) %}../services/{{
+service|urlencode }}?mode=advanced#dnsrecords{% endmacro %} {% macro
+subject(entry) %}
+<li>
+  {% if entry.service %}<a
+    class="fw-semibold"
+    href="{{ service_page(entry.service) }}"
+    title="{{ data.info_texts['names.settings'] }}"
+    data-i18n="dnsrecords_page.names.settings"
+    >{{ entry.name }}</a
+  >{% elif entry.name %}<strong>{{ entry.name }}</strong>{% endif %} {% if
+  entry.ways %}→ {{ ways(entry.ways) }}{% endif %} {% if entry.note %}{% if
+  entry.name %}({{ say(entry.note) }}){% else %}{{ say(entry.note) }}{% endif
+  %}{% endif %} {% if entry.take and taking %}{{ take(entry.name, entry.take)
+  }}{% endif %}
+</li>
+{% endmacro %} {% macro exact(names) %} {% if names %}
+<details class="small">
+  <summary>{{ tr("technical.heading") }}</summary>
+  <dl class="dnsrecords-pairs mb-0 mt-1">
+    {% for kind, values in names.items() if values %}
+    <dt class="fw-normal">{{ tr("technical." ~ kind) }}</dt>
+    <dd class="mb-0">
+      {% for value in values %}<code>{{ value }}</code>{% if not loop.last %}<br />{%
+      endif %}{% endfor %}
+    </dd>
+    {% endfor %}
+  </dl>
+</details>
+{% endif %} {% endmacro %} {% macro hint(key) %}
+<span class="form-text d-block">{{ tr(key) }}</span>
+{% endmacro %} {% macro take(name, change) %}
+<button
+  type="button"
+  class="btn btn-sm btn-outline-primary"
+  data-do="take"
+  data-name="{{ name }}"
+  data-now="{{ change[0] }}"
+  data-then="{{ change[1] }}"
+>
+  {{ tr("take.button") }}
+</button>
+<span class="small" data-taken hidden>{{ tr("take.pending") }}</span>
+{% endmacro %} {% macro go(tab, code, provider, service="") %}
+<button
+  type="button"
+  class="btn btn-sm btn-outline-primary"
+  data-do="go"
+  data-tab="{{ tab }}"
+  data-code="{{ code }}"
+  data-provider="{{ provider }}"
+  data-service="{{ service }}"
+>
+  {{ tr("go." ~ tab) }}
+</button>
+{% endmacro %} {% macro choice(name, value, text, checked, locked) %}
+<label class="dnsrecords-choice">
+  <input
+    class="form-check-input mt-1"
+    type="radio"
+    name="{{ name }}"
+    value="{{ value }}"
+    autocomplete="off"
+    {%
+    if
+    checked
+    %}checked{%
+    endif
+    %}
+    {%
+    if
+    locked
+    %}disabled{%
+    endif
+    %}
+  />
+  <span>
+    <strong>{{ tr(text ~ ".title") }}</strong><br />
+    {{ tr(text ~ ".text") }} {% if caller is defined %}{{ caller() }}{% endif %}
+  </span>
+</label>
+{% endmacro %} {% macro credential(provider, one) %} {% set own = "field." ~
+provider ~ "_" ~ one.key %}
+<label class="form-label">
+  {{ tr(own if own in data.info_texts else "field." ~ one.key) }} {% if
+  one.choices %}
+  <select class="form-select mt-1" name="{{ one.key }}" autocomplete="off">
+    {% for value in one.choices %} {% if value in ("", "yes", "true") %} {% set
+    word = "yes" if value else "no" %}
+    <option value="{{ value }}" data-i18n="dnsrecords_page.field.{{ word }}">
+      {{ data.info_texts["field." ~ word] }}
+    </option>
+    {% else %}
+    <option value="{{ value }}">{{ value }}</option>
+    {% endif %} {% endfor %}
+  </select>
+  {% elif one.long %}
+  <textarea
+    class="form-control mt-1"
+    name="{{ one.key }}"
+    rows="4"
+    autocomplete="off"
+    spellcheck="false"
+    placeholder=""
+  ></textarea>
+  {% else %}
+  <input
+    class="form-control mt-1"
+    type="{{ 'password' if one.secret else 'text' }}"
+    name="{{ one.key }}"
+    value="{{ one.default }}"
+    autocomplete="{{ 'new-password' if one.secret else 'off' }}"
+    spellcheck="false"
+    placeholder=""
+  />
+  {% endif %}
+</label>
+{% endmacro %} {% macro held(key="locked.held") %}
+<p class="small mb-2" data-held>
+  <i class="bx bx-lock-alt" aria-hidden="true"></i> {{ tr(key) }}
+</p>
+{% endmacro %} {% macro finder(prefix, texts, entries) %}
+<form class="mb-3 d-none">
+  <div class="row g-3">
+    <div class="col-12 col-md-8">
+      <label class="form-label" for="dnsrecords-{{ prefix }}text"
+        >{{ tr("names.search") }}</label
+      >
+      <input
+        class="form-control"
+        type="search"
+        id="dnsrecords-{{ prefix }}text"
+        name="text"
+        autocomplete="off"
+        placeholder="{{ data.info_texts[texts ~ '.search_hint'] }}"
+        data-i18n="dnsrecords_page.{{ texts }}.search_hint"
+      />
+    </div>
+    <div class="col-12 col-md-4">
+      <label class="form-label" for="dnsrecords-{{ prefix }}state"
+        >{{ tr("names.show") }}</label
+      >
+      <select
+        class="form-select"
+        id="dnsrecords-{{ prefix }}state"
+        name="state"
+      >
+        <option value="" data-i18n="dnsrecords_page.names.all">
+          {{ data.info_texts["names.all"] }}
+        </option>
+        {% if entries|selectattr("fix")|list %}
+        <option value="fix" data-i18n="dnsrecords_page.names.fix">
+          {{ data.info_texts["names.fix"] }}
+        </option>
+        {% endif %} {{ caller() }}
+      </select>
+    </div>
+  </div>
+  <div class="mt-3" role="status">
+    {{ tr(texts ~ ".shown") }} <span data-shown>{{ entries|length }}</span> / {{
+    entries|length }}
+    <p class="mb-0 d-none" data-no-match>{{ tr("names.no_match") }}</p>
+  </div>
+</form>
+{% endmacro %} {% if not data %}
+<div class="alert alert-danger" role="alert">
+  This page could not be built. The log of the web UI says why.
+</div>
+{% else %}
+<style nonce="{{ style_nonce }}">
+  .dnsrecords p {
+    max-width: 72ch;
+  }
+  /* .border-top keeps its light colour on the dark theme. */
+  .dnsrecords-entry {
+    border-top: 1px solid var(--bs-border-color);
+  }
+  .dnsrecords summary {
+    cursor: pointer;
+  }
+  /* The header of the UI stays above the page: what gets the focus must not be under it. */
+  html {
+    scroll-padding-block: 17rem 6rem;
+  }
+  /* Hundreds of names: the browser only lays out those in sight. */
+  .dnsrecords-line {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 4rem;
+    /* Room for the outline of the focus, which is cut at the edge. */
+    padding-inline: 0.25rem;
+  }
+  .dnsrecords-line > summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.75rem;
+    list-style: none;
+    position: relative;
+  }
+  .dnsrecords-line > summary::-webkit-details-marker {
+    display: none;
+  }
+  .dnsrecords-line > summary::before {
+    content: "";
+    position: absolute;
+    top: 0.5rem;
+    left: 0.1rem;
+    width: 0.45rem;
+    height: 0.45rem;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+  }
+  .dnsrecords-line[open] > summary::before {
+    transform: rotate(45deg);
+  }
+  .dnsrecords-line > * {
+    padding-inline-start: 1.2rem;
+  }
+  .dnsrecords-name {
+    flex: 1 1 14rem;
+    overflow-wrap: anywhere;
+  }
+  .dnsrecords-state {
+    flex: 0 1 14rem;
+  }
+  .dnsrecords-ways {
+    flex: 0 1 22rem;
+    overflow-wrap: anywhere;
+  }
+  /* The classes of Bootstrap that set a display would show it. The buttons do nothing without the script. */
+  .dnsrecords [hidden],
+  .dnsrecords:not(.dnsrecords-ready) [data-do] {
+    display: none !important;
+  }
+  .dnsrecords .nav-link {
+    text-transform: none;
+  }
+  /* What the UI does for these two can hardly be seen in the dark theme. */
+  .dnsrecords .nav-tabs .nav-link.active {
+    color: var(--bs-primary);
+    box-shadow: inset 0 -3px var(--bs-primary);
+  }
+  .dnsrecords .form-text,
+  .dnsrecords code {
+    color: inherit;
+  }
+  /* The red of the UI is too pale for a small text. */
+  .dnsrecords-error,
+  .dnsrecords .btn-outline-danger:not(:hover) {
+    color: color-mix(
+      in srgb,
+      var(--bs-danger) 65%,
+      var(--bs-body-color)
+    ) !important;
+  }
+  /* The UI keeps a label on one line, and the help below its field with it. */
+  .dnsrecords .form-label {
+    white-space: normal;
+  }
+  .dnsrecords-choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    gap: 0.75rem;
+  }
+  .dnsrecords-choice {
+    display: flex;
+    gap: 0.75rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: 0.5rem;
+    cursor: pointer;
+  }
+  .dnsrecords-choice:has(:checked) {
+    border-color: var(--bs-primary);
+    box-shadow: inset 0 0 0 1px var(--bs-primary);
+  }
+  .dnsrecords-choice:has(:focus-visible) {
+    outline: 2px solid var(--bs-primary);
+    outline-offset: 2px;
+  }
+  .dnsrecords-choice:has(:disabled) {
+    cursor: default;
+  }
+  /* Right below the headers of the UI, which stay in view too. */
+  .dnsrecords-bar {
+    position: sticky;
+    top: 12.35rem;
+    z-index: 1060;
+    background: var(--bs-body-bg);
+    border-bottom: 1px solid var(--bs-border-color);
+  }
+  .dnsrecords-guide {
+    border-inline-start: 3px solid var(--bs-border-color);
+    padding-inline-start: 1rem;
+  }
+  .dnsrecords-card {
+    border: 1px solid var(--bs-border-color);
+    border-radius: 0.5rem;
+    padding: 1.25rem;
+    margin-bottom: 1rem;
+    /* A fieldset does not shrink below its content by itself. */
+    min-width: 0;
+  }
+  .dnsrecords-fields {
+    display: grid;
+    gap: 1rem;
+  }
+  .dnsrecords-fields > label {
+    margin: 0;
+  }
+  .dnsrecords [type="number"] {
+    max-width: 10rem;
+  }
+  .dnsrecords-card label {
+    max-width: 40rem;
+  }
+  .dnsrecords-dialog {
+    max-width: 34rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: 0.5rem;
+    padding: 1.5rem;
+    background: var(--bs-body-bg);
+    color: var(--bs-body-color);
+  }
+  .dnsrecords-dialog::backdrop {
+    background: rgb(0 0 0 / 50%);
+  }
+  @media (max-width: 767.98px) {
+    .dnsrecords-bar {
+      position: static;
+    }
+    /* Within reach of the thumb, as soon as there is something to save, or to say. */
+    .dnsrecords-unsaved .dnsrecords-save {
+      position: fixed;
+      inset: auto 0 0;
+      z-index: 1080;
+      padding: 0.75rem 1rem;
+      background: var(--bs-body-bg);
+      border-top: 1px solid var(--bs-border-color);
+    }
+  }
+  .dnsrecords-pairs {
+    display: grid;
+    grid-template-columns: fit-content(45%) 1fr;
+    gap: 0.25rem 1rem;
+    overflow-wrap: anywhere;
+  }
+</style>
+<div class="dnsrecords">
+  <input type="hidden" id="dnsrecords-csrf" value="{{ csrf_token() }}" />
+  <div class="card p-4 shadow-md rounded-3 mb-3">
+    <div class="d-flex gap-3">
+      <span class="fs-2 lh-1">{{ icon(data.info_verdict.kind) }}</span>
+      <div>
+        <h4 class="mb-1">
+          {{ tr("verdict." ~ data.info_verdict.kind ~ ".title") }}
+        </h4>
+        <p class="mb-0">
+          {{ tr("verdict." ~ data.info_verdict.kind ~ ".text") }}
+        </p>
+        {% if data.info_verdict.kind in ("failed", "unreadable") %}
+        <a href="../jobs" data-i18n="navigation.jobs">Jobs</a>
+        {% elif data.info_verdict.kind == "preview" %}
+        <p class="mb-0" data-preview>{{ tr("verdict.preview.apply") }}</p>
+        {% endif %}
+      </div>
+    </div>
+    {% if settings %}
+    <fieldset class="mt-3 d-none" data-settings>
+      <legend class="visually-hidden">{{ tr("mode.legend") }}</legend>
+      <div class="dnsrecords-choices" data-field="mode">
+        {% set off = locked or settings.mode.held %} {{ choice("mode",
+        "preview", "mode.preview", settings.mode.value != "apply", off) }} {%
+        call choice("mode", "apply", "mode.apply", settings.mode.value ==
+        "apply", off) %} {% if data.info_changes %}<br /><span
+          data-preview
+          data-i18n="dnsrecords_page.mode.changes"
+          data-i18n-options="{{ data.info_changes|tojson|forceescape }}"
+          >{{ data.info_texts["mode.changes"]|replace("{{to_create}}",
+          data.info_changes.to_create)|replace("{{to_update}}",
+          data.info_changes.to_update)|replace("{{to_delete}}",
+          data.info_changes.to_delete) }}</span
+        >{% endif %} {% endcall %}
+      </div>
+      {% if settings.mode.held %}
+      <div class="mt-2">{{ held() }}</div>
+      {% endif %}
+    </fieldset>
+    {% else %}
+    <p class="mt-3 mb-0 text-danger">{{ tr("locked.unreadable") }}</p>
+    {% endif %} {% if locked %}
+    <p class="mt-3 mb-0">
+      <i class="bx bx-lock-alt" aria-hidden="true"></i> {{
+      tr("locked.read_only") }}
+    </p>
+    {% endif %}
+    <noscript><p class="mt-3 mb-0">{{ tr("locked.javascript") }}</p></noscript>
+  </div>
+
+  {% if settings %}
+  <div
+    class="dnsrecords-bar d-none d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4"
+    data-settings
+  >
+    <ul class="nav nav-tabs border-0" role="tablist">
+      {% for tab in ("names", "services", "account", "target", "options") %}
+      <li class="nav-item" role="presentation">
+        <button
+          type="button"
+          class="nav-link{% if loop.first %} active{% endif %}"
+          id="dnsrecords-tab-{{ tab }}"
+          role="tab"
+          data-bs-toggle="tab"
+          data-bs-target="#dnsrecords-{{ tab }}"
+          aria-controls="dnsrecords-{{ tab }}"
+          aria-selected="{{ 'true' if loop.first else 'false' }}"
+        >
+          {{ tr("tab." ~ tab) }} {% if tab in ("account", "target") %}<span
+            class="badge bg-label-danger ms-1"
+            data-todo="{{ tab }}"
+            hidden
+            >{{ tr("tab.todo") }}</span
+          >{% endif %}
+        </button>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if not locked %}
+    <div class="dnsrecords-save d-flex align-items-center gap-2">
+      <span
+        role="status"
+        class="small"
+        id="dnsrecords-status"
+        data-i18n="dnsrecords_page.save.none"
+        >{{ data.info_texts["save.none"] }}</span
+      >
+      <button
+        type="button"
+        class="btn btn-sm btn-outline-primary"
+        data-do="undo"
+        hidden
+      >
+        {{ tr("save.undo") }}
+      </button>
+      <button
+        type="button"
+        class="btn btn-sm btn-primary"
+        data-do="save"
+        disabled
+      >
+        {{ tr("save.button") }}
+      </button>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <div class="tab-content p-0 bg-transparent shadow-none border-0">
+    <div
+      class="tab-pane show active"
+      id="dnsrecords-names"
+      role="tabpanel"
+      aria-labelledby="dnsrecords-tab-names"
+    >
+      {% if data.list_facts %}
+      <div class="card p-4 shadow-md rounded-3 mb-4">
+        <dl class="row row-cols-2 row-cols-lg-4 gx-4 gy-3 mb-0">
+          {% for fact in data.list_facts %}
+          <div class="col d-flex flex-column">
+            <dt class="fw-normal small">{{ tr(fact.label) }}</dt>
+            <dd class="mb-0 mt-auto fs-5 fw-semibold">
+              {% if fact.value is string %}{{ tr(fact.value) }}{% else %}{{
+              say(fact.value) }}{% endif %}
+            </dd>
+          </div>
+          {% endfor %}
+        </dl>
+      </div>
+      {% else %}
+      <p>{{ tr("names.empty") }}</p>
+      {% endif %} {% if data.list_attention %}
+      <section
+        class="card p-4 shadow-md rounded-3 mb-4"
+        aria-labelledby="dnsrecords-attention-title"
+      >
+        <h5 class="don-jose" id="dnsrecords-attention-title">
+          {{ tr("fix.heading") }}
+        </h5>
+        <ol class="list-unstyled mb-0">
+          {% for entry in data.list_attention %}
+          <li class="dnsrecords-entry py-3">
+            <h6 class="mb-1">
+              {{ icon("fix") }} {{ tr("case." ~ entry.code ~ ".title") }}
+            </h6>
+            <div class="row gx-5">
+              <div class="col-lg-6">
+                <ul class="list-unstyled text-break mb-2">
+                  {% for one in entry.subjects[:5] %}{{ subject(one) }}{% endfor
+                  %}
+                </ul>
+                {% if entry.subjects|length > 5 %}
+                <details class="mb-2">
+                  <summary>{{ say(entry.more) }}</summary>
+                  <ul class="list-unstyled text-break mb-0">
+                    {% for one in entry.subjects[5:] %}{{ subject(one) }}{%
+                    endfor %}
+                  </ul>
+                </details>
+                {% endif %}
+                <p class="mb-2">{{ tr("case." ~ entry.code ~ ".why") }}</p>
+              </div>
+              <div class="col-lg-6">
+                <p class="mb-2">
+                  <strong>{{ tr("fix.todo") }}</strong><br />
+                  {{ tr("case." ~ entry.code ~ ".action") }} {% if entry.code ==
+                  "failed" %}<br /><a href="../jobs" data-i18n="navigation.jobs"
+                    >Jobs</a
+                  >{% endif %}
+                </p>
+                {% if entry.tab and settings %}
+                <p class="mb-2" data-settings-link>
+                  {{ go(entry.tab, entry.code, entry.subjects[0].provider,
+                  entry.subjects[0].service) }}
+                </p>
+                {% endif %} {{ exact(entry.exact) }}
+              </div>
+            </div>
+          </li>
+          {% endfor %}
+        </ol>
+      </section>
+      {% endif %} {% if data.list_names %}
+      <section
+        class="card p-4 shadow-md rounded-3 mb-4"
+        aria-labelledby="dnsrecords-names-title"
+      >
+        <h5 class="don-jose" id="dnsrecords-names-title">
+          {{ tr("names.heading") }}
+        </h5>
+        <p>{{ tr("names.text") }}</p>
+        {% call finder("", "names", data.list_names) %} {% for state in
+        data.list_states %}
+        <option
+          value="{{ state }}"
+          data-i18n="dnsrecords_page.state.{{ state }}.title"
+        >
+          {{ data.info_texts["state." ~ state ~ ".title"] }}
+        </option>
+        {% endfor %} {% endcall %} {% for row in data.list_names %}
+        <details
+          class="dnsrecords-entry dnsrecords-line py-3"
+          data-text="{{ row.searched }}"
+          data-state="{{ row.state }}{% if row.fix %} fix{% endif %}"
+        >
+          <summary>
+            <span class="dnsrecords-name fw-semibold">{{ row.name }}</span>
+            <span class="dnsrecords-state"
+              >{{ icon("fix" if row.fix else row.state) }} {{ tr("state." ~
+              row.state ~ ".title") }}</span
+            >
+            <span class="dnsrecords-ways">{{ leads(row) }}</span>
+          </summary>
+          <div class="mt-2">
+            {% if row.text %}
+            <p class="mb-2">{{ tr(row.text) }}</p>
+            {% endif %} {% for case in row.cases %}
+            <p class="mb-2">
+              <strong>{{ tr("case." ~ case.code ~ ".title") }}</strong>{% if
+              case.note %} ({{ say(case.note) }}){% endif %}<br />
+              {{ tr("case." ~ case.code ~ ".why") }}
+            </p>
+            <p class="mb-2">
+              <strong>{{ tr("fix.todo") }}</strong><br />
+              {{ tr("case." ~ case.code ~ ".action") }}
+            </p>
+            {% endfor %} {% for note in row.notes %}
+            <p class="mb-2">{{ say(note) }}</p>
+            {% endfor %}
+            <dl class="dnsrecords-pairs mb-2">
+              {% if row.wanted %}
+              <dt class="fw-normal">{{ tr("names.wanted") }}</dt>
+              <dd class="mb-0">{{ ways(row.wanted) }}</dd>
+              {% endif %} {% if row.found or row.nowhere %}
+              <dt class="fw-normal">{{ tr(row.found_label) }}</dt>
+              <dd class="mb-0">
+                {% if row.found %}{{ ways(row.found) }}{% else %}{{
+                tr("names.nowhere") }}{% endif %}
+              </dd>
+              {% endif %} {% if row.visible %}
+              <dt class="fw-normal">{{ tr("names.visible") }}</dt>
+              <dd class="mb-0">{{ tr("names.visible_" ~ row.visible) }}</dd>
+              {% endif %} {% if row.zone %}
+              <dt class="fw-normal">{{ tr("names.zone") }}</dt>
+              <dd class="mb-0">{{ row.zone }}</dd>
+              {% endif %} {% if row.provider %}
+              <dt class="fw-normal">{{ tr("names.provider") }}</dt>
+              <dd class="mb-0">{{ row.provider }}</dd>
+              {% endif %} {% if row.service and row.service != row.name %}
+              <dt class="fw-normal">{{ tr("names.service") }}</dt>
+              <dd class="mb-0">{{ row.service }}</dd>
+              {% endif %} {% if row.checked %}
+              <dt class="fw-normal">{{ tr("names.checked") }}</dt>
+              <dd class="mb-0">{{ say(row.checked) }}</dd>
+              {% endif %} {% if row.delete %}
+              <dt class="fw-normal">{{ tr("names.delete") }}</dt>
+              <dd class="mb-0">{{ say(row.delete) }}</dd>
+              {% endif %}
+            </dl>
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+              {% if settings %} {% if row.tab in ("account", "options") %}{{
+              go(row.tab, row.cases[-1].code, row.account) }}{% endif %} {% if
+              row.listed %}{{ go("services", "", "", row.settings) }}{% endif %}
+              {% if row.leads and not locked %}
+              <button
+                type="button"
+                class="btn btn-sm btn-outline-primary"
+                data-do="except"
+                data-name="{{ row.name }}"
+              >
+                {{ tr("names.change") }}
+              </button>
+              {% endif %} {% if row.take and taking %}{{ take(row.name,
+              row.take) }}{% endif %} {% endif %} {% if row.settings %}
+              <a href="{{ service_page(row.settings) }}"
+                >{{ tr("names.settings") }}</a
+              >
+              {% endif %}
+            </div>
+            {{ exact(row.exact) }}
+          </div>
+        </details>
+        {% endfor %}
+      </section>
+      {% endif %}
+    </div>
+    {% if settings %}
+    <div
+      class="tab-pane"
+      id="dnsrecords-services"
+      role="tabpanel"
+      aria-labelledby="dnsrecords-tab-services"
+    >
+      <section class="card p-4 shadow-md rounded-3 mb-4">
+        <h5 class="don-jose">{{ tr("services.heading") }}</h5>
+        {% if data.list_services %}
+        <p>{{ tr("services.text") }}</p>
+        {% call finder("service-", "services", data.list_services) %} {% for
+        kind in ("managed", "unmanaged") %}
+        <option
+          value="{{ kind }}"
+          data-i18n="dnsrecords_page.services.{{ kind }}"
+        >
+          {{ data.info_texts["services." ~ kind] }}
+        </option>
+        {% endfor %} {% endcall %} {% for service in data.list_services %}
+        <details
+          class="dnsrecords-entry dnsrecords-line py-3"
+          data-service="{{ service.name }}"
+          data-text="{{ service.searched }}"
+          data-state="{{ 'managed' if service.managed else 'unmanaged' }}{% if service.fix %} fix{% endif %}"
+        >
+          <summary>
+            <span class="dnsrecords-name fw-semibold">{{ service.name }}</span>
+            <span class="dnsrecords-state"
+              >{% if service.other %}{{ icon(service.other) }} {{ tr("services."
+              ~ service.other) }}{% endif %} {% for state, number in
+              service.states %}<span class="d-block"
+                >{{ icon("fix" if service.fix and loop.length == 1 else state)
+                }} {{ tr("state." ~ state ~ ".title") }}{% if number > 1 %} ({{
+                number }}){% endif %}</span
+              >{% endfor %}<small class="d-block" data-soon hidden></small
+            ></span>
+            <span class="dnsrecords-ways"
+              >{{ say(service.account) }}<br />{% if service.leading %}{{
+              leads(service.leading) }}{% else %}{{ say(service.target) }}{%
+              endif %}</span
+            >
+          </summary>
+          <div class="mt-3">
+            {% if service.names|length > 1 or service.fix %}
+            <p class="mb-1">{{ tr("services.names") }}</p>
+            <ul class="list-unstyled text-break mb-3">
+              {% for row in service.names %}
+              <li>
+                {{ icon("fix" if row.fix else row.state) }}
+                <strong>{{ row.name }}</strong> : {{ tr("state." ~ row.state ~
+                ".title") }} {% if row.after %}→ {{ ways(row.after) }}{% endif
+                %} {% if row.addresses %}
+                <small class="text-secondary d-block"
+                  >{{ say(row.addresses) }}</small
+                >
+                {% endif %} {% for case in row.cases %}
+                <span class="form-text d-block mb-2"
+                  >{{ tr("case." ~ case.code ~ ".title") }}{% if case.note %}
+                  ({{ say(case.note) }}){% endif %}. {{ tr("case." ~ case.code ~
+                  ".action") }}</span
+                >
+                {% endfor %}
+              </li>
+              {% endfor %}
+            </ul>
+            {% endif %}
+            <div data-edit></div>
+          </div>
+        </details>
+        {% endfor %} {% else %}
+        <p class="mb-0">{{ tr("services.empty") }}</p>
+        {% endif %}
+      </section>
+    </div>
+
+    <div
+      class="tab-pane"
+      id="dnsrecords-account"
+      role="tabpanel"
+      aria-labelledby="dnsrecords-tab-account"
+    >
+      <section class="card p-4 shadow-md rounded-3 mb-4">
+        <h5 class="don-jose">{{ tr("account.heading") }}</h5>
+        <p>{{ tr("account.text") }}</p>
+        {% if settings.inherited %}
+        <p id="dnsrecords-inherited" hidden>
+          <i class="bx bx-check-circle text-success" aria-hidden="true"></i> {{
+          say(settings.inherited) }}
+        </p>
+        {% endif %}
+        <div id="dnsrecords-accounts"></div>
+        {% if not locked %}
+        <div>
+          <button
+            type="button"
+            class="btn btn-sm btn-outline-primary"
+            data-do="add-account"
+          >
+            <span id="dnsrecords-add-account">{{ tr("account.add") }}</span>
+          </button>
+        </div>
+        {% endif %}
+      </section>
+    </div>
+
+    <div
+      class="tab-pane"
+      id="dnsrecords-target"
+      role="tabpanel"
+      aria-labelledby="dnsrecords-tab-target"
+    >
+      <section class="card p-4 shadow-md rounded-3 mb-4">
+        <h5 class="don-jose">{{ tr("target.heading") }}</h5>
+        <p>{{ tr("target.text") }}</p>
+        <div id="dnsrecords-default"></div>
+        {% set off = locked or settings.proxied.held %} {% set proxied =
+        settings.proxied.value == "yes" %}
+        <div id="dnsrecords-cloudflare" hidden>
+          <label class="form-check form-switch mb-0">
+            <input
+              class="form-check-input"
+              type="checkbox"
+              role="switch"
+              name="proxied"
+              data-field="proxied"
+              autocomplete="off"
+              {%
+              if
+              proxied
+              %}checked{%
+              endif
+              %}
+              {%
+              if
+              off
+              %}disabled{%
+              endif
+              %}
+            />
+            <strong class="fw-semibold">{{ tr("target.proxied") }}</strong>
+          </label>
+          {{ hint("target.proxied_help") }} {% if settings.proxied.held %}{{
+          held() }}{% endif %}
+        </div>
+      </section>
+      <section class="card p-4 shadow-md rounded-3 mb-4">
+        {% set own = settings.targets|selectattr("names")|list %}
+        <details {% if own %}open{% endif %}>
+          <summary class="h5 don-jose mb-0">
+            {{ tr("target.exceptions") }}
+          </summary>
+          <p class="mt-3">{{ tr("target.exceptions_text") }}</p>
+          <div id="dnsrecords-exceptions"></div>
+          {% if not locked %}
+          <div>
+            <button
+              type="button"
+              class="btn btn-sm btn-outline-primary"
+              data-do="add-target"
+            >
+              {{ tr("target.add") }}
+            </button>
+          </div>
+          {% endif %}
+        </details>
+      </section>
+    </div>
+
+    <div
+      class="tab-pane"
+      id="dnsrecords-options"
+      role="tabpanel"
+      aria-labelledby="dnsrecords-tab-options"
+    >
+      <section class="card p-4 shadow-md rounded-3 mb-4">
+        {% set off = locked or settings.everywhere.held %}
+        <fieldset class="mb-4">
+          <legend class="h5 don-jose">{{ tr("options.services") }}</legend>
+          <div class="dnsrecords-choices" data-field="everywhere">
+            {{ choice("everywhere", "no", "options.some",
+            settings.everywhere.value != "yes", off) }} {{ choice("everywhere",
+            "yes", "options.all", settings.everywhere.value == "yes", off) }}
+          </div>
+          {% if settings.everywhere.held %}
+          <div class="mt-2">{{ held() }}</div>
+          {% endif %}
+        </fieldset>
+        {% set off = locked or settings.delete_after.held %} {% set never =
+        settings.delete_after.value == "never" %}
+        <fieldset class="mb-4">
+          <legend class="h5 don-jose">{{ tr("options.delete") }}</legend>
+          <label class="form-check mb-2">
+            <input
+              class="form-check-input"
+              type="checkbox"
+              name="never"
+              autocomplete="off"
+              {%
+              if
+              never
+              %}checked{%
+              endif
+              %}
+              {%
+              if
+              off
+              %}disabled{%
+              endif
+              %}
+            />
+            {{ tr("options.never") }}
+          </label>
+          <label class="form-label d-block" id="dnsrecords-delete-after">
+            {{ tr("options.delete_after") }}
+            <input
+              class="form-control mt-1"
+              type="number"
+              min="0"
+              max="9999"
+              name="delete_after"
+              data-field="delete_after"
+              autocomplete="off"
+              value="{{ '24' if never else settings.delete_after.value }}"
+              {%
+              if
+              off
+              %}disabled{%
+              endif
+              %}
+            />
+            {{ hint("options.delete_help") }}
+          </label>
+          {% if settings.delete_after.held %}{{ held() }}{% endif %}
+        </fieldset>
+        <h5 class="don-jose">{{ tr("options.taken") }}</h5>
+        <p>{{ tr("options.taken_text") }}</p>
+        <div class="mb-4" data-field="take_over">
+          <p class="mb-0" id="dnsrecords-no-taken">
+            {{ tr("options.taken_none") }}
+          </p>
+          <ul class="list-unstyled mb-0" id="dnsrecords-taken"></ul>
+          {% if settings.take_over.held %}{{ held() }}{% endif %}
+        </div>
+        {% set off = locked or settings.ttl.held %} {% set own =
+        settings.ttl.value != "auto" %}
+        <details {% if own %}open{% endif %}>
+          <summary>{{ tr("options.advanced") }}</summary>
+          <label class="form-label d-block mt-3">
+            {{ tr("options.ttl") }}
+            <input
+              class="form-control mt-1"
+              type="number"
+              min="60"
+              max="86400"
+              name="ttl"
+              data-field="ttl"
+              autocomplete="off"
+              value="{{ settings.ttl.value if own else '' }}"
+              {%
+              if
+              off
+              %}disabled{%
+              endif
+              %}
+            />
+            {{ hint("options.ttl_help") }}
+          </label>
+          {% if settings.ttl.held %}{{ held() }}{% endif %}
+        </details>
+      </section>
+    </div>
+    {% endif %}
+  </div>
+
+  {% if settings %}
+  <template id="dnsrecords-new-account">
+    <fieldset class="dnsrecords-card" {% if locked %}disabled{% endif %}>
+      <div
+        class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-3"
+      >
+        <label class="form-label mb-0 flex-grow-1">
+          {{ tr("account.provider") }}
+          <select class="form-select mt-1" name="provider" autocomplete="off">
+            <option value="" data-i18n="dnsrecords_page.account.choose">
+              {{ data.info_texts["account.choose"] }}
+            </option>
+            {% for id, provider in data.info_providers.items() %}
+            <option value="{{ id }}">{{ provider.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% if not locked %}
+        <button
+          type="button"
+          class="btn btn-sm btn-outline-danger"
+          data-do="remove"
+        >
+          {{ tr("account.remove") }}
+        </button>
+        {% endif %}
+      </div>
+      {{ held() }} {% for id, provider in data.info_providers.items() %}
+      <div class="row g-4 mb-1" data-of="{{ id }}" hidden>
+        <div class="col-lg-7">
+          {% if id in settings.inherited_from %}
+          <p>{{ tr("account.same") }}</p>
+          {% endif %}
+          <div class="dnsrecords-fields">
+            {% for one in provider.fields if not one.optional %}{{
+            credential(id, one) }}{% endfor %}
+          </div>
+          {% if provider.fields|selectattr("optional")|list %}
+          <details class="mt-3">
+            <summary>{{ tr("account.optional") }}</summary>
+            <div class="dnsrecords-fields mt-3">
+              {% for one in provider.fields if one.optional %}{{ credential(id,
+              one) }}{% endfor %}
+            </div>
+          </details>
+          {% endif %}
+        </div>
+        <aside class="col-lg-5">
+          <div class="dnsrecords-guide">
+            <h6 class="mb-1">{{ tr("guide.heading") }}</h6>
+            <p class="mb-2">{{ tr("guide." ~ id) }}</p>
+            {% if provider.guide %}
+            <a
+              href="{{ provider.guide }}"
+              target="_blank"
+              rel="noopener noreferrer"
+              ><span
+                data-i18n="dnsrecords_page.guide.link"
+                data-i18n-options="{{ {'provider': provider.name}|tojson|forceescape }}"
+                >{{ data.info_texts["guide.link"]|replace("{{provider}}",
+                provider.name) }}</span
+              ></a
+            >
+            {% endif %} {% if not provider.tried %}
+            <p class="small mt-2 mb-0">
+              <i class="bx bx-info-circle" aria-hidden="true"></i> {{
+              tr("guide.untried") }}
+            </p>
+            {% endif %}
+          </div>
+        </aside>
+      </div>
+      {% endfor %}
+      <label class="form-label d-block mt-3 mb-0">
+        {{ tr("account.name") }}
+        <input
+          class="form-control mt-1"
+          name="label"
+          maxlength="64"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+        />
+        {{ hint("account.name_help") }}
+      </label>
+      <p class="small mt-2 mb-0 text-break" data-users hidden></p>
+      <label class="form-label d-block mt-3 mb-0" data-domains>
+        {{ tr("account.domains") }}
+        <input
+          class="form-control mt-1"
+          name="domains"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        {{ hint("account.domains_help") }}
+      </label>
+    </fieldset>
+  </template>
+
+  <template id="dnsrecords-new-target">
+    <fieldset class="dnsrecords-card" {% if locked %}disabled{% endif %}>
+      <div
+        class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3"
+        data-exception
+      >
+        <label class="form-label mb-0 flex-grow-1">
+          {{ tr("target.names") }}
+          <input
+            class="form-control mt-1"
+            name="names"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          {{ hint("target.names_help") }}
+        </label>
+        {% if not locked %}
+        <button
+          type="button"
+          class="btn btn-sm btn-outline-danger"
+          data-do="remove"
+        >
+          {{ tr("target.remove") }}
+        </button>
+        {% endif %}
+      </div>
+      {{ held() }}
+      <div class="dnsrecords-choices mb-3">
+        {{ choice("kind", "addresses", "target.addresses", true, false) }} {{
+        choice("kind", "host", "target.host", false, false) }}
+      </div>
+      <div data-kind="addresses">
+        <div class="row g-3">
+          {% for part in ("ipv4", "ipv6") %}
+          <label class="form-label col-md-6 mb-0">
+            {{ tr("target." ~ part) }}
+            <input
+              class="form-control mt-1"
+              name="{{ part }}"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </label>
+          {% endfor %}
+        </div>
+        {{ hint("target.several") }}
+        <button
+          type="button"
+          class="btn btn-sm btn-outline-primary mt-2"
+          data-do="find-address"
+        >
+          {{ tr("target.find") }}
+        </button>
+        <span class="form-text d-block" role="status"></span>
+      </div>
+      <label class="form-label d-block mb-0" data-kind="host" hidden>
+        {{ tr("target.host_name") }}
+        <input
+          class="form-control mt-1"
+          name="host"
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </label>
+    </fieldset>
+  </template>
+
+  <template id="dnsrecords-new-service">
+    <fieldset class="dnsrecords-card" {% if locked %}disabled{% endif %}>
+      {{ held("services.held") }} {% if settings.multisite %}
+      <label class="form-check form-switch mb-0">
+        <input
+          class="form-check-input"
+          type="checkbox"
+          role="switch"
+          name="managed"
+          autocomplete="off"
+        />
+        <strong class="fw-semibold">{{ tr("services.manage") }}</strong>
+      </label>
+      {{ hint("services.manage_help") }} {% else %}
+      <p>{{ tr("services.single") }}</p>
+      {% endif %}
+      <div class="row g-3 mt-1">
+        <label class="form-label col-md-6 mb-0">
+          {{ tr("services.account") }}
+          <select
+            class="form-select mt-1"
+            name="account"
+            autocomplete="off"
+          ></select>
+          <span class="form-text d-block" data-moved hidden
+            >{{ tr("services.moved") }}</span
+          >
+        </label>
+        <div class="col-md-6">
+          <label class="form-label d-block mb-0">
+            {{ tr("services.target") }}
+            <select class="form-select mt-1" name="kind" autocomplete="off">
+              {% for kind, text in (("default", "default_none"), ("addresses",
+              "addresses"), ("host", "host")) %}
+              <option
+                value="{{ kind }}"
+                data-i18n="dnsrecords_page.services.{{ text }}"
+              >
+                {{ data.info_texts["services." ~ text] }}
+              </option>
+              {% endfor %}
+            </select>
+          </label>
+          {% for part, kind, text in (("ipv4", "addresses", "target.ipv4"),
+          ("ipv6", "addresses", "target.ipv6"), ("host", "host",
+          "target.host_name")) %}
+          <label class="form-label d-block mt-2 mb-0" data-kind="{{ kind }}">
+            {{ tr(text) }}
+            <input
+              class="form-control mt-1"
+              name="{{ part }}"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+            />
+          </label>
+          {% endfor %}
+          <span class="form-text d-block text-break" data-apart hidden></span>
+        </div>
+      </div>
+      {% if settings.multisite %}
+      <div class="mt-3" data-cloudflare>
+        <label class="form-check form-switch mb-0">
+          <input
+            class="form-check-input"
+            type="checkbox"
+            role="switch"
+            name="proxied"
+            autocomplete="off"
+          />
+          <strong class="fw-semibold">{{ tr("services.proxied") }}</strong>
+        </label>
+        {{ hint("services.proxied_help") }}
+      </div>
+      {% endif %} {% for kind, text in (("addresses", "direct"), ("host",
+      "direct_host")) %}
+      <p class="small mt-3 mb-0" data-direct="{{ kind }}">
+        <i class="bx bx-info-circle" aria-hidden="true"></i> {{ tr("services." ~
+        text) }}
+      </p>
+      {% endfor %}
+      <p class="mt-3 mb-0">
+        <a href="{{ service_page('') }}">{{ tr("names.settings") }}</a>
+      </p>
+    </fieldset>
+  </template>
+
+  <dialog class="dnsrecords-dialog" aria-labelledby="dnsrecords-take-title">
+    <h5 id="dnsrecords-take-title">{{ tr("take.title") }}</h5>
+    <p class="fw-semibold text-break" id="dnsrecords-take-name"></p>
+    <dl class="dnsrecords-pairs">
+      <dt class="fw-normal">{{ tr("take.now") }}</dt>
+      <dd class="mb-0" id="dnsrecords-take-now"></dd>
+      <dt class="fw-normal">{{ tr("take.then") }}</dt>
+      <dd class="mb-0" id="dnsrecords-take-then"></dd>
+    </dl>
+    <p>{{ tr("take.text") }}</p>
+    <div class="d-flex justify-content-end gap-2">
+      <button
+        type="button"
+        class="btn btn-outline-primary"
+        data-do="cancel-take"
+      >
+        {{ tr("take.cancel") }}
+      </button>
+      <button type="button" class="btn btn-primary" data-do="confirm-take">
+        {{ tr("take.confirm") }}
+      </button>
+    </div>
+  </dialog>
+  {% endif %}
+</div>
+
+<script type="application/json" id="dnsrecords-locales">
+  {{ data.info_locales|tojson }}
+</script>
+<script nonce="{{ script_nonce }}">
+  // Runs before the listeners of the UI, which translates every [data-i18n] once a language is loaded, then at each change.
+  document.addEventListener("DOMContentLoaded", () => {
+    const { i18next } = window;
+    const page = document.querySelector(".dnsrecords");
+    const locales = JSON.parse(
+      document.getElementById("dnsrecords-locales").textContent,
+    );
+    const prepare = () => {
+      // Only now: the UI does not load a language that already has texts.
+      for (const language of i18next.languages ?? [])
+        if (locales[language])
+          i18next.addResourceBundle(
+            language,
+            "messages",
+            { dnsrecords_page: locales[language] },
+            true,
+            true,
+          );
+      const language = i18next.languages?.find((code) => locales[code]) ?? "en";
+      const format = new Intl.DateTimeFormat(language, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      });
+      for (const element of page.querySelectorAll("[data-date]"))
+        element.dataset.i18nOptions = JSON.stringify({
+          date: format.format(new Date(element.dataset.date)),
+        });
+    };
+    i18next?.on("initialized", prepare);
+    i18next?.on("languageChanged", prepare);
+
+    // That of the names, and that of the services.
+    for (const form of page.querySelectorAll("form")) {
+      const { text, state } = form.elements;
+      const lines = [
+        ...form.parentElement.querySelectorAll(".dnsrecords-line"),
+      ];
+      const filter = () => {
+        const words = text.value.toLowerCase().split(/\s+/);
+        let shown = 0;
+        for (const line of lines) {
+          line.hidden =
+            !words.every((word) => line.dataset.text.includes(word)) ||
+            (state.value !== "" &&
+              !line.dataset.state.split(" ").includes(state.value));
+          shown += !line.hidden;
+        }
+        form.querySelector("[data-shown]").textContent = shown;
+        form
+          .querySelector("[data-no-match]")
+          .classList.toggle("d-none", shown > 0);
+      };
+      form.addEventListener("input", filter);
+      form.addEventListener("submit", (event) => event.preventDefault());
+      form.classList.remove("d-none");
+      // The browser may bring back what was typed.
+      filter();
+    }
+  });
+</script>
+{% if settings %}
+<script type="application/json" id="dnsrecords-settings">
+  {{ {"accounts": settings.accounts, "targets": settings.targets, "services": settings.services, "take_over": settings.take_over, "inherited": settings.inherited_from, "seen": settings.seen, "current": data.info_current, "locked": locked}|tojson }}
+</script>
+<script nonce="{{ script_nonce }}">
+  // The settings: they only show with JavaScript, which draws one card per account and per target.
+  document.addEventListener("DOMContentLoaded", () => {
+    const { i18next, bootstrap } = window;
+    const page = document.querySelector(".dnsrecords");
+    const $ = (id) => document.getElementById(`dnsrecords-${id}`);
+    const stored = JSON.parse($("settings").textContent);
+    const english = JSON.parse($("locales").textContent).en;
+    const status = $("status");
+    const dialog = page.querySelector("dialog");
+
+    // The UI only translates what is in the page when it loads a language.
+    const translate = (element) => {
+      const { i18n: key, i18nOptions } = element.dataset;
+      const options = JSON.parse(i18nOptions || "{}");
+      const text = i18next?.exists(key)
+        ? i18next.t(key, options)
+        : key
+            .split(".")
+            .slice(1)
+            .reduce((texts, part) => texts[part], english)
+            .replace(/{\{(\w+)}}/g, (_, name) => options[name]);
+      if (element.hasAttribute("placeholder")) element.placeholder = text;
+      else element.textContent = text;
+    };
+    const tell = (element, key, options) => {
+      element.dataset.i18n = `dnsrecords_page.${key}`;
+      if (options) element.dataset.i18nOptions = JSON.stringify(options);
+      translate(element);
+    };
+
+    const accounts = $("accounts");
+    const cards = () => [
+      ...page.querySelectorAll(
+        "#dnsrecords-default > *, #dnsrecords-exceptions > *",
+      ),
+    ];
+    const field = (card, name) => card.querySelector(`[name="${name}"]`);
+    const used = { accounts: new Set(), targets: new Set() };
+    const taken = new Set(stored.take_over.value);
+    const services = new Map(stored.services.map((one) => [one.name, one]));
+    // Only those that were opened have their fields in the page.
+    const forms = new Map();
+
+    const add = (list, group, { number, held }) => {
+      const card = $(
+        group === "accounts" ? "new-account" : "new-target",
+      ).content.firstElementChild.cloneNode(true);
+      // The number of a card that was removed is not given again: what is stored under it would come back.
+      if (number === undefined)
+        for (number = 0; used[group].has(number);) number += 1;
+      used[group].add(number);
+      card.dataset.number = number;
+      card.disabled ||= !!held;
+      card.querySelector("[data-held]").hidden = !held;
+      if (held) card.querySelector('[data-do="remove"]')?.remove();
+      card.querySelectorAll("[data-i18n]").forEach(translate);
+      for (const input of card.querySelectorAll("[name]")) {
+        const of = input.closest("[data-of]") ? "credentials." : "";
+        input.dataset.field = `${group}.${number}.${of}${input.name}`;
+      }
+      list.append(card);
+      return card;
+    };
+    const addAccount = (account = {}) => {
+      const card = add(accounts, "accounts", account);
+      field(card, "provider").value = account.provider ?? "";
+      // Not "name", which is a credential of BIND.
+      const label = field(card, "label");
+      label.value = account.name ?? "";
+      label.dataset.field = `accounts.${card.dataset.number}.name`;
+      field(card, "domains").value = account.domains ?? "";
+      card
+        .querySelector("[data-domains]")
+        .toggleAttribute("data-shown", !!account.domains);
+      if (account.provider) {
+        const block = card.querySelector(`[data-of="${account.provider}"]`);
+        for (const [name, value] of Object.entries(account.credentials)) {
+          const input = field(block, name);
+          input.value = value;
+          // A list has no such choice: it would send nothing, and the setting would be lost.
+          if (input.value !== value)
+            input.add?.(new Option(value, value, true, true));
+        }
+        for (const name of account.stored)
+          tell(field(block, name), "account.stored");
+      }
+      return card;
+    };
+    const addTarget = (target = {}, exception = true) => {
+      const list = $(exception ? "exceptions" : "default");
+      const card = add(list, "targets", target);
+      for (const name of ["names", "ipv4", "ipv6", "host"])
+        field(card, name).value = target[name] ?? "";
+      for (const input of card.querySelectorAll('[name="kind"]')) {
+        input.name = `kind-${card.dataset.number}`;
+        input.checked = input.value === (target.kind ?? "addresses");
+      }
+      card.querySelector("[data-exception]").hidden = !exception;
+      return card;
+    };
+    const kind = (card) => card.querySelector('[type="radio"]:checked').value;
+
+    const lineOf = (name) =>
+      [...page.querySelectorAll(".dnsrecords-line[data-service]")].find(
+        (line) => line.dataset.service === name,
+      );
+    const openService = (line) => {
+      const { service: name } = line.dataset;
+      if (forms.has(name)) return;
+      const service = services.get(name);
+      const form = $("new-service").content.firstElementChild.cloneNode(true);
+      form.querySelectorAll("[data-i18n]").forEach(translate);
+      form.querySelector("[data-held]").hidden = !service.held.length;
+      for (const input of form.querySelectorAll("[name]")) {
+        const target = input.name in service.target;
+        input.dataset.field = `services.${name}.${input.name}`;
+        input.disabled = service.held.includes(target ? "target" : input.name);
+        if (target) input.value = service.target[input.name];
+        else if (input.type === "checkbox") {
+          input.checked = service[input.name] === "yes";
+          // Tools that fill in forms may only send one of the two.
+          for (const event of ["input", "change"])
+            input.addEventListener(event, () => (input.dataset.chosen = "yes"));
+        }
+      }
+      const link = form.querySelector("a");
+      link.href = link
+        .getAttribute("href")
+        .replace("?", () => `${encodeURIComponent(name)}?`);
+      forms.set(name, form);
+      line.querySelector("[data-edit]").append(form);
+    };
+    const some = (names) =>
+      names.slice(0, 5).join(", ") + (names.length > 5 ? "…" : "");
+    // The services that name an account, with what is not saved yet.
+    const users = (number) =>
+      [...services.values()]
+        .filter(
+          ({ name, account }) =>
+            (forms.has(name)
+              ? field(forms.get(name), "account").value
+              : String(account)) === number,
+        )
+        .map(({ name }) => name);
+    // What the services take when they choose nothing, as it is in the page.
+    const shared = () => {
+      const managed = page.querySelector('[name="everywhere"]:checked')?.value;
+      const { checked } = field($("cloudflare"), "proxied");
+      return { managed, proxied: checked ? "yes" : "no" };
+    };
+    const follows = (service, part) => {
+      const form = forms.get(service.name);
+      const chosen = form && field(form, part)?.dataset.chosen;
+      return service.follows.includes(part) && !chosen;
+    };
+    const changes = () => {
+      const all = {};
+      const now = shared();
+      for (const [name, form] of forms) {
+        const service = services.get(name);
+        const changed = {};
+        const account = field(form, "account").value;
+        if (account !== String(service.account)) changed.account = account;
+        for (const part of ["managed", "proxied"]) {
+          const box = field(form, part);
+          if (!box || follows(service, part)) continue;
+          const value = box.checked ? "yes" : "no";
+          // What was chosen here holds against a change for all the services, even if it is what the service already had.
+          if (
+            value !== service[part] ||
+            (box.dataset.chosen && now[part] !== stored.shared[part])
+          )
+            changed[part] = value;
+        }
+        const target = {};
+        for (const part of ["kind", "ipv4", "ipv6", "host"])
+          target[part] = field(form, part).value;
+        if (
+          Object.keys(target).some((one) => target[one] !== service.target[one])
+        )
+          changed.target = target;
+        if (Object.keys(changed).length) all[name] = changed;
+      }
+      return all;
+    };
+    // What was sent is now what is stored, and what the page compares with. The names that it shows are still those of before.
+    const settle = (settings) => {
+      stored.current = false;
+      stored.shared = {
+        managed: settings.everywhere,
+        proxied: settings.proxied,
+      };
+      for (const service of services.values()) {
+        for (const part of service.follows) service[part] = stored.shared[part];
+        Object.assign(service, settings.services[service.name]);
+      }
+      return JSON.stringify({ ...settings, services: {} });
+    };
+
+    const read = () => {
+      const chosen = (name) =>
+        page.querySelector(`[name="${name}"]:checked`)?.value;
+      return {
+        mode: chosen("mode"),
+        everywhere: chosen("everywhere"),
+        // Not the first one of the page, which may be that of a service.
+        proxied: field($("cloudflare"), "proxied").checked ? "yes" : "no",
+        ttl: field(page, "ttl").value || "auto",
+        delete_after: field(page, "never").checked
+          ? "never"
+          : field(page, "delete_after").value,
+        take_over: [...taken],
+        accounts: [...accounts.children]
+          .map((card) => {
+            const provider = field(card, "provider").value;
+            const own = card.querySelectorAll(`[data-of="${provider}"] [name]`);
+            return {
+              number: Number(card.dataset.number),
+              name: field(card, "label").value,
+              provider,
+              credentials: Object.fromEntries(
+                [...own].map((input) => [input.name, input.value]),
+              ),
+              domains: field(card, "domains").value,
+            };
+          })
+          // An empty card is not sent, unless something is stored under its number: it would be deleted.
+          .filter(
+            ({ number, name, provider, domains }) =>
+              name ||
+              provider ||
+              domains ||
+              stored.accounts.some((one) => one.number === number),
+          ),
+        targets: cards().map((card) => ({
+          number: Number(card.dataset.number),
+          kind: kind(card),
+          ...Object.fromEntries(
+            ["ipv4", "ipv6", "host", "names"].map((name) => [
+              name,
+              field(card, name).value,
+            ]),
+          ),
+        })),
+        services: changes(),
+      };
+    };
+
+    // What decides where a name will lead.
+    const leads = () => {
+      const { accounts: from, targets: to, services: own, proxied } = read();
+      return JSON.stringify([from, to, own, proxied]);
+    };
+    let opened;
+
+    const covers = (pattern, name) =>
+      pattern === name ||
+      (pattern.startsWith("*.") && name.endsWith(pattern.slice(1)));
+    let saved;
+    let busy = false;
+    const unsaved = () => !stored.locked && JSON.stringify(read()) !== saved;
+    // The accounts that a service can take, as they are in the page.
+    const offer = (form, service) => {
+      const select = field(form, "account");
+      const value = select.dataset.offered
+        ? select.value
+        : String(service.account);
+      const own = [...accounts.children].map((card) => {
+        const { value: provider, selectedOptions } = field(card, "provider");
+        const domains = field(card, "domains").value;
+        // None for a provider that the page does not know.
+        const brand = selectedOptions[0]?.text ?? "";
+        const label = field(card, "label").value.trim();
+        const { number } = card.dataset;
+        return {
+          number,
+          provider,
+          domains,
+          brand,
+          label,
+          name: label || brand,
+        };
+      });
+      // What "automatic" gives to each name, as the job chooses: the longest domain, the first account without any, then Let's Encrypt.
+      const sent = own
+        .filter(({ provider, label, domains }) => provider || label || domains)
+        .sort((one, other) => one.number - other.number);
+      const found = service.names
+        .map((name) => {
+          const served = `.${name.toLowerCase().replace(/\.+$/, "")}`;
+          let closest = { length: 0 };
+          for (const one of sent)
+            for (const part of one.domains.toLowerCase().split(/\s+/)) {
+              const domain = part.replace(/^\.+|\.+$/g, "");
+              if (
+                domain.length > closest.length &&
+                served.endsWith(`.${domain}`)
+              )
+                closest = { length: domain.length, one };
+            }
+          return (
+            closest.one ??
+            sent.find(({ domains }) => !domains.trim()) ??
+            service.certificates
+          );
+        })
+        .filter(({ provider }) => provider);
+      const automatic = [...new Set(found.map(({ name }) => name))];
+      const choices = [
+        automatic.length
+          ? ["", "services.automatic", { accounts: automatic.join(", ") }]
+          : ["", "services.automatic_none", {}],
+      ];
+      for (const { number, provider, domains, brand, label, name } of own) {
+        // The one that is chosen stays in the list while its provider is changed.
+        if (!provider && number !== value) continue;
+        const more = label ? brand : domains;
+        choices.push([number, `${name}${more ? ` (${more})` : ""}`]);
+      }
+      if (service.account === "?")
+        choices.push(["?", "services.missing", { account: service.wanted }]);
+      const offered = JSON.stringify(choices);
+      if (select.dataset.offered !== offered) {
+        select.replaceChildren(
+          ...choices.map(([number, text, options]) => {
+            const option = new Option(text, number);
+            if (options) tell(option, text, options);
+            return option;
+          }),
+        );
+        select.dataset.offered = offered;
+        select.value = value;
+      }
+      form.querySelector("[data-moved]").hidden =
+        select.value === String(service.account);
+      const card = [...accounts.children].find(
+        (one) => one.dataset.number === select.value,
+      );
+      const cloudflare = card
+        ? field(card, "provider").value === "cloudflare"
+        : select.value === "" &&
+          found.some(({ provider }) => provider === "cloudflare");
+      const choice = form.querySelector("[data-cloudflare]");
+      if (choice) choice.hidden = !cloudflare;
+      const chosen = field(form, "kind").value;
+      const to = chosen === "default" ? kind(cards()[0]) : chosen;
+      const straight =
+        !cloudflare && (card || (select.value === "" && automatic.length));
+      for (const note of form.querySelectorAll("[data-direct]"))
+        note.hidden = !straight || note.dataset.direct !== to;
+      for (const block of form.querySelectorAll("[data-kind]"))
+        block.hidden = block.dataset.kind !== chosen;
+      // An exception for the exact name comes before the destination of its service.
+      const exceptions = cards().flatMap((one) =>
+        field(one, "names").value.toLowerCase().split(/\s+/),
+      );
+      const apart = service.names.filter((name) =>
+        exceptions.includes(name.toLowerCase().replace(/\.+$/, "")),
+      );
+      const note = form.querySelector("[data-apart]");
+      note.hidden = !apart.length;
+      if (apart.length) tell(note, "services.apart", { names: some(apart) });
+    };
+    // The services that choose nothing go with the settings of all, and their line says what a save will change.
+    const follow = () => {
+      const now = shared();
+      for (const line of page.querySelectorAll(
+        ".dnsrecords-line[data-service]",
+      )) {
+        const service = services.get(line.dataset.service);
+        const value = { managed: service.managed };
+        for (const part of ["managed", "proxied"]) {
+          const box =
+            forms.has(service.name) && field(forms.get(service.name), part);
+          if (follows(service, part)) value[part] = now[part];
+          else if (box) value[part] = box.checked ? "yes" : "no";
+          if (box) box.checked = value[part] === "yes";
+        }
+        const soon = line.querySelector("[data-soon]");
+        soon.hidden = service.draft || value.managed === service.managed;
+        if (!soon.hidden)
+          tell(soon, `services.soon_${value.managed === "yes" ? "on" : "off"}`);
+      }
+    };
+    // Everything that depends on something else in the page.
+    const update = () => {
+      follow();
+      for (const [name, form] of forms) offer(form, services.get(name));
+      // Its figures come from the settings of before.
+      for (const part of page.querySelectorAll("[data-preview]"))
+        part.hidden = !stored.current;
+      for (const card of accounts.children) {
+        const provider = field(card, "provider").value;
+        for (const block of card.querySelectorAll("[data-of]"))
+          block.hidden = block.dataset.of !== provider;
+        const domains = card.querySelector("[data-domains]");
+        domains.hidden =
+          accounts.children.length < 2 && !domains.hasAttribute("data-shown");
+        const using = users(card.dataset.number);
+        const note = card.querySelector("[data-users]");
+        note.hidden = !using.length;
+        if (using.length)
+          tell(note, "account.used_by", { services: some(using) });
+      }
+      for (const card of cards())
+        for (const block of card.querySelectorAll("[data-kind]"))
+          block.hidden = block.dataset.kind !== kind(card);
+      const own = [...accounts.children].map(
+        (card) => field(card, "provider").value,
+      );
+      if ($("inherited")) $("inherited").hidden = own.length > 0;
+      if ($("add-account"))
+        tell(
+          $("add-account").firstElementChild,
+          own.length ? "account.add" : "account.other",
+        );
+      // The account of Let's Encrypt also serves the names that no account has.
+      $("cloudflare").hidden = ![...own, ...stored.inherited].includes(
+        "cloudflare",
+      );
+      $("delete-after").hidden = field(page, "never").checked;
+      page.querySelector('[data-todo="account"]').hidden =
+        own.some(Boolean) || (!own.length && stored.inherited.length > 0);
+      page.querySelector('[data-todo="target"]').hidden = cards().some((card) =>
+        ["ipv4", "ipv6", "host"].some((name) => field(card, name).value),
+      );
+      $("no-taken").hidden = taken.size > 0;
+      $("taken").replaceChildren(
+        ...[...taken].map((name) => {
+          const line = document.createElement("li");
+          line.className = "d-flex align-items-center gap-2 mb-1";
+          const text = document.createElement("code");
+          text.textContent = name;
+          line.append(text);
+          if (!stored.locked && !stored.take_over.held) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "btn btn-sm btn-outline-primary";
+            button.dataset.do = "give-back";
+            button.dataset.name = name;
+            tell(button, "options.give_back");
+            // Which one is not said by the button alone.
+            text.id = `dnsrecords-taken-${name}`;
+            button.setAttribute("aria-describedby", text.id);
+            line.append(button);
+          }
+          return line;
+        }),
+      );
+      for (const button of page.querySelectorAll('[data-do="take"]')) {
+        const asked = [...taken].some((one) =>
+          covers(one, button.dataset.name),
+        );
+        button.hidden = asked;
+        button.nextElementSibling.hidden = !asked;
+      }
+      if (stored.locked || busy) return;
+      const changes = unsaved();
+      page.classList.toggle("dnsrecords-unsaved", changes);
+      page.querySelector('[data-do="save"]').disabled = !changes;
+      page.querySelector('[data-do="undo"]').hidden = !changes;
+      tell(status, changes ? "save.unsaved" : "save.none");
+    };
+
+    const show = (tab) =>
+      bootstrap.Tab.getOrCreateInstance($(`tab-${tab}`)).show();
+    const reach = (input) => {
+      const pane = input.closest(".tab-pane");
+      if (pane) show(pane.id.replace("dnsrecords-", ""));
+      const fold = input.closest("details");
+      if (fold) fold.open = true;
+      (input.matches("input, select, textarea, button")
+        ? input
+        : (input.querySelector("input, button") ?? input)
+      ).focus();
+    };
+
+    const forget = () => {
+      for (const note of page.querySelectorAll(".dnsrecords-error"))
+        note.remove();
+      for (const input of page.querySelectorAll(".is-invalid")) {
+        input.classList.remove("is-invalid");
+        input.removeAttribute("aria-invalid");
+        input.removeAttribute("aria-describedby");
+      }
+    };
+    const refuse = (errors) => {
+      busy = false;
+      update();
+      tell(status, "save.refused");
+      for (const { field: name, key, options } of errors) {
+        // The search may hide the service that is concerned.
+        for (const [service, form] of forms)
+          if (name.startsWith(`services.${service}.`))
+            form.closest(".dnsrecords-line").hidden = false;
+        const input = [...page.querySelectorAll("[data-field]")].find(
+          (one) => one.dataset.field === name && !one.closest("[hidden]"),
+        );
+        if (!input) {
+          tell(status, key, options);
+          continue;
+        }
+        const note = document.createElement("span");
+        note.className = "dnsrecords-error d-block small text-danger mt-1";
+        note.id = `dnsrecords-error-${name}`;
+        tell(note, key, options);
+        input.after(note);
+        input.classList.add("is-invalid");
+        input.setAttribute("aria-invalid", "true");
+        input.setAttribute("aria-describedby", note.id);
+      }
+      const first = page.querySelector(".is-invalid");
+      if (first) reach(first);
+    };
+
+    const post = async (body) => {
+      const response = await fetch(location.pathname, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": $("csrf").value,
+        },
+        body: JSON.stringify(body),
+      });
+      return (await response.json()).data;
+    };
+    const reload = () => {
+      saved = JSON.stringify(read());
+      location.reload();
+    };
+    const save = async () => {
+      forget();
+      busy = "sending";
+      page.querySelector('[data-do="save"]').disabled = true;
+      page.querySelector('[data-do="undo"]').hidden = true;
+      tell(status, "save.saving");
+      const failed = [{ field: "", key: "error.failed" }];
+      const settings = read();
+      let before, answer;
+      try {
+        before = (await post({ action: "status" })) ?? {};
+        answer = await post({ action: "save", settings, seen: stored.seen });
+      } catch {
+        return refuse(failed);
+      }
+      if (!answer?.saved) return refuse(answer?.errors ?? failed);
+      if (!answer.changed) return reload();
+      busy = "saved";
+      tell(status, "save.waiting");
+      for (let tries = 0; tries < 60; tries += 1) {
+        await new Promise((done) => setTimeout(done, 3000));
+        // The UI may be busy with the new settings for a moment.
+        const now =
+          (await post({ action: "status" }).catch(() => {})) ?? before;
+        if (now.failed && !before.failed) return refuse(failed);
+        // Another run may end before these settings are stored.
+        if (now.ended === before.ended || now.seen === stored.seen) continue;
+        const sent = JSON.stringify(settings);
+        if (JSON.stringify(read()) === sent) return reload();
+        // What was typed meanwhile is not lost. Never the state that is there now: another tab may have made it.
+        saved = settle(settings);
+        stored.seen = answer.seen;
+        busy = false;
+        return update();
+      }
+      // Whether it was saved is not known for sure, so what was typed still counts as not saved.
+      const now = await post({ action: "status" }).catch(() => {});
+      if (now?.seen === answer.seen) {
+        stored.seen = answer.seen;
+        settle(settings);
+      }
+      busy = false;
+      update();
+      tell(status, "save.late");
+    };
+
+    const actions = {
+      save,
+      undo: reload,
+      "add-account": () => reach(field(addAccount(), "provider")),
+      "add-target": () => reach(field(addTarget(), "names")),
+      "find-address": async (button) => {
+        const input = field(button.closest("[data-kind]"), "ipv4");
+        const note = button.nextElementSibling;
+        button.disabled = true;
+        tell(note, "target.finding");
+        const answer = await post({ action: "address" }).catch(() => {});
+        button.disabled = false;
+        const address = answer?.address;
+        if (!address)
+          return answer?.silent?.length
+            ? tell(note, "target.silent", { services: some(answer.silent) })
+            : tell(note, "target.not_found");
+        // What was typed is never replaced.
+        input.value ||= address;
+        tell(note, "target.found", { address });
+        update();
+      },
+      remove: (button) => {
+        const card = button.closest("fieldset");
+        const using =
+          card.parentElement === accounts ? users(card.dataset.number) : [];
+        if (using.length)
+          return ["error.account_used", { services: some(using) }];
+        const pane = button.closest(".tab-pane");
+        card.remove();
+        if (!accounts.children.length && !stored.inherited.length) addAccount();
+        pane.querySelector('[data-do^="add-"]').focus();
+      },
+      go: ({ dataset: { tab, code, provider, service } }) => {
+        if (tab === "services") {
+          const line = lineOf(service);
+          if (!line) return show(tab);
+          line.hidden = false;
+          openService(line);
+          update();
+          return reach(field(forms.get(service), "account"));
+        }
+        if (tab === "options") return reach(field(page, "never"));
+        if (tab === "target")
+          return reach(
+            field(cards()[0], kind(cards()[0]) === "host" ? "host" : "ipv4"),
+          );
+        const card =
+          [...accounts.children].find(
+            (one) => field(one, "provider").value === provider,
+          ) ?? accounts.firstElementChild;
+        if (!card) return show("account");
+        if (["zone_lookup", "no_zone"].includes(code)) {
+          card
+            .querySelector("[data-domains]")
+            .toggleAttribute("data-shown", true);
+          update();
+          return reach(field(card, "domains"));
+        }
+        reach(
+          card.querySelector("[data-of]:not([hidden]) [name]") ??
+            field(card, "provider"),
+        );
+      },
+      // The destination of one name: its own exception, or a new one.
+      except: ({ dataset: { name } }) => {
+        const own = cards().find((card) =>
+          field(card, "names").value.toLowerCase().split(/\s+/).includes(name),
+        );
+        const card = own ?? addTarget({ names: name });
+        update();
+        reach(field(card, kind(card) === "host" ? "host" : "ipv4"));
+      },
+      take: ({ dataset: { name, now, then } }) => {
+        // The page announces what the job made of the settings that were stored when it was opened.
+        if (busy || !stored.current || leads() !== opened)
+          return "take.unsaved";
+        $("take-name").textContent = name;
+        $("take-now").textContent = now;
+        $("take-then").textContent = then;
+        dialog.showModal();
+      },
+      "cancel-take": () => dialog.close(),
+      "confirm-take": () => {
+        taken.add($("take-name").textContent);
+        dialog.close();
+        update();
+        return save();
+      },
+      "give-back": ({ dataset: { name } }) => {
+        taken.delete(name);
+        show("options");
+      },
+    };
+    page.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-do]");
+      if (!button) return;
+      // A promise, or the text of what prevents the action.
+      const result = actions[button.dataset.do](button);
+      if (result instanceof Promise) return;
+      update();
+      if (!result) return;
+      // On a phone, the bar that says it is only in view with this.
+      page.classList.add("dnsrecords-unsaved");
+      tell(status, ...[result].flat());
+    });
+    // Tools that fill in forms may only send one of the two.
+    for (const event of ["input", "change"])
+      page.addEventListener(event, update);
+    // This event does not go up to the page, but it goes down through it.
+    page.addEventListener(
+      "toggle",
+      ({ target: line }) => {
+        if (!line.open || !line.dataset.service) return;
+        openService(line);
+        update();
+      },
+      true,
+    );
+    window.addEventListener("beforeunload", (event) => {
+      // Leaving the page cancels a request that the UI has not answered yet.
+      if (busy !== "saved" && unsaved()) event.preventDefault();
+    });
+
+    // Coming back to the page with the buttons of the browser: what is stored may have changed, and what was typed was given up.
+    window.addEventListener("pageshow", ({ persisted }) => {
+      if (persisted) reload();
+    });
+
+    stored.accounts.forEach((account) => addAccount(account));
+    if (!stored.accounts.length && !stored.inherited.length) addAccount();
+    const fallback = stored.targets.find(({ names }) => !names);
+    for (const { number } of stored.targets) used.targets.add(number);
+    addTarget(fallback ?? {}, false);
+    for (const target of stored.targets)
+      if (target !== fallback) addTarget(target);
+    stored.shared = shared();
+    saved = JSON.stringify(read());
+    opened = leads();
+    update();
+    for (const element of page.querySelectorAll("[data-settings]"))
+      element.classList.remove("d-none");
+    page.classList.add("dnsrecords-ready");
+    // The first thing to fill in opens by itself.
+    const todo = page.querySelector("[data-todo]:not([hidden])");
+    if (todo && !stored.locked) show(todo.dataset.todo);
+  });
+</script>
+{% endif %} {% endif %}
