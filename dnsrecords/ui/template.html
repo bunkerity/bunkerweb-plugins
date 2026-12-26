@@ -26,6 +26,7 @@ endif %}{{ ways(row.after) }}{% if row.addresses %}<br /><small
   'preview': 'bx-show text-info',
   'applying': 'bx-time text-info',
   'outdated': 'bx-time text-info',
+  'behind': 'bx-time text-info',
   'ok': 'bx-check-circle text-success',
   'in_place': 'bx-check-circle text-success',
   'external': 'bx-check-circle text-secondary',
@@ -1222,7 +1223,7 @@ provider ~ "_" ~ one.key %}
         {{ tr("take.cancel") }}
       </button>
       <button type="button" class="btn btn-primary" data-do="confirm-take">
-        {{ tr("take.button") }}
+        {{ tr("take.confirm") }}
       </button>
     </div>
   </dialog>
@@ -1886,7 +1887,10 @@ provider ~ "_" ~ one.key %}
         const answer = await post({ action: "address" }).catch(() => {});
         button.disabled = false;
         const address = answer?.address;
-        if (!address) return tell(note, "target.not_found");
+        if (!address)
+          return answer?.silent?.length
+            ? tell(note, "target.silent", { services: some(answer.silent) })
+            : tell(note, "target.not_found");
         // What was typed is never replaced.
         input.value ||= address;
         tell(note, "target.found", { address });
@@ -1945,7 +1949,8 @@ provider ~ "_" ~ one.key %}
       },
       take: ({ dataset: { name, now, then } }) => {
         // The page announces what the job made of the settings that were stored when it was opened.
-        if (!stored.current || leads() !== opened) return "take.unsaved";
+        if (busy || !stored.current || leads() !== opened)
+          return "take.unsaved";
         $("take-name").textContent = name;
         $("take-now").textContent = now;
         $("take-then").textContent = then;
@@ -1955,6 +1960,8 @@ provider ~ "_" ~ one.key %}
       "confirm-take": () => {
         taken.add($("take-name").textContent);
         dialog.close();
+        update();
+        return save();
       },
       "give-back": ({ dataset: { name } }) => {
         taken.delete(name);

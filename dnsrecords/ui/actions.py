@@ -22,7 +22,7 @@ JOB = "dnsrecords-sync"
 # The methods of the settings that the UI may change.
 EDITABLE = {"ui", "api", "wizard"}
 # They answer with the IPv4 address that asks. Two of them, as a wrong answer would send the visitors elsewhere.
-ECHOES = ("https://checkip.amazonaws.com", "https://api.ipify.org")
+ECHOES = ("https://checkip.amazonaws.com", "https://api.ipify.org", "https://ifconfig.me/ip", "https://www.cloudflare.com/cdn-cgi/trace")
 LOCALES = {path.stem: loads(path.read_text(encoding="utf-8")) for path in Path(__file__).with_name("locales").glob("*.json")}
 # The job runs every hour, so it missed two runs.
 LATE = timedelta(hours=3)
@@ -484,6 +484,9 @@ def _verdict(state, runs, attention, mode, current):
     if state["preview"]:
         # The last run only looked, but the next one will write.
         return "applying" if mode == "apply" else "preview" if current else "outdated"
+    if runs and not current:
+        # What was written since may differ from what this state says, such as when the scheduler stopped in the middle of a run.
+        return "behind"
     return "idle" if all(row["state"] in ("outside", "skipped") for row in rows) else "ok"
 
 
@@ -1098,7 +1101,7 @@ def _lines(services, targets, rows):
         # As in the list of the names: an exception for one of them, or the last run, may say otherwise than the settings of the service.
         leading = [row for row in names if row["leads"] and row["after"]]
         alike = all((row["before"], row["after"], row["addresses"]) == (leading[0]["before"], leading[0]["after"], leading[0]["addresses"]) for row in leading)
-        searched = (service["name"], *service["names"], service["wanted"], *service["automatic"], to or default)
+        searched = (service["name"], *service["names"], service["wanted"], *service["automatic"], to or default, *(row["searched"] for row in names))
         lines.append(
             {
                 "name": service["name"],
@@ -1110,7 +1113,7 @@ def _lines(services, targets, rows):
                 "account": account,
                 "leading": leading[0] if leading and alike else None,
                 "target": _say("services.several") if leading else to or (_say("services.default", to=default) if default else _say("services.default_none")),
-                "searched": " ".join(searched).lower(),
+                "searched": " ".join(dict.fromkeys(" ".join(searched).lower().split())),
             }
         )
     return lines
@@ -1181,20 +1184,28 @@ def _failed():
 
 
 def _address():
-    """The public IPv4 address by which the UI goes out, if both services agree. The user checks it: nothing is saved here."""
+    """The public IPv4 address by which the UI goes out, if the first two services that answer agree. The user checks it: nothing is saved here."""
     from flask_login import current_user  # type: ignore
     from requests import get
 
     if "write" not in current_user.list_permissions:
-        return None
-    found = set()
+        return {}
+    found, silent = None, []
     for url in ECHOES:
-        with get(url, timeout=5, allow_redirects=False, stream=True) as response:
-            response.raise_for_status()
-            # Never more than an address.
-            found.add(IPv4Address(response.raw.read(64, decode_content=True).decode("ascii").strip()))
-    address = found.pop()
-    return str(address) if not found and address.is_global and not address.is_multicast else None
+        try:
+            with get(url, timeout=4, allow_redirects=False, stream=True) as response:
+                response.raise_for_status()
+                text = response.raw.read(1024, decode_content=True).decode("ascii").strip()
+            # Cloudflare gives the address among other lines.
+            address = IPv4Address(next((line[3:] for line in text.splitlines() if line.startswith("ip=")), text))
+        except Exception:
+            # Many networks block some of these services.
+            silent.append(url.split("/")[2])
+            continue
+        if found:
+            return {"address": str(address) if address == found and address.is_global and not address.is_multicast else None}
+        found = address
+    return {"address": None, "silent": silent}
 
 
 def dnsrecords(**kwargs):
@@ -1208,6 +1219,6 @@ def dnsrecords(**kwargs):
             "seen": (_try("read the settings", lambda: _settings(db)) or {}).get("seen"),
         }
     if data.get("action") == "address":
-        return {"address": _try("find the public address", _address)}
+        return _try("find the public address", _address) or {"address": None}
     answer = _try("save the settings", lambda: _save(db, data.get("settings"), data.get("seen"))) if data.get("action") == "save" else None
     return answer or {"saved": False, "errors": [{"field": "", "key": "error.failed"}]}

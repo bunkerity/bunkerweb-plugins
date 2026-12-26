@@ -29,6 +29,10 @@
       "title": "This preview is older than your last changes",
       "text": "Nothing is written for now. The plugin will make its preview again with your new settings, within the hour. Wait for that run and reload this page before you choose “Apply”."
     },
+    "behind": {
+      "title": "This page is older than your last changes",
+      "text": "The plugin has not finished a run since. It will do so within the hour: reload this page then. If nothing changes, check that the scheduler runs."
+    },
     "applying": {
       "title": "“Apply” is saved",
       "text": "The plugin will write your names at your domain provider on its next run, within the hour. Until then, this page shows the last preview."
@@ -427,8 +431,8 @@
     },
     "draft": {
       "title": "The service is a draft",
-      "why": "BunkerWeb does not answer for this name at the moment. The plugin leaves everything in place.",
-      "action": "There is nothing to do. Publish the service when it is ready."
+      "why": "BunkerWeb does not answer for this name at the moment. The plugin leaves this name as it is.",
+      "action": "There is nothing to do now. If this name leads to another one, check that BunkerWeb still serves that other one before you publish the service: it may have been deleted."
     },
     "kept": {
       "title": "Kept, as your settings ask for",
@@ -478,7 +482,8 @@
     "title": "Take this name over?",
     "now": "For now it leads to",
     "then": "It will lead to",
-    "text": "What exists will be replaced. The plugin will then take care of this name: it will follow your settings, and delete it if you remove the service. Your agreement then stays valid, even if this name is removed and created again one day. To withdraw it, remove this name from the “Names taken over” list in the “Options” tab.",
+    "text": "What exists will be replaced. The plugin will then take care of this name: it will follow your settings, and delete it if you remove the service. Your agreement then stays valid, even if this name is removed and created again one day. To withdraw it, remove this name from the “Names taken over” list in the “Options” tab. Your other changes on this page are saved at the same time.",
+    "confirm": "Take over and save",
     "cancel": "Cancel",
     "pending": "Will be taken over at the next run, once saved.",
     "unsaved": "This page shows where this name would lead with settings that have changed since. Save your changes if there are any left, wait for the run to end, then reload the page."
@@ -631,6 +636,7 @@
     "finding": "Searching…",
     "found": "Address found: {{address}}. This is the one by which this interface goes out to the Internet. Check that it is also that of BunkerWeb.",
     "not_found": "The address could not be found. Enter it yourself.",
+    "silent": "No usable answer from: {{services}}. Your DNS or your firewall may block them. Enter the address yourself.",
     "host_name": "Host name",
     "proxied": "Go through Cloudflare, for the names that it manages",
     "proxied_help": "Cloudflare then hides the address of your server. At your other providers, the names lead straight to your server and its address is public. Each service can choose otherwise in its settings.",

@@ -1,7 +1,7 @@
 {
   "id": "dnsrecords",
   "name": "DNS records",
-  "description": "Create and update the DNS records of your services at your DNS provider, behind the Cloudflare proxy or not.",
+  "description": "Beta: not tried on a real account of every DNS provider yet. Create and update the DNS records of your services at your DNS provider, behind the Cloudflare proxy or not.",
   "version": "1.14",
   "stream": "yes",
   "settings": {

@@ -29,6 +29,10 @@
       "title": "Cet aperçu date d’avant vos derniers changements",
       "text": "Rien n’est écrit pour l’instant. Le plugin va refaire son aperçu avec vos nouveaux réglages, dans l’heure au plus tard. Attendez ce passage et rechargez cette page avant de choisir « Appliquer »."
     },
+    "behind": {
+      "title": "Cette page date d’avant vos derniers changements",
+      "text": "Le plugin n’a terminé aucun passage depuis. Il le fera dans l’heure au plus tard : rechargez alors cette page. Si rien ne change, vérifiez que le scheduler tourne."
+    },
     "applying": {
       "title": "« Appliquer » est enregistré",
       "text": "Le plugin écrira vos noms chez votre fournisseur de domaine à son prochain passage, dans l’heure au plus tard. En attendant, cette page montre le dernier aperçu."
@@ -427,8 +431,8 @@
     },
     "draft": {
       "title": "Le service est en brouillon",
-      "why": "BunkerWeb ne répond pas pour ce nom en ce moment. Le plugin laisse tout en place.",
-      "action": "Il n’y a rien à faire. Publiez le service quand il est prêt."
+      "why": "BunkerWeb ne répond pas pour ce nom en ce moment. Le plugin laisse ce nom comme il est.",
+      "action": "Il n’y a rien à faire pour l’instant. Si ce nom mène à un autre, vérifiez que BunkerWeb sert toujours cet autre nom avant de publier le service : il a pu être supprimé."
     },
     "kept": {
       "title": "Gardé, comme le demandent vos réglages",
@@ -478,7 +482,8 @@
     "title": "Reprendre ce nom ?",
     "now": "Il mène pour l’instant à",
     "then": "Il mènera à",
-    "text": "Ce qui existe sera remplacé. Le plugin s’occupera ensuite de ce nom : il suivra vos réglages, et le supprimera si vous retirez le service. Votre accord reste valable ensuite, même si ce nom est retiré puis recréé un jour. Pour l’annuler, retirez ce nom de la liste « Noms repris » dans l’onglet « Options ».",
+    "text": "Ce qui existe sera remplacé. Le plugin s’occupera ensuite de ce nom : il suivra vos réglages, et le supprimera si vous retirez le service. Votre accord reste valable ensuite, même si ce nom est retiré puis recréé un jour. Pour l’annuler, retirez ce nom de la liste « Noms repris » dans l’onglet « Options ». Vos autres changements sur cette page sont enregistrés en même temps.",
+    "confirm": "Reprendre et enregistrer",
     "cancel": "Annuler",
     "pending": "Sera repris au prochain passage, une fois enregistré.",
     "unsaved": "Cette page montre où ce nom mènerait avec des réglages qui ont changé depuis. Enregistrez vos changements s’il en reste, attendez la fin du passage, puis rechargez la page."
@@ -631,6 +636,7 @@
     "finding": "Recherche en cours…",
     "found": "Adresse trouvée : {{address}}. C’est celle par laquelle cette interface sort sur Internet. Vérifiez que c’est bien aussi celle de BunkerWeb.",
     "not_found": "Adresse introuvable. Saisissez-la vous-même.",
+    "silent": "Pas de réponse utilisable de : {{services}}. Votre DNS ou votre pare-feu les bloque peut-être. Saisissez l’adresse vous-même.",
     "host_name": "Nom d’hôte",
     "proxied": "Passer par Cloudflare, pour les noms qu’il gère",
     "proxied_help": "Cloudflare cache alors l’adresse de votre serveur. Chez vos autres fournisseurs, les noms mènent directement à votre serveur et son adresse est publique. Chaque service peut choisir autrement dans ses réglages.",

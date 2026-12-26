@@ -1,6 +1,9 @@
-# DNS records plugin
+# DNS records plugin (beta)
 
 ![BunkerWeb plugins version](https://img.shields.io/badge/bunkerweb_plugins-1.14-blue)
+
+> [!WARNING]
+> **This plugin is in beta.** Cloudflare was tried on a real account, PowerDNS and BIND on real servers. The 21 other providers were never tried on a real account: see [what each one was verified against](#credentials). Export your zone first, stay in preview mode until you agree with what it shows, then start with one name of little importance.
 
 ```mermaid
 flowchart TD
@@ -61,7 +64,7 @@ disappear along with their service.
 
 # Table of contents
 
-- [DNS records plugin](#dns-records-plugin)
+- [DNS records plugin (beta)](#dns-records-plugin-beta)
 - [Table of contents](#table-of-contents)
 - [Quick start](#quick-start)
 - [With environment variables](#with-environment-variables)
@@ -84,7 +87,7 @@ See the [plugins section](https://docs.bunkerweb.io/latest/plugins) of the Bunke
 1. In the web UI, open a service, choose the **DNS records** plugin and turn on **Manage DNS records**. The plugin page can then do it for the others, one by one or all at once.
 2. Go to the page of the plugin: the **Plugin Page** button, next to these settings, leads there.
 3. In **DNS account**, choose the provider that hosts your domain, and enter its [credentials](#credentials): the page asks for those that this provider needs.
-4. In **Destination**, say where your names must lead: the public addresses of BunkerWeb, or a host name. This is the default one. **Find my public IPv4 address** asks `checkip.amazonaws.com` and `api.ipify.org`, only when you click it, and fills in the address if both agree. It is the one by which the web UI goes out to the Internet: check that visitors reach BunkerWeb by the same one, which is not so behind a load balancer or if the web UI runs elsewhere.
+4. In **Destination**, say where your names must lead: the public addresses of BunkerWeb, or a host name. This is the default one. **Find my public IPv4 address** asks `checkip.amazonaws.com`, `api.ipify.org`, `ifconfig.me` and `www.cloudflare.com`, only when you click it, one after the other until two of them answer, and fills in the address if these two agree. It is the one by which the web UI goes out to the Internet: check that visitors reach BunkerWeb by the same one, which is not so behind a load balancer or if the web UI runs elsewhere.
 5. If a service needs something else, open it in **Services**, which lists all the services of BunkerWeb and where their names stand. There you can choose its account, its destination, and whether it goes through Cloudflare. The same choices are in the settings of the service.
 6. Save. **Your names** then lists each name, where it leads, and what the plugin would do. Nothing is written yet: this is the preview. A name that already has records is left alone, unless you decide otherwise: see [Records that already exist](#records-that-already-exist).
 7. Once you are happy with it, choose **Apply** and save. If you changed other settings since that preview, the page first asks you to wait for the next one. The plugin makes the changes at once, then checks your names every hour and each time a setting changes.
@@ -187,7 +190,7 @@ The first column is the value of `DNSRECORDS_PROVIDER`, the second one the keys 
 
 | Provider            | Keys of the credentials (_optional_)                                             | Verified against                    |
 | ------------------- | -------------------------------------------------------------------------------- | ----------------------------------- |
-| `cloudflare`        | `api_token`, or `email` and `api_key`                                            | a simulation of its API             |
+| `cloudflare`        | `api_token`, or `email` and `api_key`                                            | a real account (API token)          |
 | `pdns` (PowerDNS)   | `endpoint`, `api_key`, _`server_id`_, _`disable_notify`_                         | a real PowerDNS 4.9 server          |
 | `rfc2136` (BIND...) | `server`, `name`, `secret`, _`port`_, _`algorithm`_, _`sign_query`_              | a real BIND 9.20 server             |
 | `cloudns`           | `auth_id`, `sub_auth_id` or `sub_auth_user`, then `auth_password`                | documentation and simulated answers |

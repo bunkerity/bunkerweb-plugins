@@ -490,7 +490,29 @@ def test_api_that_shows_the_former_records_for_a_moment(api, connector, zone, mo
     assert told(change(connector, "app.example.com", [wanted("A", "203.0.113.7")])) == [("A", address, 1, True)]
 
 
-@pytest.mark.parametrize("faults, said", [(["lost", "lost"], ("no_answer", {}, True)), (["empty"], ("provider_error", {"detail": "incomplete list"}, True))])
+@pytest.mark.parametrize("moments", [1, 2])
+def test_total_that_still_counts_for_a_moment_what_was_deleted(api, connector, zone, monkeypatch, moments):
+    # Seen on the real API, just after a deletion.
+    there, late = connector.read("example.com", ["app.example.com"])["app.example.com"], []
+
+    def answer(handler, status, body, real=cloudflare_mock.Handler.answer):
+        if handler.command == "POST":
+            late[:] = [len(there)] * moments
+        elif "dns_records" in handler.path and late:
+            body["result_info"]["total_count"] += late[-1]
+            # The empty page that follows belongs to the same reading.
+            if not body["result"]:
+                late.pop()
+        real(handler, status, body)
+
+    monkeypatch.setattr(cloudflare_mock.Handler, "answer", answer)
+    assert connector.apply("example.com", [{"name": "app.example.com", "delete": there, "create": []}]) == {"app.example.com": []}
+    assert stored(api, "app.example.com") == [] and not late
+
+
+@pytest.mark.parametrize(
+    "faults, said", [(["lost", "lost"], ("no_answer", {}, True)), (["empty"] * 3, ("provider_error", {"detail": "incomplete list"}, True))]
+)
 def test_change_that_cannot_be_read_again(api, connector, zone, faults, said):
     names = ["app.example.com", "new.example.com"]
     there = connector.read("example.com", names)

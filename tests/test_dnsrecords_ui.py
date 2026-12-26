@@ -540,6 +540,9 @@ def test_a_service_gives_the_destination_of_its_names():
 
     aside = entry(wanted=[record("203.0.113.89", proxied=None)], found=[])
     assert listed(aside) == ["203.0.113.89"] and services(Database(**MANY))["app.example.com"]["target"]["ipv4"] == "203.0.113.9"
+    # The search finds both, and says nothing twice.
+    (found,) = [line for line in page(Database(aside, **MANY))["list_services"] if line["name"] == "app.example.com"]
+    assert {"203.0.113.89", "203.0.113.9"} <= set(found["searched"].split()) and found["searched"].split().count("app.example.com") == 1
     # As in the list of the names, with what it is for now.
     changed = Database(entry(state="to_update"), mode="preview", **MANY)
     (listed_name,), found = page(changed)["list_names"], page(changed)["list_services"]
@@ -1682,17 +1685,20 @@ def script_says(parts, scene):
     ("answers", "permissions", "address"),
     [
         (("8.8.4.4\n", "8.8.4.4"), ["write"], "8.8.4.4"),
+        # Some of them are blocked, and the last one says it among other things.
+        ((None, "<html>", "8.8.4.4", "fl=1\nip=8.8.4.4\nts=2"), ["write"], "8.8.4.4"),
+        ((None, None, "8.8.4.4", "fl=1\nip=2001:db8::1"), ["write"], None),
         (("8.8.4.4", "8.8.8.8"), ["write"], None),
         (("10.0.0.1", "10.0.0.1"), ["write"], None),
         # Global for Python, and that of nobody.
         (("224.0.0.1", "224.0.0.1"), ["write"], None),
         (("239.255.0.10", "239.255.0.10"), ["write"], None),
-        (("<html>", "8.8.4.4"), ["write"], None),
-        (("8.8.4.4", None), ["write"], None),
+        (("8.8.4.4", None, None, None), ["write"], None),
+        ((None, None, None, None), ["write"], None),
         (("8.8.4.4", "8.8.4.4"), ["read"], None),
     ],
 )
-def test_the_public_address_is_only_given_when_both_services_agree(monkeypatch, answers, permissions, address):
+def test_the_public_address_is_only_given_when_two_services_agree(monkeypatch, answers, permissions, address):
     import requests
 
     waiting, asked = iter(answers), []
@@ -1706,26 +1712,34 @@ def test_the_public_address_is_only_given_when_both_services_agree(monkeypatch, 
 
     monkeypatch.setattr(requests, "get", get)
     monkeypatch.setitem(sys.modules, "flask_login", SimpleNamespace(current_user=SimpleNamespace(list_permissions=permissions)))
-    assert actions.dnsrecords(db=None, data={"action": "address"}) == {"address": address}
+    answer = actions.dnsrecords(db=None, data={"action": "address"})
+    assert answer["address"] == address
+    # Those that gave nothing are named, unless two of them disagree.
+    assert len(answer.get("silent", [])) == (len(answers) - sum("8.8" in (text or "") for text in answers) if len(answers) == 4 and not address else 0)
     # A reader makes the server ask nothing.
     assert bool(asked) is ("write" in permissions)
 
 
 @pytest.mark.parametrize(
     ("typed", "found", "left", "told"),
-    [("", "8.8.4.4", "8.8.4.4", "target.found"), ("8.8.8.8", "8.8.4.4", "8.8.8.8", "target.found"), ("", None, "", "target.not_found")],
+    [
+        ("", {"address": "8.8.4.4"}, "8.8.4.4", "target.found"),
+        ("8.8.8.8", {"address": "8.8.4.4"}, "8.8.8.8", "target.found"),
+        ("", {"address": None}, "", "target.not_found"),
+        ("", {"address": None, "silent": ["api.ipify.org"]}, "", "target.silent"),
+    ],
 )
 def test_the_address_that_is_found_never_replaces_what_was_typed(typed, found, left, told):
     scene = """
 const told = [], input = { value: TYPED }, accounts = {}, services = new Map(), forms = new Map();
 const save = 0, reload = 0, page = {}, stored = {}, taken = new Set(), dialog = {}, status = {};
-const field = () => input, update = () => {}, tell = (_, key) => told.push(key), post = async () => ({ address: FOUND });
+const field = () => input, update = () => {}, tell = (_, key) => told.push(key), post = async () => (FOUND);
 PARTS
 const button = { closest: () => ({}), nextElementSibling: {} };
 actions["find-address"](button).then(() => console.log(JSON.stringify([input.value, told, button.disabled])));
 """
     scene = scene.replace("TYPED", dumps(typed)).replace("FOUND", dumps(found))
-    assert script_says(["const actions = "], scene) == [left, ["target.finding", told], False]
+    assert script_says(["const some = ", "const actions = "], scene) == [left, ["target.finding", told], False]
 
 
 @pytest.mark.parametrize(
@@ -1790,6 +1804,7 @@ const page = { classList: { add() {} }, addEventListener: (type, listener) => (l
 let now = { ttl: "auto", accounts: [1], targets: [1] };
 const read = () => now, update = () => told.push("update"), tell = (_, key) => told.push(key);
 const save = 0, reload = 0;
+let busy = false;
 PARTS
 const opened = leads();
 const take = () => listeners.click({ target: { closest: () => ({ dataset: { do: "take", name: "a.example.com", now: "x", then: "y" } }) } });
@@ -1813,6 +1828,26 @@ console.log(JSON.stringify(told));
     assert script_says(parts, scene) == ["open", "update"] * 2 + refused * 4
     # Nor when the page itself was opened before the job knew the settings.
     assert script_says(parts, scene.replace("current: true", "current: false")) == refused * 6
+
+
+def test_a_name_is_taken_over_and_saved_at_once():
+    scene = """
+const told = [], status = {}, taken = new Set(), stored = { current: true }, services = new Map(), listeners = {};
+const $ = () => ({ textContent: "a.example.com" }), dialog = { close: () => told.push("close") }, reload = 0;
+const page = { addEventListener: (type, listener) => (listeners[type] = listener) };
+const update = () => told.push("update"), save = async () => told.push(["save", ...taken]);
+PARTS
+listeners.click({ target: { closest: () => ({ dataset: { do: "confirm-take" } }) } });
+console.log(JSON.stringify(told));
+"""
+    assert script_says(["const actions = ", 'page.addEventListener("click"'], scene) == ["close", "update", ["save", "a.example.com"]]
+
+
+@pytest.mark.parametrize("mode, expected", [("apply", "behind"), ("preview", "outdated")])
+def test_what_was_read_before_the_last_changes_is_not_said_to_be_in_order(mode, expected):
+    database = Database(entry(), mode=mode)
+    database.plugin["last_config_change"] = NOW - timedelta(minutes=9)
+    assert verdict(database) == expected
 
 
 @pytest.mark.parametrize(

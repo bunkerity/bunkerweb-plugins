@@ -16,7 +16,7 @@ CONNECT_PATIENCE = 2.5
 PAUSE = 1.0
 # In seconds: how long a list of records is good enough to write by, then between two readings of a change that does not show yet.
 FRESH = 5.0
-PAUSES = (0.5, 1.0)
+PAUSES = (0.5, 1.0, 2.0, 4.0)
 COMMENT = "Managed by BunkerWeb (dnsrecords)"
 # Bad credentials, as certbot knows them. Cloudflare does not always answer 401 or 403.
 CREDENTIALS_REFUSED = {6003, 9103, 9109}
@@ -220,14 +220,17 @@ class Cloudflare(PublicZone):
 
     def _read_again(self, zone: str, written: Dict[str, Dict[Any, Record]]) -> Dict[str, Union[List[Record], Problem]]:
         """What the zone holds for the names that were written, given what each of them had before."""
-        for pause in (*PAUSES, 0):
+        for pause in (*PAUSES, None):
             try:
                 records = self._known[zone] = self._list_records(zone)
             except Problem as problem:
                 self._known[zone] = problem
-                return {name: Problem(problem.code, uncertain=True, **problem.params) for name in written}
-            if all(leading(records.get(name, [])) != before for name, before in written.items()):
-                break
+                # After a deletion, the total of the list still counts for a moment what is gone.
+                if pause is None or problem.params.get("detail") != "incomplete list":
+                    return {name: Problem(problem.code, uncertain=True, **problem.params) for name in written}
+            else:
+                if pause is None or all(leading(records.get(name, [])) != before for name, before in written.items()):
+                    break
             sleep(pause)
         found = {name: records.get(name, []) for name in written}
         self._given.update({(zone, name): there for name, there in found.items()})

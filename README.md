@@ -89,7 +89,7 @@ Sit BunkerWeb behind Cloudflare, manage the DNS records of its services, or pair
 | Plugin                                                                             | What it does                                                                                                                                        |
 | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Cloudflare](https://github.com/bunkerity/bunkerweb-plugins/tree/main/cloudflare)  | Makes BunkerWeb a first-class origin behind Cloudflare: real client IP, trusted-peer checks, Authenticated Origin Pulls and Origin CA certificates. |
-| [DNS records](https://github.com/bunkerity/bunkerweb-plugins/tree/main/dnsrecords) | Creates, updates and deletes the DNS records of your services at Cloudflare or 23 other DNS providers, after a preview.                             |
+| [DNS records](https://github.com/bunkerity/bunkerweb-plugins/tree/main/dnsrecords) | **Beta.** Creates, updates and deletes the DNS records of your services at Cloudflare or 23 other DNS providers, after a preview.                   |
 | [SysWarden](https://github.com/bunkerity/bunkerweb-plugins/tree/main/syswarden)    | Turns BunkerWeb Layer 7 bans into kernel-level nftables drops with SysWarden, and denies SysWarden's blocklist at Layer 7.                          |
 
 # Install
