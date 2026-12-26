@@ -119,7 +119,9 @@ def issue(client, domains, cert_type, validity):
         .sign(key, hashes.SHA256())
         .public_bytes(serialization.Encoding.PEM)
     )
-    created = client.origin_ca_certificates.create(csr=csr.decode(), hostnames=domains, request_type=request_type_for(cert_type), requested_validity=validity)
+    # Never sent twice: if only the response was lost, the first one already issued a certificate.
+    certificates = client.with_options(max_retries=0).origin_ca_certificates
+    created = certificates.create(csr=csr.decode(), hostnames=domains, request_type=request_type_for(cert_type), requested_validity=validity)
     return created, key, csr
 
 

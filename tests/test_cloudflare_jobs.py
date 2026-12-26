@@ -50,6 +50,7 @@ def job(job):
     certificates.list.return_value = [SimpleNamespace(id="foreign", hostnames=[SERVICE], expires_on="2099-01-01T00:00:00Z")]
     certificates.get.return_value = SimpleNamespace(id="old", expires_on="2099-01-01T00:00:00Z")
     certificates.delete.side_effect = lambda cert_id: events.append(("delete", cert_id))
+    job.client.with_options.return_value = job.client
     job.client.user.tokens.verify.return_value = SimpleNamespace(status="active")
 
     def issue(*, csr, hostnames, request_type, requested_validity):
@@ -391,6 +392,8 @@ def test_an_unreachable_api_is_not_awaited_again_for_each_service(job, issued, c
     job.certs.create.side_effect = silent
     assert job.run(MULTISITE="yes", SERVER_NAME="one.example.com two.example.com three.example.com") == code
     assert job.certs.create.call_count == issued + 1
+    # A lost response may hide a certificate: the SDK must not ask for another by itself.
+    assert all(call.kwargs == {"max_retries": 0} for call in job.client.with_options.call_args_list) and job.client.with_options.called
     assert (job.cache.job_path / "pending_delivery").exists() == bool(issued)
 
 
@@ -593,10 +596,14 @@ def test_an_already_synced_list_is_stored_once_and_is_unknown_during_pending_ope
         assert edge.run([], **settings) == 0
     assert job.events == [("write", "edge_bans.json")]
     verified = {"account": {"list": "my_bans", "id": "list"}}
-    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "bans": {}, "accounts": verified}
+    stored = json.loads(job.cache.get_cache("edge_bans.json"))
+    assert stored.pop("changed")
+    assert stored == {"list": "my_bans", "bans": {}, "accounts": verified}
     edge.poll.return_value.status = "running"
     assert edge.run([b"bans_ip_1.1.1.1"], **settings) == 0
-    assert json.loads(job.cache.get_cache("edge_bans.json")) == {"list": "my_bans", "bans": None, "accounts": verified}
+    stored = json.loads(job.cache.get_cache("edge_bans.json"))
+    assert stored.pop("changed")
+    assert stored == {"list": "my_bans", "bans": None, "accounts": verified}
     edge.poll.return_value.status = "completed"
     assert edge.run([b"bans_ip_1.1.1.1"], ["1.1.1.1"], **settings) == 0
     assert stored_bans(job) == ("my_bans", ["1.1.1.1"])
@@ -803,6 +810,13 @@ def test_an_account_that_fails_does_not_hold_the_others_back(accounts, job, capl
     }
 
 
+def test_an_unreadable_token_file_only_stops_its_own_account(accounts, job):
+    own = {f"a.example.org_CLOUDFLARE_{name}": "both" for name in ("API_TOKEN", "EDGE_BAN_API_TOKEN")}
+    settings = {"SERVER_NAME": "a.example.org", "CLOUDFLARE_ACCOUNT_ID": "one", "CLOUDFLARE_EDGE_BAN_API_TOKEN_FILE": str(job.cache.job_path / "missing")}
+    assert accounts.run("1.1.1.1", **own, **settings) == 2
+    assert accounts.held() == {"two": SYNCED}
+
+
 def test_a_timeout_keeps_the_last_bans_and_the_accounts_verified_before_it(accounts, job):
     assert accounts.run("1.1.1.1", SERVER_NAME="a.example.org") == 0
     before = json.loads(job.cache.get_cache("edge_bans.json"))
@@ -810,7 +824,7 @@ def test_a_timeout_keeps_the_last_bans_and_the_accounts_verified_before_it(accou
     assert accounts.run("8.8.8.8", SERVER_NAME="a.example.com a.example.org") == 2
     assert accounts.held() == {"one": {"bunkerweb_bans": ["8.8.8.8"]}, "two": SYNCED}
     after = json.loads(job.cache.get_cache("edge_bans.json"))
-    assert after["bans"] == before["bans"]
+    assert (after["bans"], after["changed"]) == (before["bans"], before["changed"])
     assert after["accounts"] == {"one": before["accounts"]["two"], "two": before["accounts"]["two"]}
 
 

@@ -338,7 +338,7 @@ This takes a little more than a day, and the [status page](#status-page) shows h
 - **The certificate is renewed 30 days before it expires.** The instances get the new one first, and Cloudflare a day later. The plugin never deletes anything at Cloudflare: you can remove the old one in the dashboard, but wait a day after the new one is there, because Cloudflare can still resume TLS sessions opened with it.
 - **A certificate that you uploaded stays yours.** The plugin doesn't replace it as long as it is valid, and warns you in the scheduler logs 30 days before it expires. BunkerWeb only knows its replacement after the next pass, so go back to `log` for the time of the operation. The same goes when you add a more precise zone, such as `b.example.com` next to `example.com`.
 - **Don't turn off the `Zone-level` setting by hand.** As long as the scope is `zone`, `enforce` mode denies everything until the plugin turns it on again, an hour or two later.
-- **A zone that can't be read doesn't hold the others back.** It keeps the certificates that BunkerWeb already knows, and its service accepts the shared certificate again only if this zone is new to it.
+- **A zone that can't be read doesn't hold the others back**, unless Cloudflare doesn't answer at all, or limits the requests of a token: the zones that remain then wait for the next pass. It keeps the certificates that BunkerWeb already knows, and its service accepts the shared certificate again only if this zone is new to it.
 - **TCP/UDP services** (`SERVER_TYPE=stream`) never change anything in the zone: they can't check the certificate.
 - **A server name outside of the zones that the token can read** makes its service go on accepting the shared certificate. The job logs a warning.
 
@@ -386,7 +386,7 @@ With `CLOUDFLARE_EDGE_BAN_RULE=yes`, the plugin creates a WAF custom rule in the
 - **It holds about 150 server names per zone.** Cloudflare limits an expression to 4,096 characters. Beyond that, the job logs an error and leaves the existing rule as it is.
 - **Only the bans of BunkerWeb itself are sent**, up to 10,000 addresses. The decisions of the CrowdSec plugin stay in BunkerWeb, which goes on applying them.
 - **A service may have many domains**, in different zones and accounts. The plugin finds them from its server names: it keeps one list per account, all with the same bans, and one rule per zone. The token of the service has to reach them all, which one token can do for the accounts you are a member of. Otherwise, split the service in two, each with its token. The status page names the domains that the token doesn't reach.
-- **An account that fails doesn't hold the others back.** The job logs an error with the ID of the account, and goes on with the next one.
+- **An account that fails doesn't hold the others back.** The job logs an error with the ID of the account, and goes on with the next one. Only a connection that fails ends the pass, because the scheduler does nothing else meanwhile: the accounts that remain wait for the next minute.
 - **The plugin removes every address that is not a current ban from the list it uses.** Before you turn the sync on, make sure that no list of yours has the name in `CLOUDFLARE_BAN_LIST_NAME`, in any of the accounts concerned. As a safeguard, apart from the default `bunkerweb_bans` in the account of `CLOUDFLARE_ACCOUNT_ID`, where earlier versions left no description, it refuses a list whose description doesn't contain `BunkerWeb`, which it writes when it creates one. The Free plan allows one list per account: if you already have one, Cloudflare refuses the second, and the job logs it.
 - **For a rule of your own**, without `CLOUDFLARE_EDGE_BAN_RULE`, set `CLOUDFLARE_ACCOUNT_ID` to the account that must receive the bans. This one uses the global tokens.
 - **The list is common to the whole account.** A ban that BunkerWeb limits to one service applies at Cloudflare to every service that has the rule.
@@ -538,6 +538,10 @@ If you come from 1.14:
   you use none of them.
 - **If you made a WAF rule by hand for the synced bans**, delete it once
   `CLOUDFLARE_EDGE_BAN_RULE=yes` has created its own: the plugin never touches yours.
+- **If you changed `CLOUDFLARE_BAN_LIST_NAME`**, first check that this list only holds
+  bans, then write `BunkerWeb` in its description at Cloudflare. The plugin now removes
+  the addresses it didn't send, so it leaves alone a list without this mark, and your
+  bans would no longer be synced.
 - **If you turned on Authenticated Origin Pulls, look for `ssl_trusted_certificate` in your
   custom NGINX configurations**, where OCSP stapling uses it. The plugin now sets this
   directive, no longer `ssl_client_certificate`, and NGINX refuses to load it twice in the
@@ -614,7 +618,7 @@ Start with the [status page](#status-page): it reports many of these problems, a
   for the account of the zone, and a token with `Zone:Zone WAF:Edit` and
   `Zone:Zone:Read`. The `cf-edge-ban-rule` job logs the reason.
 - **Cloudflare answers `HTTP 429`.** The token made too many calls, maybe for other
-  tools. The job stops using it until its next pass and keeps what it already knew.
+  tools. The jobs keep what they already knew and try again on their next pass.
 - **Edge ban sync does nothing.** It requires `USE_CLOUDFLARE_EDGE_BAN_SYNC=yes`,
   `USE_REDIS=yes` (bans are read from Redis), a service with
   `CLOUDFLARE_EDGE_BAN_RULE=yes` (or a `CLOUDFLARE_ACCOUNT_ID`), and a token with

@@ -587,7 +587,7 @@ service.controls[kind] %} {% set locked = field.locked or not editable %}
     <p>{{ say(bans.note) if bans.note is mapping else tr(bans.note) }}</p>
     {% elif bans.services %}
     <p class="mb-1">{{ tr("bans.blocked") }}</p>
-    {{ subjects(bans.services) }} {% else %}
+    {{ subjects(bans.services) }} {% elif not bans.asked %}
     <p>{{ tr("bans.listed") }}</p>
     {% endif %} {% if bans.rows %}
     <table

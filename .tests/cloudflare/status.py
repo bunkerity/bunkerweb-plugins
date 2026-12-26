@@ -34,13 +34,17 @@ class Instances:
         return caller.send_to_apis(method, path, response=True)[1]["bunkerweb"]
 
     def get_instances(self):
-        return [SimpleNamespace(**instance) for instance in db.get_instances()]
+        def metrics(plugin):
+            return True, {"bunkerweb": self.ask("GET", f"/metrics/{plugin}")}
+
+        return [SimpleNamespace(**instance, metrics=metrics) for instance in db.get_instances()]
 
     def get_ping(self, plugin, instances):
         return self.ask("POST", f"/{plugin}/ping")
 
     def get_metrics(self, plugin, instances=None, redis_client=None):
-        return self.ask("GET", f"/metrics/{plugin}")["msg"]
+        (instance,) = instances or self.get_instances()
+        return instance.metrics(plugin)[1]["bunkerweb"]["msg"]
 
 
 def zones():

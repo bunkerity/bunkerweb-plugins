@@ -246,8 +246,27 @@ def _origin_certificate(pem):
 def _bans(raw):
     """The addresses that the list holds at Cloudflare, unknown while it applies a change. Nothing before the first sync."""
     if raw:
-        bans = loads(raw)["bans"]
-        return {"rows": None if bans is None else [{"ip": ip} | {key: ban[key] for key in ("reason", "service", "since", "until")} for ip, ban in bans.items()]}
+        stored = loads(raw)
+        bans, changed = stored["bans"], stored.get("changed")
+        return {"date": _date(changed) if changed else None} | {
+            "rows": None if bans is None else [{"ip": ip} | {key: ban[key] for key in ("reason", "service", "since", "until")} for ip, ban in bans.items()]
+        }
+
+
+class _Asked:
+    """An instance that tells whether it gave its figures: get_metrics() takes a failure for an instance that has none."""
+
+    def __init__(self, instance):
+        self.instance = instance
+        self.answered = False
+
+    def __getattr__(self, name):
+        return getattr(self.instance, name)
+
+    def metrics(self, plugin):
+        done, answers = self.instance.metrics(plugin)
+        self.answered = bool(done) and answers.get(self.hostname, {}).get("status") == "success"
+        return done, answers
 
 
 def _instances(utils):
@@ -358,10 +377,11 @@ class Page:
         # What the plugin says where it runs.
         self.up = {name: str(ping.get("msg")) for name, (_, ping) in answers if ping.get("status") in ("up", "success")}
         # A silent instance would take as long again. And not from Redis: the UI would add its copy of the same figures to those of the instances.
-        reached = [instance for _, (instance, ping) in answers if ping.get("msg")]
-        self.metrics = (
-            self.read("the metrics", lambda: _metrics(instances.get_metrics("cloudflare", instances=reached, redis_client=None), self.up)) if reached else None
-        )
+        reached = [_Asked(instance) for _, (instance, ping) in answers if ping.get("msg")]
+        figures = self.read("the metrics", lambda: instances.get_metrics("cloudflare", instances=reached, redis_client=None)) if reached else None
+        # The instances that run the plugin, but whose figures are missing from the total.
+        self.mute = {instance.hostname for instance in reached if not instance.answered} & self.up.keys() if figures is not None else set()
+        self.metrics = self.read("the metrics", lambda: _metrics(figures, self.up.keys() - self.mute)) if figures is not None else None
         config = self.read("the settings", lambda: db.get_config(filtered_settings=SETTINGS, methods=True)) or {}
         services = self.read("the services", lambda: _services(config)) if config else None
         self.config = {name: entry["value"] for name, entry in config.items()}
@@ -388,7 +408,7 @@ class Page:
         self.own_zones = {
             zone
             for name, settings in self.services.items()
-            if self.scope(settings) == "zone"
+            if settings["SERVER_TYPE"] != "stream" and self.scope(settings) == "zone"
             for zone in (*(self.zones(name) or {}), *self.certified(name)["zones"])
         }
         # Without them, the jobs give up and still succeed.
@@ -677,7 +697,7 @@ class Page:
         if not watched:
             return "unwatched", False
         # Nothing noted only means something where every visit was counted, on every instance and for some time.
-        counted = self.metrics is not None and self.up.keys() == self.instances.keys() and settings["USE_METRICS"] == "yes"
+        counted = self.metrics is not None and self.up.keys() - self.mute == self.instances.keys() and settings["USE_METRICS"] == "yes"
         since = max([self.changed.get(name, self.now), *(job["first"] for job in (self.jobs or {}).values() if job["first"])])
         return ("clean", False) if counted and self.now - since > timedelta(days=1) else ("unseen", True)
 
@@ -695,7 +715,9 @@ class Page:
         token = self.zones(name) is None or self.status[name]["token"]
         web = settings["SERVER_TYPE"] != "stream"
         blocking = not detect and (settings["CLOUDFLARE_DENY_NON_TRUSTED_IPS"] == "yes" or (web and self.enforced(settings)))
-        effects = {"use": {"yes": ("blocking", True) if blocking else ("yes", False), "no": ("no", True)}}
+        # The rule blocks at Cloudflare, even in detection mode.
+        ruled = web and settings["CLOUDFLARE_EDGE_BAN_RULE"] == "yes" and not self.unready
+        effects = {"use": {"yes": ("blocking", True) if blocking else ("rule.effect.yes", True) if ruled else ("yes", False), "no": ("no", True)}}
         if used:
             effects = {
                 "clients": {"no": ("no", False), "yes": ("detect", False) if detect else self.direct(name)},
@@ -713,7 +735,12 @@ class Page:
                 "value": next((choice for choice, wanted in choices.items() if wanted.items() <= settings.items()), ""),
                 "locked": any(setting in settings["locked"] for wanted in choices.values() for setting in wanted),
                 "choices": [
-                    {"value": choice, "label": _say(f"{kind}.choice.{choice}"), "effect": _say(f"{kind}.effect.{key}", **dict(*params)), "risk": risk}
+                    {
+                        "value": choice,
+                        "label": _say(f"{kind}.choice.{choice}"),
+                        "effect": _say(key if "." in key else f"{kind}.effect.{key}", **dict(*params)),
+                        "risk": risk,
+                    }
                     for choice in choices
                     for key, risk, *params in (effects[kind][choice],)
                 ],
@@ -746,13 +773,13 @@ class Page:
 
     def plugin(self):
         """What each instance answers, noting those that don't, or that lack the ranges of Cloudflare."""
-        if self.instances is None:
+        if self.instances is None or (self.services and not self.instances):
             self.report("statuses")
             return []
         # Without any service, the instances answer that the plugin is off, which reads as a failure.
         if self.up or self.services or not self.readable:
             for name, (instance, _) in self.instances.items():
-                if name not in self.up:
+                if name not in self.up or name in self.mute:
                     self.report("instances", name, note=None if instance.status == "up" else instance.status)
         for name, message in self.up.items():
             if (ranges := search(r"(\d+) IPv4, (\d+) IPv6", message)) and "0" in ranges.groups():
@@ -783,16 +810,14 @@ class Page:
         blocked = [{"name": row["name"]} for row in rows if row["cells"]["rule"]["text"]["key"] == "rule.on"]
         note = "unchecked.bans" if self.bans is None else "bans.updating" if listed is None else "" if listed else "bans.none"
         if self.outcome("cf-edge-ban-sync") is False:
-            # Cloudflare may hold something else by now. The last success is only known for ten minutes, then comes the date of the file.
-            entry = {"job_name": "cf-edge-ban-sync", "file_name": "edge_bans.json", "with_info": True, "with_data": False}
-            date = self.jobs["cf-edge-ban-sync"]["success"] or self.read(
-                "the date of edge_bans.json", lambda: _date(self.db.get_job_cache_file(**entry)["last_update"])
-            )
+            # Cloudflare may hold something else by now. The last success is only known for ten minutes, then comes the last change of the list.
+            date = self.jobs["cf-edge-ban-sync"]["success"] or (self.bans and self.bans["date"])
             note = _say("bans.known", date=date) if listed and date else "unchecked.bans"
         return {
             "rows": listed or [],
             "note": note,
             "services": blocked,
+            "asked": any(settings["CLOUDFLARE_EDGE_BAN_RULE"] == "yes" and settings["SERVER_TYPE"] != "stream" for settings in self.services.values()),
             "last": self.last_success("cf-edge-ban-sync"),
         }
 
@@ -926,6 +951,11 @@ def _save(db, service, choices, token):
     # The rule blocks nothing without the bans.
     if choices.get("rule") == "yes" and config["USE_CLOUDFLARE_EDGE_BAN_SYNC"]["method"] in EDITABLE:
         wanted["USE_CLOUDFLARE_EDGE_BAN_SYNC"] = "yes"
+    # BunkerWeb would skip a setting that is a draft, and save the others: half of a choice is not what was chosen.
+    drafts = db.get_config(filtered_settings=(*SETTINGS, TOKEN) if token else SETTINGS, methods=True, with_setting_drafts=True)
+    # What a service inherits is not its own draft.
+    if any(entry.get("is_draft") and not (prefix and name.startswith(prefix) and entry["global"]) for name in wanted if (entry := drafts.get(name))):
+        return "unchanged"
     stored = db.get_non_default_settings(methods=False, with_drafts=True)
     # The IDs of the plugins whose settings changed, or an error.
     changed = db.save_config(stored | wanted, "ui", changed=True)

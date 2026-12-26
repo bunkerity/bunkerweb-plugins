@@ -27,6 +27,7 @@ LIST_NAME = getenv("CLOUDFLARE_BAN_LIST_NAME", "bunkerweb_bans")
 REGISTRY = "ban_rules.json"
 MAX_EXPRESSION = 4096
 LOST_FOR = 30 * 86400
+DESCRIPTION = "Blocks the IP addresses banned by BunkerWeb. Managed by the BunkerWeb Cloudflare plugin."
 # The fields of a rule that Cloudflare sets itself. Every other one is lost when an edit leaves it out.
 READ_ONLY = ("id", "version", "last_updated", "categories")
 
@@ -78,15 +79,15 @@ def wanted_zones():
     return zones, unknown, failed
 
 
-def zone_token(zone_id):
-    """The first configured token that can read the zone, empty when there is none."""
+def zone_token(zone_id, refused=()):
+    """The first configured token that can read the zone, apart from those refused. Empty when there is none."""
     failure = ""
     # Without a service name, it is the global token.
     for service in (*services(), ""):
         token = ""
         try:
             token = service_token(service)
-            if token and zone_id in API.zones(token):
+            if token and token not in refused and zone_id in API.zones(token):
                 return token
         except APIConnectionError:
             raise
@@ -112,13 +113,13 @@ def remember(zone_id, rule=None):
 
 
 def owned_rules(rules, ref, rule_id=None):
-    """A saved ID survives a change of description. After a lost reply or a restore, require our marker."""
+    """A saved ID survives a change of description. After a lost reply or a restore, require our own description."""
     matches = []
     for rule in rules:
         if rule_id and rule.id == rule_id:
             matches.insert(0, rule)
         elif getattr(rule, "ref", None) == ref:
-            if "BunkerWeb" not in (getattr(rule, "description", None) or ""):
+            if getattr(rule, "description", None) != DESCRIPTION:
                 raise ValueError(f"WAF rule conflict: rule {rule.id} has ref {ref} but was not created by BunkerWeb")
             matches.append(rule)
     return matches
@@ -195,7 +196,7 @@ def sync_zone(zone_id, zone, token, names):
     remember(zone_id, state)
     rule = {
         "action": "block",
-        "description": "Blocks the IP addresses banned by BunkerWeb. Managed by the BunkerWeb Cloudflare plugin.",
+        "description": DESCRIPTION,
         "expression": new_expression,
         "ref": ref,
     }
@@ -234,7 +235,17 @@ try:
             if token:
                 if PLACED.get(zone_id, {}).get("lost"):
                     remember(zone_id, {key: value for key, value in PLACED[zone_id].items() if key != "lost"})
-                sync_zone(zone_id, zone, token, names)
+                refused = set()
+                while True:
+                    try:
+                        sync_zone(zone_id, zone, token, names)
+                        break
+                    except APIError as error:
+                        # To remove a rule, any token will do: the first one that reads the zone may not be allowed to change it.
+                        refused.add(token)
+                        if names or getattr(error, "status_code", None) not in (401, 403) or not (other := zone_token(zone_id, refused)):
+                            raise
+                        token = other
             else:
                 lost = PLACED[zone_id].get("lost", int(time()))
                 if time() - lost > LOST_FOR:

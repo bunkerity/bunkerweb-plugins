@@ -283,6 +283,30 @@ class TestDownloadJob:
         job.cache.cache_file("aop_ca-other.conf", b"")
         assert trusted_ca(render_aop(url, job.cache), job.cache) == bundled
 
+    def test_the_default_ca_is_replaced_by_a_later_download_without_rendering_again(self, job, monkeypatch):
+        from cloudflare_helpers import CF_AOP_CA_DEFAULT_URL as url
+
+        answers = [SimpleNamespace(status_code=503, content=b""), SimpleNamespace(status_code=200, content=(PLUGIN / "data/aop_ca.pem").read_bytes() + b"\n")]
+        monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
+        monkeypatch.setenv("CLOUDFLARE_AOP_CA_URL", url)
+        monkeypatch.setattr("requests.Session.get", lambda *args, **kwargs: answers.pop(0))
+        # Delivered, and still a failure.
+        assert job.run("cf-aop-ca-download.py") == 3
+        assert job.cache.files["aop_ca.pem"] == (PLUGIN / "data/aop_ca.pem").read_bytes()
+        rendered = render_aop(url, job.cache)
+        # It is not a download that could wait for a week.
+        job.cache.fresh = True
+        assert job.run("cf-aop-ca-download.py") == 1
+        assert trusted_ca(rendered, job.cache) == ["ssl_trusted_certificate /var/cache/bunkerweb/cloudflare/aop_ca.pem;"]
+        assert job.cache.files["aop_ca.pem"].endswith(b"\n\n")
+
+    def test_a_failed_download_keeps_the_ca_of_1_14(self, job, monkeypatch):
+        job.cache.cache_file("aop_ca.pem", b"from 1.14")
+        monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
+        monkeypatch.setattr("requests.Session.get", lambda *args, **kwargs: SimpleNamespace(status_code=503, content=b""))
+        assert job.run("cf-aop-ca-download.py") == 2
+        assert job.cache.files["aop_ca.pem"] == b"from 1.14"
+
     def test_a_ca_that_went_missing_does_not_break_the_configuration(self, job, monkeypatch):
         """BunkerWeb 1.6.17 runs the jobs of a plugin together, and one may sweep away what another has just cached."""
         from cloudflare_helpers import CF_AOP_CA_DEFAULT_URL as url

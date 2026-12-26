@@ -141,6 +141,9 @@ class Sources:
         self.stored = {"SERVER_NAME": WWW, "CLOUDFLARE_API_TOKEN": TOKEN}
         self.outcome = {"cloudflare"}
         self.saved = None
+        # The settings whose value is a draft, and the instances that fail to give their figures.
+        self.drafts = set()
+        self.mute = set()
 
     @property
     def service(self):
@@ -155,7 +158,7 @@ class Sources:
             raise value
         return value
 
-    def get_config(self, *, filtered_settings, methods):
+    def get_config(self, *, filtered_settings, methods, with_setting_drafts=False):
         """Only the requested settings, once more per service with multisite, as BunkerWeb does."""
         assert methods
         self.read.extend(filtered_settings)
@@ -168,7 +171,7 @@ class Sources:
             config[f"{service}_SERVER_NAME"] = self._entry("SERVER_NAME", " ".join([service, *self.aliases.get(service, ())]), False)
             for name in filtered_settings:
                 config[f"{service}_{name}"] = self._entry(f"{service}_{name}", own[name], False) if name in own else config[name]
-        return config
+        return {name: entry | {"is_draft": name in self.drafts} for name, entry in config.items()} if with_setting_drafts else config
 
     def _entry(self, name, value, everywhere=True):
         return {"value": value, "global": everywhere, "method": self.methods.get(name, "ui"), "default": "", "template": ""}
@@ -200,8 +203,6 @@ class Sources:
     def get_job_cache_file(self, job_name, file_name, *, service_id="", with_info=False, with_data=True):
         self.read.append(file_name)
         value = self._answer(self.caches.get((job_name, file_name, service_id)))
-        if with_info and not with_data:
-            return {"last_update": (NOW - timedelta(days=3)).timestamp(), "checksum": ""}
         return dumps(value).encode() if isinstance(value, dict) else value
 
     def get_jobs(self):
@@ -214,7 +215,10 @@ class Sources:
         return jobs | {"backup-data": job("backup", "day", [False], timedelta(days=90)), "update-check": job("misc", "once", [])}
 
     def get_instances(self):
-        return [SimpleNamespace(hostname=name, status=status) for name, status in self._answer(self.instances).items()]
+        def metrics(name):
+            return lambda plugin: (name not in self.mute, {} if name in self.mute else {name: {"status": "success"}})
+
+        return [SimpleNamespace(hostname=name, status=status, metrics=metrics(name)) for name, status in self._answer(self.instances).items()]
 
     def get_ping(self, plugin, *, instances):
         """BunkerWeb stops at the first instance that is well, so the page has to ask for one at a time."""
@@ -227,7 +231,8 @@ class Sources:
         """BunkerWeb adds up what Redis and the instances report, which are the same failures. Without any instance, it asks them all."""
         assert plugin == "cloudflare"
         self.asked = [instance.hostname for instance in instances or self.get_instances()]
-        metrics = self._answer(self.metrics)
+        answered = [instance.metrics(plugin)[0] for instance in instances or self.get_instances()]
+        metrics = self._answer(self.metrics) if any(answered) else {}
         return {name: value * 2 for name, value in metrics.items()} if redis_client and metrics else metrics
 
 
@@ -1099,6 +1104,12 @@ def test_the_other_choices_warn_too(sources):
     sources.service["USE_CLOUDFLARE"] = "no"
     assert effect(sources, "use", "yes") == ("blocking", True)
     sources.service.update(CLOUDFLARE_DENY_NON_TRUSTED_IPS="no", CLOUDFLARE_AOP_MODE="log")
+    for mode in ("block", "detect"):
+        sources.service["SECURITY_MODE"] = mode
+        assert effect(sources, "use", "yes") == ("rule.effect.yes", True)
+    sources.service["SERVER_TYPE"] = "stream"
+    assert effect(sources, "use", "yes") == ("yes", False)
+    sources.service.update(SERVER_TYPE="http", CLOUDFLARE_EDGE_BAN_RULE="no")
     assert effect(sources, "use", "yes") == ("yes", False)
 
 
@@ -1255,6 +1266,18 @@ def test_a_save_without_any_effect_is_not_a_success(sources, caplog, outcome, re
     sources.outcome = outcome
     assert save(sources, use="no") == result
     assert "hunter2" not in caplog.text
+
+
+def test_half_of_a_choice_is_never_saved(sources):
+    """BunkerWeb skips a setting that is a draft, and would save the rest."""
+    sources.drafts = {f"{WWW}_CLOUDFLARE_AOP_MODE"}
+    assert save(sources, pulls="enforce") == "unchanged"
+    assert sources.saved is None
+    assert save(sources, clients="no") == "saved"
+    # The draft of a global value is not that of the service.
+    sources.drafts, sources.saved = {"CLOUDFLARE_MANAGE_ORIGIN_CERTS", f"{WWW}_CLOUDFLARE_MANAGE_ORIGIN_CERTS"}, None
+    assert "CLOUDFLARE_MANAGE_ORIGIN_CERTS" not in sources.service
+    assert save(sources, certificate="yes") == "saved"
 
 
 def test_opening_the_page_saves_nothing(sources):
@@ -1451,14 +1474,32 @@ def test_after_a_failed_sync_the_last_known_list_is_not_said_to_be_blocked(sourc
     shown = translated(show(sources))
     assert "bans.known" in shown and not {"bans.blocked", "bans.listed"} & shown
 
-    # BunkerWeb only gives the last ten runs, which is ten minutes here. The database also dates the list.
+    # BunkerWeb only gives the last ten runs, which is ten minutes here. The job dates the list as well.
     sources.runs["cf-edge-ban-sync"] = [False] * 10
-    assert datetime.fromisoformat(page(sources)["info_bans"]["note"]["dates"]["date"]) == NOW - timedelta(days=3)
+    assert page(sources)["info_bans"]["note"] == "unchecked.bans"
+    sources.caches[BANS]["changed"] = int((NOW - timedelta(days=3)).timestamp())
+    assert datetime.fromisoformat(page(sources)["info_bans"]["note"]["dates"]["date"]) == (NOW - timedelta(days=3)).replace(microsecond=0)
 
     # An empty list does not prove that nothing is banned, nor does an old change that Cloudflare is still about to apply it.
     for known in ({}, None):
         sources.caches[BANS]["bans"] = known
         assert page(sources)["info_bans"]["note"] == "unchecked.bans"
+
+
+def test_a_tcp_service_does_not_hide_a_zone_certificate_left_behind(sources):
+    scope_back_to_global(sources)
+    own = {"CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS": "yes", "CLOUDFLARE_AOP_SCOPE": "zone"}
+    add_service(sources, "tcp.example.com", [ZONE], SERVER_TYPE="stream", **own)
+    assert "zone_pulls" in noted(sources)
+    sources.services["tcp.example.com"]["SERVER_TYPE"] = "http"
+    assert "zone_pulls" not in noted(sources)
+
+
+def test_a_rule_that_only_works_in_part_is_not_said_to_be_off(sources):
+    sources.caches[RULES][ZONE]["enabled"] = False
+    assert "bans.listed" not in translated(show(sources))
+    sources.service["CLOUDFLARE_EDGE_BAN_RULE"] = "no"
+    assert "bans.listed" in translated(show(sources))
 
 
 @pytest.mark.parametrize("setting", ["USE_CLOUDFLARE_EDGE_BAN_SYNC", "USE_REDIS"])
@@ -1582,6 +1623,27 @@ def test_metrics_are_unknown_when_no_instance_answers(sources, ping):
     assert facts(sources)["visits.trust"] == "unknown"
     assert page(sources)["info_visits"]["unknown"]
     assert list(noted(sources)) == ["instances"]
+
+
+@pytest.mark.parametrize("mute, trust", [({"bunkerweb"}, "unknown"), ({"bunkerweb-2"}, 3)])
+def test_an_instance_that_does_not_give_its_figures_is_not_taken_for_a_quiet_one(sources, mute, trust):
+    sources.service["CLOUDFLARE_AOP_MODE"] = "log"
+    if "bunkerweb-2" in mute:
+        sources.instances["bunkerweb-2"] = "up"
+    assert effect(sources, "pulls", "enforce") == ("clean", False)
+    sources.mute = mute
+    assert effect(sources, "pulls", "enforce") == ("unseen", True)
+    assert facts(sources)["visits.trust"] == trust
+    assert list(noted(sources)) == ["instances"]
+
+
+def test_without_any_instance_nothing_shows_that_the_plugin_runs(sources):
+    sources.instances = {}
+    sources.service.update(CLOUDFLARE_DENY_NON_TRUSTED_IPS="no", CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS="no", CLOUDFLARE_EDGE_BAN_RULE="no")
+    assert page(sources)["info_verdict"]["kind"] == "unsure"
+    assert "statuses" in unknown(sources)
+    sources.service["USE_CLOUDFLARE"] = "no"
+    assert page(sources)["info_verdict"]["kind"] == "unused"
 
 
 # --- Secrets

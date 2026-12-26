@@ -203,7 +203,7 @@ refill_cache() {
 calls() {
 	docker compose logs cf-api-mock 2>/dev/null | grep -cE "MOCK $1"
 }
-changes="(POST|PUT|DELETE) /zones"
+changes="(POST|PUT|PATCH|DELETE) /zones"
 [ "$(calls "$changes")" -eq 0 ] || fail "the plugin changed a zone while zone AOP and the edge ban rule are off"
 echo "✅ The zones are only read as long as zone AOP and the edge ban rule are off"
 

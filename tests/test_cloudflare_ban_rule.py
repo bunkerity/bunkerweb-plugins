@@ -12,6 +12,7 @@ from fake_scheduler import APIConnectionError, APIError
 
 SCRIPT = "cf-edge-ban-rule.py"
 A, B = "a.example.com", "b.example.com"
+OURS = "Blocks the IP addresses banned by BunkerWeb. Managed by the BunkerWeb Cloudflare plugin."
 READ_ONLY = {"version": "3", "last_updated": "2026-12-24T00:00:00Z", "categories": ["custom"]}
 
 
@@ -239,8 +240,9 @@ def test_an_unverified_target_cannot_replace_the_list_in_the_expression(waf):
     assert waf.rules["zone"][0].expression == expression(A, ban_list="other")
 
 
+@pytest.mark.parametrize("description", ("Infrastructure", "Apply BunkerWeb bans to all sites"))
 @pytest.mark.parametrize("registry", ("absent", "legacy", "replaced", "rename"))
-def test_a_foreign_reference_is_a_conflict_before_any_change(waf, caplog, registry):
+def test_a_foreign_reference_is_a_conflict_before_any_change(waf, caplog, registry, description):
     if registry == "rename":
         waf.verified("former")
         assert waf.run(CLOUDFLARE_BAN_LIST_NAME="former") == 0
@@ -252,7 +254,7 @@ def test_a_foreign_reference_is_a_conflict_before_any_change(waf, caplog, regist
             state["zone"].pop("id")
             waf.cache.cache_file("ban_rules.json", dumps(state).encode())
         waf.rules["zone"].clear()
-    foreign = Rule(id="customer", ref="bunkerweb_bans", action="block", expression="true", enabled=True, description="Infrastructure")
+    foreign = Rule(id="customer", ref="bunkerweb_bans", action="block", expression="true", enabled=True, description=description)
     waf.rules.setdefault("zone", []).append(foreign)
     before = waf.cache.get_cache("ban_rules.json")
     waf.events.clear()
@@ -348,6 +350,28 @@ def test_a_removal_uses_the_first_token_that_sees_the_zone(waf, first):
     assert waf.run(SERVER_NAME=f"{A} {B}", CLOUDFLARE_EDGE_BAN_RULE="no", **settings) == 0
     assert waf.rules["zone"] == []
     assert [token for action, token in waf.events if action == "zones"] == tokens[: first + 1]
+
+
+@pytest.mark.parametrize("names", (f"{A} {B}", f"{B} {A}"))
+def test_a_removal_goes_past_a_token_that_may_only_read(waf, job, names):
+    waf.tokens = {"reader": ["zone"], "writer": ["zone"]}
+
+    def connect(api_token, **options):
+        client = waf.connect(api_token, **options)
+        if api_token == "reader":
+
+            def refuse(*_, **__):
+                raise APIError(403, "Zone WAF:Edit is missing")
+
+            client.rulesets.rules.delete = refuse
+        return client
+
+    job.factory.side_effect = connect
+    settings = {"SERVER_NAME": names, f"{A}_CLOUDFLARE_API_TOKEN": "reader", f"{A}_CLOUDFLARE_EDGE_BAN_RULE": "no", f"{B}_CLOUDFLARE_API_TOKEN": "writer"}
+    assert waf.run(**settings) == 0
+    assert waf.rules["zone"]
+    assert waf.run(**settings, USE_CLOUDFLARE_EDGE_BAN_SYNC="no") == 0
+    assert waf.rules["zone"] == []
 
 
 @pytest.mark.parametrize("token", ("dummy-token", ""), ids=("blind token", "no token"))
@@ -649,7 +673,7 @@ def test_an_expression_over_the_limit_leaves_the_rule_alone(waf, caplog):
 def test_a_rule_whose_creation_timed_out_can_still_be_removed(waf):
     waf.errors["create ruleset", "zone"] = TimeoutError("no answer")
     assert waf.run() == 2
-    waf.rules["zone"] = [Rule(id="created", ref="bunkerweb_bans", description="Managed by BunkerWeb", expression=expression(A))]
+    waf.rules["zone"] = [Rule(id="created", ref="bunkerweb_bans", description=OURS, expression=expression(A))]
     assert waf.run(CLOUDFLARE_EDGE_BAN_RULE="no") == 0
     assert waf.rules["zone"] == []
 

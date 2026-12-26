@@ -53,7 +53,11 @@ def wanted_accounts():
     """The tokens to try for each account that needs the list, and whether the account of a service could not be found."""
     accounts, failed = {}, False
     if account_id := getenv("CLOUDFLARE_ACCOUNT_ID", ""):
-        accounts[account_id] = [edge_token(), service_token("")]
+        try:
+            accounts[account_id] = [edge_token(), service_token("")]
+        except Exception as error:
+            LOGGER.error(f"Failed to read the token for the Cloudflare account {account_id}: {error_message(error, '')}")
+            failed = True
     for service in ban_rule_services():
         token = ""
         try:
@@ -285,7 +289,10 @@ try:
     if failed:
         status = 2
     else:
-        cache.update(list=list_name, bans=describe(cache.get("bans") or {}) if synced else None)
+        bans = describe(cache.get("bans") or {}) if synced else None
+        if bans != cache.get("bans"):
+            cache["changed"] = int(time())
+        cache.update(list=list_name, bans=bans)
 except Exception as error:
     LOGGER.error(f"Failed to sync Cloudflare edge bans: {error_message(error, '')}. {CONSEQUENCE}")
     status = 2
