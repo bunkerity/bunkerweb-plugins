@@ -1107,6 +1107,10 @@ def test_the_other_choices_warn_too(sources):
     for mode in ("block", "detect"):
         sources.service["SECURITY_MODE"] = mode
         assert effect(sources, "use", "yes") == ("rule.effect.yes", True)
+    # Unlike the choice of the rule, this one does not turn the sync on.
+    sources.settings["USE_CLOUDFLARE_EDGE_BAN_SYNC"] = "no"
+    assert effect(sources, "use", "yes") == ("yes", False)
+    sources.settings["USE_CLOUDFLARE_EDGE_BAN_SYNC"] = "yes"
     sources.service["SERVER_TYPE"] = "stream"
     assert effect(sources, "use", "yes") == ("yes", False)
     sources.service.update(SERVER_TYPE="http", CLOUDFLARE_EDGE_BAN_RULE="no")

@@ -716,7 +716,7 @@ class Page:
         web = settings["SERVER_TYPE"] != "stream"
         blocking = not detect and (settings["CLOUDFLARE_DENY_NON_TRUSTED_IPS"] == "yes" or (web and self.enforced(settings)))
         # The rule blocks at Cloudflare, even in detection mode.
-        ruled = web and settings["CLOUDFLARE_EDGE_BAN_RULE"] == "yes" and not self.unready
+        ruled = web and settings["CLOUDFLARE_EDGE_BAN_RULE"] == "yes" and not self.off
         effects = {"use": {"yes": ("blocking", True) if blocking else ("rule.effect.yes", True) if ruled else ("yes", False), "no": ("no", True)}}
         if used:
             effects = {

@@ -318,6 +318,7 @@ In `zone` scope, the plugin creates a client certificate, uploads it to Cloudfla
 
 - **Other servers that check the shared certificate** will refuse it: another web server, a BunkerWeb that uses the core mTLS plugin, a second BunkerWeb cluster. Make them accept a certificate of your own as well, then upload that one to Cloudflare, in the `Zone-level` section. The plugin uses what it finds in the zone, and only creates a certificate if there is no valid one.
 - **Custom hostnames** (Cloudflare for SaaS) don't belong to the zone. Leave their services in `global` scope, where the certificate of the zone is accepted too, unless you changed `CLOUDFLARE_AOP_CA_URL`: with another CA, a service only accepts the certificate of the zone that the requested name belongs to.
+- **A service accepts the certificate of each of its zones**, whichever of its names is asked for. If different people manage these zones, give each zone a service of its own.
 - **Durable Objects** (Cloudflare Workers) reach your server without this certificate. BunkerWeb would deny their requests.
 - **Per-hostname certificates** take precedence at Cloudflare, and the plugin doesn't manage them. If you use some, stay in `global` scope and set `CLOUDFLARE_AOP_CA_URL` to the CA that signed them, in `log` mode until the `cf-aop-ca-download` job has succeeded: the plugin never uses the shared CA in its place. Give the scheduler a volume for `/data` as well: without it, `enforce` mode denies everything each time the scheduler starts, until its jobs are done.
 
@@ -557,6 +558,7 @@ Version 1.14 knows neither the certificate of a zone nor the edge ban rule, and 
 4. If you use `CLOUDFLARE_DENY_NON_TRUSTED_IPS=yes`, first close your firewall to everything but [Cloudflare's ranges](https://www.cloudflare.com/ips/) and the addresses you trust. Version 1.14 doesn't ship these ranges: until it has downloaded them, it lets everyone in.
 5. Install 1.14, and only go back to `enforce` once the logs show no more visitor without a valid certificate.
 6. Only open the firewall again once `cf-trusted-ips-download` has succeeded and `/var/cache/bunkerweb/cloudflare/` holds `ipv4.list` and `ipv6.list`, on each instance too.
+7. If the logs of `cf-manage-origin-certs` show a certificate issued in the last week, revoke the one it replaced in the Cloudflare dashboard, under `SSL/TLS` > `Origin Server`: version 1.14 won't do it.
 
 # Troubleshooting
 
