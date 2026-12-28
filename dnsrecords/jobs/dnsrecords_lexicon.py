@@ -28,6 +28,8 @@ from dnsrecords_dns import PublicZone  # type: ignore
 
 # Seconds without a new line after which the process is killed.
 SILENCE = 30
+# Seconds to connect, then to wait for an answer: together, less than SILENCE.
+TIMEOUT = (5, 20)
 # Seconds between the attempts when a provider asks to slow down, the last one again and again: each one is shorter than SILENCE.
 # ponytail: fixed pauses, read Retry-After if a provider needs another rhythm
 PAUSES = (2, 5, 10, 15, 20)
@@ -266,6 +268,31 @@ def _answering(records: List[Record]) -> Set[Tuple[str, str]]:
     return {key for key in _keys(records) if key[0] in {"A", "AAAA", "CNAME"}}
 
 
+def _watch(zone: "Zone") -> None:
+    """Call zone.alive() before each request that the module sends, and give the request a time limit: the modules set none."""
+    if zone.module.name == "route53":
+        import boto3  # type: ignore
+        from botocore.config import Config  # type: ignore
+        from botocore.session import get_session  # type: ignore
+
+        # The module creates its client from the default session.
+        session = get_session()
+        session.set_default_client_config(Config(connect_timeout=TIMEOUT[0], read_timeout=TIMEOUT[1]))
+        # Also sent when the SDK tries again.
+        session.register("before-send", lambda **_: zone.alive())
+        boto3.setup_default_session(botocore_session=session)
+        return
+    from requests import Session  # type: ignore
+
+    send = Session.send
+
+    def watched(self, request, **options):
+        zone.alive()
+        return send(self, request, **(options | {"timeout": options.get("timeout") or TIMEOUT}))
+
+    Session.send = watched
+
+
 def _without_retries(provider) -> None:
     """These modules try again for minutes without a word, and the process would be killed: Zone does it in their place."""
     from requests.adapters import HTTPAdapter  # type: ignore
@@ -351,6 +378,9 @@ class Zone:
         self.config = {"provider_name": self.module.name, "domain": zone, self.module.name: options}
         # lexicon.client would download the list of public suffixes, only to guess the zone that is known here.
         module = import_module(f"lexicon._private.providers.{self.module.name}")
+        # Called before each request, and around each pause, to show that the process is not stuck.
+        self.alive: Callable = lambda: None
+        _watch(self)
         self.provider = module.Provider(ConfigResolver().with_dict(self.config))
         # The module for Hetzner is an envelope around one of two others.
         self.provider = getattr(self.provider, "_hetzner_impl", self.provider)
@@ -360,8 +390,6 @@ class Zone:
             self.provider._request = lambda *args, **options: self._patiently(lambda: send(*args, **options))
         # The modules use it too, to choose what they delete.
         self.provider.list_records = self._listed
-        # Called at each step, and around each pause, to show that the process is not stuck.
-        self.alive: Callable = lambda: None
         # Whether a name may have lost its records: the next ones would lose theirs as well.
         self.halted = False
         self._until = monotonic() + OPENING
@@ -431,7 +459,6 @@ class Zone:
         return {"type": rtype, "content": content, "ttl": int(row.get("ttl") or 0), "proxied": None}
 
     def records(self, name: str) -> List[Record]:
-        self.alive()
         return [self._record(row) for row in self.provider.list_records(name=self._given(name))]
 
     def load(self) -> None:
@@ -443,6 +470,7 @@ class Zone:
 
     def read(self, name: str) -> List[Record]:
         self._given(name)
+        self._until = monotonic() + CHANGING
         labels = name.removesuffix(f".{self.zone}").split(".")
         for first in range(1, len(labels) if name != self.zone else 0):
             parent = ".".join([*labels[first:], self.zone])
@@ -456,7 +484,6 @@ class Zone:
         return self._known.get(name, [])
 
     def _create(self, name: str, record: Record) -> None:
-        self.alive()
         rtype, content, ttl = record["type"], record["content"], record["ttl"]
         ttl = next((allowed for allowed in self.module.ttls if allowed >= ttl), ttl)
         if self.module.name == "hetzner":
@@ -467,7 +494,6 @@ class Zone:
             raise Refused
 
     def _delete(self, name: str, record: Record, kept: AbstractSet[Tuple[str, str]] = frozenset()) -> None:
-        self.alive()
         rows = self.provider.list_records(name=self._given(name))
         # In this very answer, since the module for PowerDNS writes it back: it may come from a copy that is late.
         if not kept <= _keys(map(self._record, rows)):
@@ -525,6 +551,18 @@ class Zone:
         # A CNAME stands alone: what it replaces, or what replaces it, cannot be there at the same time.
         swap = any(record["type"] == "CNAME" for record in old + new)
 
+        # What was deleted, or may have been, and was not written again. A read that still shows it may be late, and proves nothing.
+        gone: Set[Tuple[str, str]] = set()
+
+        def drop(record: Record, kept: AbstractSet[Tuple[str, str]] = frozenset()) -> None:
+            try:
+                self._delete(name, record, kept)
+            except Exception as error:
+                if _unclear(_problem(error)):
+                    gone.add(_key(record))
+                raise
+            gone.add(_key(record))
+
         def done(found: List[Record]) -> bool:
             return kept <= _keys(found) and not unwanted & _keys(found)
 
@@ -540,9 +578,10 @@ class Zone:
                 for record in old:
                     if _key(record) not in _keys(found):
                         self._create(name, record)
+                        gone.discard(_key(record))
                 found = self.records(name)
-                if not _keys(old) <= _keys(found):
-                    # Refused without a word, or not shown yet.
+                if gone or not _keys(old) <= _keys(found):
+                    # Refused without a word, or not shown yet. Or still shown after its deletion: it is written again once it no longer is.
                     raise Problem("not_applied")
             return found
 
@@ -553,7 +592,7 @@ class Zone:
             elif swap:
                 # From the first deletion on, stopping there would leave the name without any record.
                 for record in old:
-                    self._patiently(lambda record=record: self._delete(name, record))
+                    self._patiently(lambda record=record: drop(record))
                 for record in new:
                     self._patiently(lambda record=record: add(record))
             else:
@@ -563,7 +602,7 @@ class Zone:
                 # The modules for DNS Made Easy and NS1 take a refusal for a success.
                 self._settled(name, lambda found: kept <= _keys(found))
                 for record in old:
-                    self._delete(name, record, kept)
+                    drop(record, kept)
         except Exception as error:
             failure = _problem(error)
         try:
@@ -584,7 +623,8 @@ class Zone:
             self.halted = bool(old and wanted)
             # One that stops the run comes first.
             raise _copy(problem if _stops(problem) else failure or problem, uncertain=True) from None
-        self.halted = not _keys(old) <= _keys(found) and not kept <= _keys(found)
+        # Not when the name still answers, be it with something else.
+        self.halted = bool(old and kept) and not _answering(found) - gone
         raise _copy(failure or Problem("not_applied"), uncertain=_keys(found) != _keys(before))
 
     def _settled(self, name: str, enough: Callable) -> List[Record]:
@@ -634,6 +674,11 @@ def _problem(error: BaseException, opening: bool = False) -> Problem:
 def _limited(problem: Problem) -> bool:
     """Whether the provider did nothing, and asks to come back later."""
     return problem.params.get("detail") in {"HTTP 429", "HTTP 503"}
+
+
+def _unclear(problem: Problem) -> bool:
+    """Whether the change may have been made in spite of the error."""
+    return problem.code == "no_answer" or not _limited(problem) and problem.params.get("detail", "").startswith("HTTP 5")
 
 
 def _stops(problem: Problem) -> bool:

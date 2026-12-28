@@ -5,6 +5,7 @@ import re
 import sys
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import import_module
 from io import BytesIO, StringIO
 from itertools import groupby, product
 from os import environ
@@ -833,6 +834,8 @@ def powerdns():
 def clock(monkeypatch):
     """The time, which only the pauses move forward."""
     now = [0.0]
+    # Each zone puts its own in place, which must not outlive the test.
+    monkeypatch.setattr(requests.Session, "send", requests.Session.send)
     monkeypatch.setattr(dnsrecords_lexicon, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
     monkeypatch.setattr(dnsrecords_lexicon, "monotonic", lambda: now[0])
     return now
@@ -948,6 +951,86 @@ def test_the_modules_that_wait_by_themselves(provider, refusal, lasting, ending,
         assert rows == ([("app", "A", "203.0.113.7")] if ending == "restored" else [])
     assert zone.halted is (ending == "empty")
     assert silence(signs, clock) < dnsrecords_lexicon.SILENCE and clock[0] < 350
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_a_slow_api_does_not_get_the_process_killed(provider, sent, tmp_path, monkeypatch, clock):
+    """Each request takes almost all the time that it may, and a step of the modules sends several."""
+    limits, signs = [], []
+    source = "botocore.httpsession.URLLib3Session" if provider == "route53" else "requests.adapters.HTTPAdapter"
+    zone = sent(provider, tmp_path)
+    owner = import_module(source.rpartition(".")[0]).__dict__[source.rpartition(".")[2]]
+    answered = owner.send
+
+    def slow(self, request, **options):
+        clock[0] += sum(dnsrecords_lexicon.TIMEOUT)
+        limits.append((self._timeout.connect_timeout, self._timeout.read_timeout) if provider == "route53" else options["timeout"])
+        return answered(self, request, **options)
+
+    monkeypatch.setattr(owner, "send", slow)
+    zone.alive = lambda: signs.append(clock[0])
+    with suppress(Exception):
+        zone.apply("other.example.com", [record("A", "203.0.113.8")], [NAME])
+    assert len(limits) > 3 and set(limits) == {dnsrecords_lexicon.TIMEOUT}
+    assert silence(signs, clock) < dnsrecords_lexicon.SILENCE
+
+
+@pytest.mark.parametrize("deletion", [None, "after"])
+@pytest.mark.parametrize("late, ending", [(1, "restored"), (6, "restored"), (1000, "halted")])
+def test_a_late_read_does_not_prove_that_the_former_record_is_there(late, ending, deletion, powerdns, by_halves):
+    """The deletion is made, whatever its answer, and the new record is refused."""
+    del powerdns.rrsets["app.example.com", "TXT"]
+    before, zone = dict(powerdns.rrsets), powerdns.zone()
+
+    def interfere(method, change):
+        if change and not change[2]:
+            powerdns.stale = [before] * late
+            return deletion
+        return 422 if change and change[1] == "CNAME" else None
+
+    powerdns.interfere = interfere
+    with pytest.raises(Problem) as raised:
+        zone.apply("app.example.com", [OLD], [NAME])
+    assert zone.halted is raised.value.uncertain is (ending == "halted")
+    assert (powerdns.rrsets == before) is (ending == "restored")
+
+
+def test_a_name_that_still_answers_does_not_stop_the_account(powerdns, by_halves):
+    zone = powerdns.zone()
+    powerdns.interfere = lambda method, change: 422 if change and change[1] == "AAAA" else None
+    with pytest.raises(Problem):
+        zone.apply("www.example.com", [NAME], [NEW, record("AAAA", "2001:db8::9", 300)])
+    assert powerdns.rrsets["www.example.com", "A"] == (300, ["203.0.113.9"]) and not zone.halted
+
+
+def test_an_address_replaced_during_a_pause_does_not_stop_the_account(powerdns):
+    def interfere(method, change):
+        if change:
+            powerdns.rrsets["app.example.com", "A"] = (600, ["203.0.113.93"])
+            return 503
+
+    powerdns.interfere, zone = interfere, powerdns.zone()
+    with pytest.raises(Problem):
+        zone.apply("app.example.com", [OLD], [NAME])
+    assert powerdns.rrsets["app.example.com", "A"][1] == ["203.0.113.93"] and not zone.halted
+
+
+def test_each_name_has_its_own_time_to_be_read(sent, tmp_path, monkeypatch, clock):
+    zone, refusals = sent("dnsmadeeasy", tmp_path), [1]
+    answered = requests.adapters.HTTPAdapter.send
+
+    def send(self, request, **options):
+        if refusals:
+            response = requests.Response()
+            response.status_code, response._content = 400, b'{"error": ["Rate limit exceeded"]}'
+            refusals.pop()
+            return response
+        return answered(self, request, **options)
+
+    zone.load()
+    clock[0] += dnsrecords_lexicon.CHANGING + 1
+    monkeypatch.setattr("requests.adapters.HTTPAdapter.send", send)
+    assert zone.read("other.example.com") and not refusals
 
 
 @pytest.mark.parametrize("status", [403, 422, 500, 502])
