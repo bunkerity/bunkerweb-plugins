@@ -2,6 +2,7 @@
 
 from os import getenv, sep
 from os.path import dirname, join
+from pathlib import Path
 from sys import exit as sys_exit, path as sys_path
 
 # BunkerWeb deps + this job's own directory (for its helper modules).
@@ -73,8 +74,9 @@ try:
 
     JOB = Job(LOGGER, __file__)
 
-    # Don't go further if the cache is fresh (the job runs daily; CF ranges change rarely)
-    if JOB.is_cached_file("trusted_ips.conf", "day"):
+    # Don't go further if the cache is fresh (the job runs daily; CF ranges change rarely). The marker is
+    # still there after a failed download: the cached ranges are then those shipped with the plugin.
+    if JOB.get_cache(PENDING_MARKER) is None and JOB.is_cached_file("trusted_ips.conf", "day"):
         LOGGER.info("Cloudflare's trusted IPs/nets are already in cache, skipping download...")
         sys_exit(0)
 
@@ -88,6 +90,7 @@ try:
 
     # All or nothing: a family that is missing or doubtful keeps the previous version of both.
     ranges = []
+    downloaded = False
     for url, version in sources:
         LOGGER.info(f"Downloading Cloudflare's ipv{version} list from {url}...")
         try:
@@ -96,11 +99,17 @@ try:
             family = parse_ranges(resp.text, version)
         except (RequestException, ValueError) as e:
             LOGGER.error(f"Can't use Cloudflare's ipv{version} list from {url}, keeping the current ranges : {e}")
-            sys_exit(2)
+            if JOB.get_cache("trusted_ips.conf") is not None:
+                sys_exit(2)
+            break
         LOGGER.info(f"Downloaded {len(family)} trusted ipv{version} IPs/nets")
         ranges += family
+    else:
+        downloaded = True
 
-    content = render_conf(ranges)
+    # Cached like a download, the ranges of the plugin are at the path that the next download replaces. Included from
+    # the plugin, they would stay beside the downloaded ones until the configuration is generated again.
+    content = render_conf(ranges) if downloaded else Path(__file__).parents[1].joinpath("data", "trusted_ips.conf").read_bytes()
     new_hash = bytes_hash(content)
     if new_hash == JOB.cache_hash("trusted_ips.conf"):
         LOGGER.info("Cloudflare's trusted IPs/nets are identical to the cached ones, reload is not needed")
@@ -111,7 +120,8 @@ try:
         LOGGER.error(f"Error while caching the trusted IPs/nets : {err}")
         sys_exit(2)
     cached_any = True
-    status = 1
+    # 3 delivers like 1, and records the failure.
+    status = 1 if downloaded else 3
 
     # What plugin versions up to 1.14 cached instead.
     for name in ("ipv4.list", "ipv6.list"):

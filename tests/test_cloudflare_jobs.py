@@ -261,6 +261,37 @@ def test_revoked_or_missing_remote_certificate_is_replaced_without_retiring_it(j
     assert_pair(job.service)
 
 
+@pytest.mark.parametrize("error", (None, APIError(404, "not found")))
+def test_the_former_certificate_outlives_a_replacement_revoked_at_cloudflare(job, error):
+    """Its week is over, but the instances have no other valid certificate until the next one reaches them."""
+    seed(job)
+    retire(job, 8, "former")
+    job.certs.get.return_value.revoked_at = "2026-01-01T00:00:00Z"
+    job.certs.get.side_effect = error
+    assert job.run() == 1
+    job.certs.delete.assert_not_called()
+    (entry,) = retired(job)
+    assert entry["id"] == "former"
+    assert datetime.now(timezone.utc) - datetime.fromisoformat(entry["since"]) < timedelta(minutes=1)
+    assert_pair(job.service)
+    # Only once the new one has been delivered for a week.
+    job.certs.get.return_value.revoked_at, job.certs.get.side_effect = None, None
+    retire(job, 8, "former")
+    assert job.run() == 0
+    job.certs.delete.assert_called_once_with("former")
+
+
+@pytest.mark.parametrize("answer", (APIError(403, "refused"), APIError(500, "oops"), APIConnectionError(), None))
+def test_the_former_certificate_is_kept_when_the_replacement_cannot_be_checked(job, answer):
+    seed(job)
+    retire(job, 8, "former")
+    before = snapshot(job.service)
+    job.certs.get.return_value, job.certs.get.side_effect = None, answer
+    assert job.run() == 2
+    job.certs.delete.assert_not_called()
+    assert snapshot(job.service) == before
+
+
 @pytest.mark.parametrize("status", (401, 403, 429, 500))
 def test_failed_check_keeps_the_old_certificate_and_never_logs_the_token(job, caplog, status):
     before = seed(job)
@@ -403,7 +434,8 @@ def test_an_unreachable_api_is_not_awaited_again_after_a_revocation(job):
     before = snapshot(job.service)
     job.certs.delete.side_effect = APIConnectionError()
     assert job.run(CLOUDFLARE_ORIGIN_CERT_TYPE="ecdsa") == 2
-    job.certs.get.assert_not_called()
+    job.certs.delete.assert_called_once_with("earlier")
+    job.certs.create.assert_not_called()
     assert snapshot(job.service) == before
 
 

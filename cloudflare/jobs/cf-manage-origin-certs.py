@@ -168,7 +168,6 @@ def manage_service(service, token):
     registry = checked_cache_path(directory, "retired.json")
     previous = loads(registry.read_bytes()) if registry.is_file() else []
     client = API.client(token) if token else None
-    retired, failed = revoke_due(service, token, client, cert_id, previous)
 
     if enabled:
         cert_type = setting(service, "CLOUDFLARE_ORIGIN_CERT_TYPE", "rsa")
@@ -178,6 +177,13 @@ def manage_service(service, token):
         active = bool(cert_id)
         changed = bool(files) or (directory / "csr.conf").is_file()
         files = {}
+
+    if enabled and not active:
+        # The instances may have no other valid certificate until the next one reaches them: its week starts over.
+        since = datetime.now(timezone.utc).isoformat()
+        retired, failed = [item | {"since": since} for item in previous if item["id"] != cert_id], False
+    else:
+        retired, failed = revoke_due(service, token, client, cert_id, previous)
 
     if not changed and retired == previous:
         # An instance cut off from the scheduler may have missed a first certificate as well.

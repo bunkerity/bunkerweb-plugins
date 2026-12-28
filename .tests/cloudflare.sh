@@ -454,6 +454,7 @@ new_range_applied() {
 wait_for "the new range was never applied" new_range_applied
 expect "ip=203.0.113.50 cf=203.0.113.50 jwt=" "the new range is trusted without rendering the configuration again" new-client "${visitor[@]}" "$www"
 expect 403 "the untrusted client is still denied" evil-client "$www"
+expect "ip=173.245.48.2 cf= jwt=" "enforce: so is the CA of CLOUDFLARE_AOP_CA_URL, once downloaded" cf-client --cert /certs/client.pem "$aop"
 docker compose logs cf-api-mock 2>/dev/null | grep -F "POST /certificates 400" >/dev/null || fail "the plugin did not try to replace the certificate"
 [ "$(expiry)" = "$old_expiry" ] || fail "the old certificate must stay served when its replacement can't be issued"
 echo "✅ The old certificate stays served when its replacement can't be issued"

@@ -344,9 +344,29 @@ class TestDownloadJob:
         assert job.cache.files["aop_ca.pem"] == pem
         assert trusted_ca(rendered, job.cache) == cached
 
+    @pytest.mark.parametrize("context", ("server-http", "server-stream", "default-server-http"))
+    def test_the_shipped_ranges_do_not_outlive_the_first_download(self, job, context):
+        """A range that Cloudflare has removed since the release must not stay trusted until the next rendering."""
+        shipped = (PLUGIN / "data" / CONF).read_bytes()
+        job.pages["/v6"] = (503, "")
+        # Delivered, and still a failure.
+        assert job.run() == 3
+        assert job.cache.files[CONF] == shipped
+        # The first start generates the configuration again once its jobs are done, and nothing does after a later download.
+        template = Template((PLUGIN / f"confs/{context}/cloudflare.conf").read_text())
+        modules = {"pathlib": SimpleNamespace(Path=lambda _: job.cache.job_path / CONF)}
+        settings = {"USE_CLOUDFLARE": "yes", "CLOUDFLARE_ADDITIONAL_TRUSTED_FROM": "", "import": modules.get}
+        assert f"/data/{CONF}" not in template.render(settings)
+        # These ranges are not a download that could wait for a day.
+        job.cache.fresh, job.pages["/v6"] = True, (200, V6)
+        assert job.run() == 1
+        assert directives(job.cache.files[CONF].decode()) == ["173.245.48.0/20", "104.16.0.0/13", "2400:cb00::/32"]
+        assert list(job.cache.files) == [CONF]
+
     @pytest.mark.parametrize("script, setting", (("cf-trusted-ips-download.py", "CLOUDFLARE_IPS_V4_URL"), ("cf-aop-ca-download.py", "CLOUDFLARE_AOP_CA_URL")))
     def test_a_silent_server_is_awaited_only_once(self, job, monkeypatch, script, setting):
         """The scheduler does nothing else until its jobs are done, and what is in use is still good."""
+        job.cache.files[CONF] = b"previous"
         monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
         monkeypatch.setenv("CLOUDFLARE_API_TIMEOUT", "1")
         with create_server(("127.0.0.1", 0)) as silent:
@@ -359,6 +379,8 @@ class TestDownloadJob:
 
     @pytest.mark.parametrize("script, setting", (("cf-trusted-ips-download.py", "CLOUDFLARE_IPS_V4_URL"), ("cf-aop-ca-download.py", "CLOUDFLARE_AOP_CA_URL")))
     def test_a_rate_limit_does_not_dictate_the_wait(self, job, monkeypatch, script, setting):
+        job.cache.files[CONF] = b"previous"
+
         class Limited(BaseHTTPRequestHandler):
             def do_GET(self):
                 self.send_response(429)

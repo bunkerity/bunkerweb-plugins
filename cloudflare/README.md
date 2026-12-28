@@ -171,7 +171,8 @@ every day. Without a token, the job only logs a warning and changes nothing.
   `CLOUDFLARE_ORIGIN_CERT_VALIDITY` only applies to the next certificate.
 - **Without interruption:** the new certificate is served first, and the old one is
   revoked seven days later. If the new one can't be issued, the old one stays in
-  service.
+  service. If the new one can't be checked at Cloudflare, or was revoked there in the
+  meantime, the old one is kept until another one has been sent for a week.
 - **Sent again for a week:** the job sends a new certificate, the very first one
   included, to every instance again each day, which reloads NGINX. An instance that
   was unreachable still gets it in time.
