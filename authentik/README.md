@@ -98,10 +98,12 @@ For a request to `https://app.example.com/something`:
      kicks off the SSO login.
 6. The server-level snippet (`confs/server-http/authentik.conf`) raises
    `proxy_buffers` / `proxy_buffer_size`, sets `port_in_redirect off`, and
-   declares the `location <outpost_path>` block that proxies the SSO
+   declares the locations of `<outpost_path>`, which proxy the SSO
    endpoints (`/auth`, `/start`, `/callback`, `/sign_out`, ...) back to the
    Authentik outpost. Keeping these on the protected site's own domain is
-   what lets the proxy provider's session cookie be scoped correctly.
+   what lets the proxy provider's session cookie be scoped correctly. These
+   locations are reserved: a `REVERSE_PROXY_URL` of `= <outpost_path>` or
+   `<outpost_path>/` on the same site is a duplicate, which NGINX refuses.
 
 # Setup
 

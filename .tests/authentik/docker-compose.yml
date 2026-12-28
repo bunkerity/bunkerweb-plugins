@@ -74,6 +74,9 @@ services:
       - locations.example.com_USE_REVERSE_PROXY=yes
       - locations.example.com_REVERSE_PROXY_HOST=http://echo:8080
       - locations.example.com_REVERSE_PROXY_URL=/
+      # A regex location that also matches the outpost path.
+      - locations.example.com_REVERSE_PROXY_HOST_1=http://echo:8080
+      - locations.example.com_REVERSE_PROXY_URL_1=~ \.json$$
       - locations.example.com_REVERSE_PROXY_UNDERSCORES_IN_HEADERS=yes
       - locations.example.com_USE_AUTHENTIK=yes
       - locations.example.com_AUTHENTIK_URL=http://mock-outpost:9000
@@ -99,6 +102,9 @@ services:
       - wl.example.com_USE_REVERSE_PROXY=yes
       - wl.example.com_REVERSE_PROXY_HOST=http://echo:8080
       - wl.example.com_REVERSE_PROXY_URL=/
+      - wl.example.com_REVERSE_PROXY_HOST_1=http://echo:8080
+      - wl.example.com_REVERSE_PROXY_URL_1=~ \.json$$
+      - wl.example.com_AUTHENTIK_OUTPOST_PATH=/ak
       - wl.example.com_USE_WHITELIST=yes
       - wl.example.com_WHITELIST_IP=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
       - wl.example.com_USE_AUTHENTIK=yes

@@ -235,6 +235,30 @@ else
 	echo "❌ T18 failed ($with_port / $no_header / $other_site)" ; fail=1
 fi
 
+# T19: the outpost path and what is below it belong to the outpost, even when a regex location
+# also matches. A name that only starts like it belongs to the site. wl.example.com has a path of
+# its own, and is whitelisted: the answer comes from the location alone.
+echo "ℹ️ T19: the outpost gets its path, and nothing else ..."
+while read -r host uri expected ; do
+	body="$(docker compose exec -T client curl -s -H "Host: $host" "http://bunkerweb:8080$uri" </dev/null)"
+	if [ "$expected" = "site" ] ; then
+		echo "$body" | grep -q '"path": *"'"$uri"'"'
+	else
+		echo "$body" | grep -q "OUTPOST PATH uri=$expected host="
+	fi
+	# shellcheck disable=SC2181
+	if [ $? -eq 0 ] ; then
+		echo "✔️ T19 ok ($host$uri -> $expected)"
+	else
+		echo "❌ T19 failed ($host$uri, expected $expected: $body)" ; fail=1
+	fi
+done <<< "locations.example.com /outpost.goauthentik.io/static/a.json /outpost.goauthentik.io/static/a.json
+wl.example.com /ak /outpost.goauthentik.io
+wl.example.com /ak/start?rd=/x /outpost.goauthentik.io/start?rd=/x
+wl.example.com /ak/static/a.json /outpost.goauthentik.io/static/a.json
+wl.example.com /ak.json site
+wl.example.com /akx site"
+
 # The dry run behind the web UI, on BunkerWeb's internal API.
 dry_run() {
 	docker compose exec -T bw-scheduler curl -s -m 15 -w "\n%{http_code}" -X POST -H "Host: bwapi" -H "Content-Type: application/json" \
