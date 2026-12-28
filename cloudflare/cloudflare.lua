@@ -102,6 +102,13 @@ function cloudflare:set()
 	if not self:is_needed() then
 		return self:ret(true, "set not needed")
 	end
+	-- Not in access(), which a client in BunkerWeb's whitelist never reaches.
+	if self.variables["CLOUDFLARE_STRIP_SPOOFED_HEADERS"] == "yes" then
+		local verdict = self:trust_verdict()
+		if verdict then
+			strip_cf_headers(verdict ~= "ko")
+		end
+	end
 	local https_configured = "no"
 	-- Only advertise HTTPS as configured once an origin certificate is actually
 	-- loaded for this server, otherwise BunkerWeb may enable a TLS vhost with no
@@ -299,6 +306,20 @@ function cloudflare:peer_trust(addr)
 	return verdict
 end
 
+-- The trust verdict of the connected peer, or nil when it can't be given.
+function cloudflare:trust_verdict()
+	if trusted_list_empty(self.trusted_ips) then
+		self.logger:log(WARN, "cloudflare trusted IP list is incomplete, can't check the address")
+		return nil
+	end
+	local peer = var.realip_remote_addr
+	local verdict, err = self:peer_trust(peer)
+	if verdict == nil then
+		self.logger:log(ERR, "error while checking if " .. tostring(peer) .. " is trusted : " .. tostring(err))
+	end
+	return verdict
+end
+
 function cloudflare:access()
 	-- Check if access is needed
 	if not self:is_needed() then
@@ -330,42 +351,21 @@ function cloudflare:access()
 		end
 	end
 
-	-- Trust verdict is needed for the deny feature and/or header stripping.
-	local deny = self.variables["CLOUDFLARE_DENY_NON_TRUSTED_IPS"] == "yes"
-	local strip = self.variables["CLOUDFLARE_STRIP_SPOOFED_HEADERS"] == "yes"
-	if not deny and not strip then
+	if self.variables["CLOUDFLARE_DENY_NON_TRUSTED_IPS"] ~= "yes" then
 		return self:ret(true, "cloudflare trust check not needed")
 	end
 
-	-- Fail open without both of Cloudflare's families, so we never deny its visitors.
-	if trusted_list_empty(self.trusted_ips) then
-		self.logger:log(WARN, "cloudflare trusted IP list is incomplete, allowing without any check")
-		return self:ret(true, "cloudflare trusted IP list is incomplete, allowing")
-	end
-
-	local realip_remote_addr = var.realip_remote_addr
-	local verdict, err = self:peer_trust(realip_remote_addr)
+	local peer = var.realip_remote_addr
+	local verdict = self:trust_verdict()
 	if verdict == nil then
-		-- Fail open: never deny because of an internal error.
-		self.logger:log(
-			ERR,
-			"error while checking if " .. tostring(realip_remote_addr) .. " is trusted : " .. tostring(err)
-		)
-		return self:ret(true, "trust check error (fail open)")
+		-- Fail open: never deny Cloudflare's visitors without its ranges, or because of an internal error.
+		return self:ret(true, "no trust verdict, allowing")
 	end
-
-	local trusted = verdict ~= "ko"
-	if strip then
-		strip_cf_headers(trusted)
-	end
-	if deny and not trusted then
+	if verdict == "ko" then
 		self:set_metric("counters", "failed_cloudflare_trust", 1)
-		return self:ret(true, realip_remote_addr .. " is not trusted", get_deny_status())
+		return self:ret(true, peer .. " is not trusted", get_deny_status())
 	end
-	if trusted then
-		return self:ret(true, realip_remote_addr .. " is trusted (type : " .. verdict .. ")")
-	end
-	return self:ret(true, "cloudflare access checks passed")
+	return self:ret(true, peer .. " is trusted (type : " .. verdict .. ")")
 end
 
 function cloudflare:preread()

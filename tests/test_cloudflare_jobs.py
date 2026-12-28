@@ -253,6 +253,33 @@ def test_issue_then_commit_then_deliver_for_a_week_before_revoking(job):
     assert_pair(job.service)
 
 
+@pytest.mark.parametrize("damaged", ["private.key", "origin_cert.pem"])
+def test_a_damaged_replacement_holds_back_the_revocation(job, damaged):
+    seed(job)
+    job.run(CLOUDFLARE_ORIGIN_CERT_TYPE="rsa")
+    retire(job, 8)
+    (job.service / damaged).write_bytes(b"damaged")
+    create = job.certs.create.side_effect
+    job.certs.create.side_effect = ValueError("refused")
+    assert job.run() == 2
+    job.certs.delete.assert_not_called()
+    # Once another one is issued, the week starts over.
+    job.certs.create.side_effect = create
+    assert job.run() == 1
+    job.certs.delete.assert_not_called()
+    assert [entry["id"] for entry in retired(job)] == ["old", "new-1"]
+    assert_pair(job.service)
+
+
+def test_a_replacement_due_for_renewal_does_not_hold_back_the_revocation(job):
+    seed(job)
+    job.run(CLOUDFLARE_ORIGIN_CERT_TYPE="rsa")
+    retire(job, 8)
+    job.certs.create.side_effect = ValueError("refused")
+    assert job.run(CLOUDFLARE_ORIGIN_CERT_TYPE="ecdsa") == 2
+    job.certs.delete.assert_called_once_with("old")
+
+
 def test_keeps_114_cache_and_compares_requested_names_in_the_csr(job):
     files = seed(job)
     assert job.run(CLOUDFLARE_ORIGIN_CERT_TYPE="ecdsa") == 0

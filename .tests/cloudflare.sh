@@ -168,6 +168,11 @@ echo "ℹ️ Testing which Cloudflare headers reach the application ..."
 headers=(--cert /certs/client.pem "${visitor[@]}" -H "Cf-Access-Jwt-Assertion: token")
 expect "ip=203.0.113.50 cf=203.0.113.50 jwt=token" "Cloudflare headers from a Cloudflare range reach the application" cf-client "${headers[@]}" "$aop"
 expect "ip=192.0.2.10 cf= jwt=" "Cloudflare headers from anywhere else don't" evil-client "${headers[@]}" "$aop"
+# Without a client certificate, only the whitelist lets these through.
+forged=("${visitor[@]}" -H "Cf-Access-Jwt-Assertion: token")
+expect "ip=192.0.2.10 cf= jwt=" "not even on a whitelisted URI" evil-client "${forged[@]}" "${aop}public"
+expect "ip=192.0.2.10 cf= jwt=" "nor with a whitelisted user agent" evil-client -A monitorbot "${forged[@]}" "$aop"
+expect "ip=203.0.113.50 cf=203.0.113.50 jwt=token" "a whitelisted client of a Cloudflare range keeps its own" cf-client "${forged[@]}" "${aop}public"
 
 # From here on BunkerWeb and the scheduler start again from nothing, no database and no cache, while
 # the mock account keeps the certificates issued above. The plugin no longer knows them: they stand

@@ -115,7 +115,8 @@ scheduled jobs in the BunkerWeb scheduler.
    Cloudflare ranges plus the additional-trusted list (cached for 24 h, or until
    the ranges change). With `CLOUDFLARE_STRIP_SPOOFED_HEADERS=yes`, an untrusted
    peer loses every `CF-*` header it sent, including those of Cloudflare Access
-   (`Cf-Access-Jwt-Assertion`, ...), and `True-Client-IP`. With
+   (`Cf-Access-Jwt-Assertion`, ...), and `True-Client-IP`. This already happens in the
+   `set` phase, before BunkerWeb's whitelist can end the checks. With
    `CLOUDFLARE_DENY_NON_TRUSTED_IPS=yes`, its request is denied. The stream
    `preread` phase enforces only the IP trust check (no header stripping, no mTLS).
 4. On a TLS handshake, the `ssl_certificate` hook serves the managed Origin CA
@@ -144,9 +145,11 @@ every day. Without a token, the job only logs a warning and changes nothing.
   `CLOUDFLARE_ORIGIN_CERT_TYPE` change, or when it was revoked at Cloudflare. A new
   `CLOUDFLARE_ORIGIN_CERT_VALIDITY` only applies to the next certificate.
 - **Without interruption:** the new certificate is served first, and the old one is
-  revoked seven days later. If the new one can't be issued, the old one stays in
-  service. If the new one can't be checked at Cloudflare, or was revoked there in the
-  meantime, the old one is kept until another one has been sent for a week.
+  revoked at the first successful check once seven days have passed, whether or not
+  the new one has reached every instance. If the new one can't be issued, the old one
+  stays in service. It is also kept while the new one can't be checked at Cloudflare.
+  If the new one was revoked there, or if its files are damaged, the old one is kept
+  until another one has been sent for a week.
 - **Sent again for a week:** the job sends a new certificate, the very first one
   included, to every instance again each day, which reloads NGINX. An instance that
   was unreachable still gets it in time.
@@ -264,7 +267,7 @@ Cloudflare can present a client certificate to your server, and BunkerWeb can re
 > [!NOTE]
 > All Cloudflare customers share this certificate. It proves that a request comes through Cloudflare, not that it comes from your zone.
 
-With a `CLOUDFLARE_AOP_CA_URL` of your own, stay in `log` mode until the `cf-aop-ca-download` job has succeeded: the plugin never uses the shared CA in its place.
+With a `CLOUDFLARE_AOP_CA_URL` of your own, stay in `log` mode until the `cf-aop-ca-download` job has succeeded: the plugin doesn't use the shared CA in its place, with one exception. If you set this URL while upgrading from 1.14, the CA that 1.14 had downloaded stays in use until then.
 
 # Secrets
 
@@ -308,8 +311,9 @@ If you come from 1.14:
   redirects it to HTTPS. If your zone is in `Flexible` mode, move it to
   `Full (strict)`, or go back to `log`, before you upgrade.
 - **Cloudflare Access headers are now stripped from untrusted connections**, like the
-  other `CF-*` headers. If you use Cloudflare Tunnel, requests come from
-  `cloudflared` and not from a Cloudflare address: add its address to
+  other `CF-*` headers. This also applies behind any proxy whose address BunkerWeb
+  doesn't trust, such as `cloudflared` if you use Cloudflare Tunnel, or a load balancer
+  between Cloudflare and BunkerWeb: add its address to
   `CLOUDFLARE_ADDITIONAL_TRUSTED_FROM`.
 - **Your origin certificates stay in place.** The plugin keeps those it issued, now
   renews them before they expire, and no longer revokes the others it finds in the
@@ -384,7 +388,7 @@ Server`: version 1.14 won't do it.
   logs it, only if no list of ranges can be read (neither the downloaded one nor the
   one shipped with the plugin) or if the check itself fails. Authenticated Origin
   Pulls in `enforce` mode never does. Clients in BunkerWeb's own whitelist skip both
-  checks and keep the headers they sent.
+  checks, but still lose the Cloudflare headers when their address isn't trusted.
 - **The deny decision can't be spoofed.** The trust verdict is computed against
   `realip_remote_addr` — the real TCP peer of the connection — not against any
   client-supplied header, so an attacker connecting directly to the origin can't

@@ -54,6 +54,11 @@ services:
       - aop.example.com_CLOUDFLARE_AOP_MODE=enforce
       - aop.example.com_CLOUDFLARE_DENY_NON_TRUSTED_IPS=no
       - aop.example.com_AUTO_REDIRECT_HTTP_TO_HTTPS=no
+      # BunkerWeb's whitelist ends the checks before those of the plugin. No lookup of the clients' names.
+      - aop.example.com_USE_WHITELIST=yes
+      - aop.example.com_WHITELIST_RDNS=
+      - aop.example.com_WHITELIST_URI=^/public
+      - aop.example.com_WHITELIST_USER_AGENT=monitorbot
       # --- third service: TCP, where the deny is all there is ---
       - tcp.example.com_SERVER_TYPE=stream
       - tcp.example.com_LISTEN_STREAM_PORT=1234
