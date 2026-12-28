@@ -29,7 +29,8 @@ function _M.aop_allowed(scope, state, server, verify, raw, host)
 	local cert = raw:gsub("%s", "")
 	for key, value in pairs(exclusive and service.zones or state.zones) do
 		local zone = state.zones[exclusive and value or key]
-		if zone and (exclusive or not host or ("." .. host):sub(-#zone.name - 1) == "." .. zone.name) then
+		-- With a custom CA, the zone that the scheduler found for this name: sub.example.com may be a zone of its own.
+		if zone and (exclusive or not host or (state.names or {})[host] == key) then
 			for _, known in ipairs(zone.certificates) do
 				if known == cert then
 					return true

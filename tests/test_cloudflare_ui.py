@@ -816,8 +816,8 @@ def test_a_zone_scope_being_set_up_is_dated_and_needs_no_attention(sources, zone
 @pytest.mark.parametrize(
     "zone, step, expected",
     [
-        ({"changed": ago(hours=1), "end": None, "since": None}, 2, timedelta(hours=26)),
-        ({"changed": ago(hours=1.5), "since": None}, 3, timedelta(hours=25.5)),
+        ({"changed": ago(hours=1), "end": None, "since": None}, 2, timedelta(hours=50)),
+        ({"changed": ago(hours=24.5), "since": None}, 3, timedelta(hours=26.5)),
         # Behind schedule: the date moves on rather than being past.
         ({"changed": ago(days=9), "since": None}, 3, timedelta(hours=25)),
         ({"changed": None, "since": None}, 3, None),

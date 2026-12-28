@@ -69,8 +69,8 @@ PROVIDERS = {"customcert": "USE_CUSTOM_SSL", "letsencrypt": "AUTO_LETS_ENCRYPT",
 OVERDUE = timedelta(days=14)
 # cf-manage-aop-certs leaves that long to the TLS sessions opened with the shared certificate.
 EXCLUSIVE_AFTER = timedelta(hours=25)
-# Before that, its hourly passes upload the certificate and turn it on, then see it active.
-ACTIVE_AFTER = timedelta(hours=2)
+# Before that, it gives the instances a day to receive the certificate, uploads it, then sees it active on its next hourly pass.
+ACTIVE_AFTER = timedelta(hours=26)
 PERIODS = {"minute": timedelta(minutes=1), "hour": timedelta(hours=1), "day": timedelta(days=1), "week": timedelta(weeks=1)}
 # Addresses of each check, so that a flood of one does not hide the other. The instances may keep tens of thousands of them, which take a
 # browser half a minute to display.

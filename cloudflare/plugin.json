@@ -209,6 +209,15 @@
       "regex": "^[a-z0-9_]{1,50}$",
       "type": "text"
     },
+    "CLOUDFLARE_BAN_LIST_ADOPT": {
+      "context": "global",
+      "default": "",
+      "help": "IDs of the Cloudflare IP Lists that the plugin did not create but may take over, separated by spaces. It removes every address that is not a current ban from them. Only needed once for each list.",
+      "id": "cloudflare-ban-list-adopt",
+      "label": "Existing ban lists to take over",
+      "regex": "^(?: *[0-9a-f]{32})* *$",
+      "type": "text"
+    },
     "CLOUDFLARE_EDGE_BAN_API_TOKEN": {
       "context": "multisite",
       "default": "",

@@ -22,8 +22,8 @@ from cloudflare_helpers import ban_record, canonical_ip, error_message, get_env_
 
 LOGGER = setup_logger("CLOUDFLARE.EDGE-BAN-SYNC", getenv("LOG_LEVEL", "INFO"))
 DEFAULT_LIST = "bunkerweb_bans"
-# Shown at Cloudflare, and what tells a list of the plugin from one of the user, whose addresses it would remove.
-MARKER = "BunkerWeb"
+# The lists that the plugin created or was told to adopt, by account.
+OWNED = "ban_lists.json"
 # Cloudflare's default per-account IP List capacity. We never push more than this.
 MAX_ITEMS = 10000
 CONSEQUENCE = (
@@ -92,6 +92,14 @@ def completed(lists, account_id, operation_id):
     return False
 
 
+def remember(account_id, list_id):
+    """Record a list as the plugin's own, before anything is removed from it."""
+    owned.setdefault(account_id, []).append(list_id)
+    ok, message = JOB.cache_file(OWNED, dumps(owned).encode())
+    if not ok:
+        raise RuntimeError(f"Could not save {OWNED}: {message}")
+
+
 def sync_account(account_id, tokens):
     """Bring the list of an account in line with the bans, and tell whether Cloudflare is done with it."""
     if not tokens:
@@ -117,20 +125,23 @@ def sync_account(account_id, tokens):
     current = next((entry for entry in existing if entry.name == list_name and entry.kind == "ip"), None)
     if not current or current.id != verified.get(account_id, {}).get("id"):
         verified.pop(account_id, None)
-    # Earlier versions left no description, but they only knew the account of the settings and their default name.
-    legacy = list_name == DEFAULT_LIST and account_id == getenv("CLOUDFLARE_ACCOUNT_ID", "")
-    if current and not legacy and MARKER not in (getattr(current, "description", None) or ""):
-        verified.pop(account_id, None)
-        raise ValueError(
-            f"the list {list_name} was not created by this plugin, which would remove its addresses. "
-            f"Choose another CLOUDFLARE_BAN_LIST_NAME or, if it only holds bans, write {MARKER} in its description at Cloudflare"
-        )
+    # Neither the name nor the description proves anything: the sync removes every address that is not a ban.
+    if current and current.id not in owned.get(account_id, []):
+        if current.id not in getenv("CLOUDFLARE_BAN_LIST_ADOPT", "").split():
+            verified.pop(account_id, None)
+            raise ValueError(
+                f"this plugin did not create the list {list_name}, and would remove its addresses. If it only holds bans, "
+                f"add its ID to CLOUDFLARE_BAN_LIST_ADOPT: {current.id}. Otherwise, choose another CLOUDFLARE_BAN_LIST_NAME"
+            )
+        LOGGER.info(f"Adopting the Cloudflare IP List '{list_name}' ({current.id}) of account {account_id}")
+        remember(account_id, current.id)
     if current:
         list_id = current.id
     else:
         LOGGER.info(f"Creating Cloudflare IP List '{list_name}' in account {account_id}...")
-        description = f"Addresses banned by {MARKER}. Managed by its Cloudflare plugin, which removes any other."
+        description = "Addresses banned by BunkerWeb. Managed by its Cloudflare plugin, which removes any other."
         list_id = request(lambda api: api.create(account_id=account_id, kind="ip", name=list_name, description=description)).id
+        remember(account_id, list_id)
 
     missing = banned.copy()
     obsolete = []
@@ -224,6 +235,8 @@ try:
         sys_exit(0)
     verified = {account: entry for account, entry in cache.get("accounts", {}).items() if entry["list"] == list_name}
     cache["accounts"] = verified
+    # Kept when the sync is turned off, unlike the rest: these lists stay at Cloudflare.
+    owned = loads(JOB.get_cache(OWNED) or b"{}")
 except Exception as error:
     LOGGER.error(f"Failed to load the Cloudflare edge ban cache: {error_message(error, '')}")
     sys_exit(2)

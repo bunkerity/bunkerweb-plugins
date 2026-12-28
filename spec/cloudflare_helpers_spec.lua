@@ -64,8 +64,18 @@ describe("cloudflare helpers", function()
 				end)
 			end
 			it("with a custom CA, only knows the certificate of the zone of the host in " .. scope, function()
+				local known = {
+					zones = state.zones,
+					services = state.services,
+					names = {
+						["example.com"] = "a",
+						["www.example.com"] = "a",
+						["sub.example.com"] = "unmanaged",
+						["shop.example.com"] = "b",
+					},
+				}
 				local function allowed(name, cert, host)
-					return helpers.aop_allowed(scope, state, name, failed, cert, host)
+					return helpers.aop_allowed(scope, known, name, failed, cert, host)
 				end
 				for _, name in ipairs({ "waiting", "missing", "unknown" }) do
 					assert.is_true(allowed(name, "old", "example.com"))
@@ -73,6 +83,12 @@ describe("cloudflare helpers", function()
 					assert.is_false(allowed(name, "other", "www.example.com"))
 					assert.is_false(allowed(name, "old", "badexample.com"))
 					assert.is_false(allowed(name, "old", "com"))
+					-- A zone of its own, then one imposed by CLOUDFLARE_ZONE_ID.
+					assert.is_false(allowed(name, "old", "sub.example.com"))
+					assert.is_false(allowed(name, "old", "shop.example.com"))
+					assert.is_true(allowed(name, "second", "shop.example.com"))
+					assert.is_false(allowed(name, "old", "unknown.example.com"))
+					assert.is_false(helpers.aop_allowed(scope, state, name, failed, "old", "www.example.com"))
 					assert.is_true(helpers.aop_allowed(scope, state, name, "SUCCESS", "custom", "www.example.com"))
 				end
 			end)

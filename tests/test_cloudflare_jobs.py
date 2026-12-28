@@ -526,8 +526,14 @@ def test_never_revokes_the_live_id_even_if_also_in_retired(job):
     job.certs.delete.assert_not_called()
 
 
+def owned_lists(job):
+    return json.loads(job.cache.get_cache("ban_lists.json") or b"{}")
+
+
 @pytest.fixture
 def edge(job, monkeypatch):
+    """An account with a list that the plugin created."""
+    (job.cache.job_path / "ban_lists.json").write_text(json.dumps({"account": ["list"]}))
     lists = job.client.rules.lists
     lists.list.return_value = [SimpleNamespace(kind="ip", name="bunkerweb_bans", id="list")]
     lists.items.delete.return_value = SimpleNamespace(operation_id="remove")
@@ -623,7 +629,7 @@ def test_only_a_ban_that_changes_is_stored_again(edge, job, monkeypatch):
 
 def test_an_already_synced_list_is_stored_once_and_is_unknown_during_pending_operations(edge, job):
     settings = {"CLOUDFLARE_BAN_LIST_NAME": "my_bans"}
-    edge.lists.list.return_value[0] = SimpleNamespace(kind="ip", name="my_bans", id="list", description="Bans of BunkerWeb")
+    edge.lists.list.return_value[0] = SimpleNamespace(kind="ip", name="my_bans", id="list")
     for _ in range(2):
         assert edge.run([], **settings) == 0
     assert job.events == [("write", "edge_bans.json")]
@@ -869,21 +875,18 @@ def test_a_failed_restore_cannot_replace_the_last_sync(accounts, job):
     assert job.cache.get_cache("edge_bans.json") == before
 
 
-@pytest.mark.parametrize("reason", ("foreign", "gone", "missing items", "replaced"))
+@pytest.mark.parametrize("reason", ("gone", "missing items", "replaced"))
 def test_a_list_no_longer_ours_loses_its_verification_even_when_sync_fails(edge, job, reason):
     entry = SimpleNamespace(kind="ip", name="mine", id="list", description="BunkerWeb")
     edge.lists.list.return_value = [entry]
     assert edge.run([b"bans_ip_1.1.1.1"], CLOUDFLARE_BAN_LIST_NAME="mine") == 0
-    if reason == "foreign":
-        entry.description = "Offices"
-    elif reason == "gone":
+    if reason == "gone":
         edge.lists.list.return_value = []
         edge.lists.create.side_effect = APIError(403, "read only")
     elif reason == "missing items":
         edge.items.list.side_effect = APIError(404, "list disappeared")
     else:
         entry.id = "replacement"
-        edge.items.list.side_effect = APIError(403, "no access")
     assert edge.run([b"bans_ip_8.8.8.8"], CLOUDFLARE_BAN_LIST_NAME="mine") == 2
     assert stored_bans(job) == ("mine", ["1.1.1.1"])
     assert json.loads(job.cache.get_cache("edge_bans.json"))["accounts"] == {}
@@ -921,12 +924,49 @@ def test_a_list_is_no_longer_proven_while_it_holds_released_addresses(edge, job)
     assert json.loads(job.cache.get_cache("edge_bans.json"))["accounts"] == {}
 
 
-@pytest.mark.parametrize("account, code", (("one", 0), ("two", 2)))
-def test_a_default_list_without_our_mark_is_only_ours_in_the_account_of_the_settings(accounts, account, code):
-    """Version 1.14 left no mark, but it knew no other account."""
+@pytest.mark.parametrize("account", ("one", "two"))
+@pytest.mark.parametrize("description", (None, "Offices", "Addresses banned by BunkerWeb. Managed by its Cloudflare plugin, which removes any other."))
+def test_a_list_that_the_plugin_did_not_create_waits_to_be_adopted(accounts, job, caplog, description, account):
+    """Neither its name, its description nor its account proves anything. That includes the list of version 1.14, which kept no trace of it."""
+    accounts.lists["one"]["bunkerweb_bans"] = SimpleNamespace(id="bunkerweb_bans", kind="ip", name="bunkerweb_bans", description=description, ips=["8.8.8.8"])
+    settings = {"CLOUDFLARE_ACCOUNT_ID": account, "SERVER_NAME": "a.example.com a.example.org"}
+    for adopted in ({}, {"CLOUDFLARE_BAN_LIST_ADOPT": "another"}):
+        assert accounts.run("1.1.1.1", **settings, **adopted) == 2
+        assert accounts.held() == {"one": {"bunkerweb_bans": ["8.8.8.8"]}, "two": SYNCED}
+        assert "one" not in json.loads(job.cache.get_cache("edge_bans.json"))["accounts"]
+        assert "CLOUDFLARE_BAN_LIST_ADOPT: bunkerweb_bans" in caplog.text
+    assert accounts.run("1.1.1.1", **settings, CLOUDFLARE_BAN_LIST_ADOPT="another bunkerweb_bans") == 0
+    assert accounts.held() == {"one": SYNCED, "two": SYNCED}
+    # Once is enough.
+    assert accounts.run("8.8.4.4", **settings) == 0
+    assert accounts.held()["one"] == {"bunkerweb_bans": ["8.8.4.4"]}
+
+
+def test_a_list_adopted_in_one_account_is_not_in_another(accounts, job):
+    for account in ("one", "two"):
+        accounts.lists[account]["bunkerweb_bans"] = SimpleNamespace(id="bunkerweb_bans", kind="ip", name="bunkerweb_bans", description=None, ips=["8.8.8.8"])
+    assert accounts.run("1.1.1.1", CLOUDFLARE_BAN_LIST_ADOPT="bunkerweb_bans") == 0
+    assert owned_lists(job) == {"one": ["bunkerweb_bans"]}
+    assert accounts.run("1.1.1.1", SERVER_NAME="a.example.org") == 2
+    assert accounts.held()["two"] == {"bunkerweb_bans": ["8.8.8.8"]}
+
+
+def test_nothing_is_removed_from_an_adopted_list_that_could_not_be_recorded(accounts, job):
     accounts.lists["one"]["bunkerweb_bans"] = SimpleNamespace(id="bunkerweb_bans", kind="ip", name="bunkerweb_bans", description=None, ips=["8.8.8.8"])
-    assert accounts.run("1.1.1.1", CLOUDFLARE_ACCOUNT_ID=account) == code
-    assert accounts.held()["one"] == {"bunkerweb_bans": ["8.8.8.8"] if code else ["1.1.1.1"]}
+    save = job.cache.cache_file
+    job.cache.cache_file = lambda name, *args, **kwargs: (False, "database is read-only") if name == "ban_lists.json" else save(name, *args, **kwargs)
+    assert accounts.run("1.1.1.1", CLOUDFLARE_BAN_LIST_ADOPT="bunkerweb_bans") == 2
+    assert accounts.held() == {"one": {"bunkerweb_bans": ["8.8.8.8"]}}
+
+
+def test_the_plugin_still_knows_its_lists_after_the_sync_was_off(accounts, job, monkeypatch):
+    assert accounts.run("1.1.1.1") == 0
+    isfile, cached = os.path.isfile, job.cache.job_path / "edge_bans.json"
+    monkeypatch.setattr("os.path.isfile", lambda path: isfile(cached if str(path).endswith(cached.name) else path))
+    assert accounts.run(USE_CLOUDFLARE_EDGE_BAN_SYNC="no") == 0
+    assert not cached.exists()
+    assert accounts.run("8.8.8.8") == 0
+    assert accounts.held() == {"one": {"bunkerweb_bans": ["8.8.8.8"]}}
 
 
 @pytest.mark.parametrize("code", (401, 403))
@@ -970,7 +1010,7 @@ def test_a_list_of_the_user_is_never_touched(accounts, caplog, description):
     accounts.lists["one"]["allowed_office"] = SimpleNamespace(id="allowed_office", kind="ip", name="allowed_office", description=description, ips=["8.8.8.8"])
     assert accounts.run("1.1.1.1", CLOUDFLARE_BAN_LIST_NAME="allowed_office") == 2
     assert accounts.held() == {"one": {"allowed_office": ["8.8.8.8"]}}
-    assert "was not created by this plugin" in caplog.text
+    assert "this plugin did not create the list allowed_office" in caplog.text
 
 
 def test_a_list_that_the_plugin_created_under_another_name_is_kept_in_sync(accounts):

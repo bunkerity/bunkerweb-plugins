@@ -267,11 +267,11 @@ replay() {
 	docker compose exec -T bw-scheduler sh -c 'python3 - "$@" >/proc/1/fd/1 2>&1' replay "$@" <replay.py || fail "the pass failed ($*)"
 }
 
-# The zones whose certificate was uploaded, then the private keys that the scheduler still holds:
+# The zones whose certificate was uploaded, in alphabetical order, then the private keys that the scheduler still holds:
 # expect_uploads <what it proves> <zones> <keys>
 expect_uploads() {
 	local zones keys
-	zones="$(docker compose logs --no-log-prefix cf-api-mock 2>/dev/null | sed -n 's#^MOCK POST /zones/\(.*\)/origin_tls_client_auth 200$#\1#p' | xargs)"
+	zones="$(docker compose logs --no-log-prefix cf-api-mock 2>/dev/null | sed -n 's#^MOCK POST /zones/\(.*\)/origin_tls_client_auth 200$#\1#p' | sort | xargs)"
 	keys="$(docker compose exec -T bw-scheduler find /var/tmp/bunkerweb/cloudflare -type f | sort | xargs)"
 	[ "$zones" = "$2" ] && [ "$keys" = "$3" ] || fail "$1: got '$zones' with '$keys' left"
 	echo "✅ $1"
@@ -351,12 +351,12 @@ expect_status "the status page no longer lists it" bans "bunkerweb_bans"
 
 echo "ℹ️ Hourly passes: from the shared certificate to the one of the zone ..."
 replay hours
-expect_uploads "the next pass uploads the first certificate of a zone, without its key left behind" "zone-com" "$org_key"
+expect_uploads "nor does the next one: an instance that missed the delivery has a day to get it" "" "$com_key $org_key"
 replay hours --later 24
-expect_uploads "a renewed certificate is uploaded a day after its delivery" "zone-com zone-org" ""
+expect_uploads "a day later, the first certificate of a zone and a renewed one are uploaded, without a key left behind" "zone-com zone-org" ""
 replay hours --later 1
 wait_for "example.org still accepts the shared certificate" presents client 403 "$org"
-expect "$accepted" "example.com, active for an hour, still accepts the shared certificate" cf-client --cert /certs/client.pem "$aop"
+expect "$accepted" "example.com, which has just become active, still accepts the shared certificate" cf-client --cert /certs/client.pem "$aop"
 replay hours --later 25 --offline
 expect "$accepted" "an instance that the scheduler could not reach goes on as before" cf-client --cert /certs/client.pem "$aop"
 replay hours

@@ -27,6 +27,7 @@ from cache_restore import checked_cache_path, write_atomic  # type: ignore
 from jobs import Job  # type: ignore
 
 from cloudflare_client import CloudflareAPI, InvalidName, match_zones, server_names, service_token, services, setting  # type: ignore
+from cloudflare_helpers import CF_AOP_CA_DEFAULT_URL  # type: ignore
 
 LOGGER = setup_logger("CLOUDFLARE.MANAGE-AOP-CERTS", getenv("LOG_LEVEL", "INFO"))
 STATE = "aop_zones.json"
@@ -120,14 +121,16 @@ def manage_zone(client, zone_id, name, previous, accepted):
     delivered = set(previous.get("certificates", ())) if accepted else set()
     path = checked_cache_path(KEY_DIR, f"aop-{zone_id}.pem")
     uploaded = False
+    # Before Cloudflare presents something new: a day, for the instances that were offline when it was delivered, then less as
+    # the expiry of what it presents comes closer. A scheduler recreated every day loses the pair, and starts over each time.
+    grace = min(timedelta(days=1), (end - NOW) / 30) if presented else timedelta(days=1)
+    waited = NOW - datetime.fromisoformat(previous.get("changed", NOW.isoformat())) >= grace
     if renew:
         cert, key = staged_pair(path, name)
         staged = pin(cert)
         if staged in certificates:
             path.unlink()
-        # A day at first, for the instances that were offline, then less as the expiry comes closer: a scheduler
-        # recreated every day loses the pair, and starts over each time.
-        elif staged in delivered and certificates <= delivered and NOW - datetime.fromisoformat(previous.get("changed", NOW.isoformat())) >= (end - NOW) / 30:
+        elif staged in delivered and certificates <= delivered and waited:
             # A lost response must be reconciled by listing certificates before retrying this POST.
             uploads = client.with_options(max_retries=0).origin_tls_client_auth.zone_certificates
             created = uploads.create(zone_id=zone_id, certificate=cert.public_bytes(PEM).decode(), private_key=private_pem(key).decode())
@@ -145,7 +148,8 @@ def manage_zone(client, zone_id, name, previous, accepted):
         LOGGER.info(f"Cloudflare already has an AOP certificate for {name}, removed the staged key")
     # In the same run as the upload: with a zone certificate and this setting off, Cloudflare presents nothing at all, not
     # even the shared certificate that the Global setting asks for. The instances already accept both.
-    if not enabled and (uploaded or (end > NOW and not timed_out and certificates <= delivered)):
+    # Turned off by hand, it comes back at once: the instances were already accepting this certificate.
+    if not enabled and (uploaded or (end > NOW and not timed_out and certificates <= delivered and (waited or "since" in previous))):
         if not api.settings.update(zone_id=zone_id, enabled=True).enabled:
             raise ValueError("AOP was not enabled")
         LOGGER.info(f"Enabled zone AOP for {name}")
@@ -175,6 +179,35 @@ def report_error(name, error):
     LOGGER.error(f"Failed to manage zone AOP for {name}: {reason}")
 
 
+def checks_certificates(service):
+    return (
+        setting(service, "USE_CLOUDFLARE", "no") == "yes"
+        and setting(service, "SERVER_TYPE", "http") != "stream"
+        and setting(service, "CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "no") == "yes"
+        and setting(service, "USE_MTLS", "no") != "yes"
+    )
+
+
+def zone_of_names(known):
+    """The zone of each server name. With a custom CA, a service only accepts the certificate of the zone of the name asked for:
+    going by the name alone, that of example.com would also open sub.example.com, which may be a zone of somebody else."""
+    found = {}
+    for service in filter(checks_certificates, services()):
+        names = []
+        try:
+            names = server_names(service)
+            if not (token := service_token(service)):
+                raise InvalidName("no API token to find its zones")
+            found |= {name: zone_id for zone_id, matched in match_zones(service, names, API.zones(token)).items() for name in matched}
+        except cloudflare.APIConnectionError as error:
+            report_error(service, error)
+            return known | found
+        except Exception as error:
+            report_error(service, error)
+            found |= {name: known[name] for name in names if name in known}
+    return found
+
+
 def reconcile(previous):
     zones, matched = {}, {}
     failed, managed, limited = {}, {}, set()
@@ -183,13 +216,7 @@ def reconcile(previous):
     status = 0
     unreachable = False
     for service in services():
-        if (
-            setting(service, "USE_CLOUDFLARE", "no") != "yes"
-            or setting(service, "SERVER_TYPE", "http") == "stream"
-            or setting(service, "CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "no") != "yes"
-            or setting(service, "CLOUDFLARE_AOP_SCOPE", "global") != "zone"
-            or setting(service, "USE_MTLS", "no") == "yes"
-        ):
+        if not checks_certificates(service) or setting(service, "CLOUDFLARE_AOP_SCOPE", "global") != "zone":
             continue
         policy = previous["services"].get(service, {})
         managed[service] = None
@@ -309,6 +336,10 @@ try:
     cached = JOB.get_cache(STATE)
     previous = loads(cached) if cached is not None else {"zones": {}, "services": {}}
     state, status = reconcile(previous)
+    if state["zones"] and getenv("CLOUDFLARE_AOP_CA_URL", CF_AOP_CA_DEFAULT_URL) != CF_AOP_CA_DEFAULT_URL:
+        state = state | {"names": zone_of_names(previous.get("names", {}))}
+    else:
+        state.pop("names", None)
     # A scheduler publication reaches only the instances online at that instant.
     deliver = False
     for zone_id, zone in state["zones"].items():

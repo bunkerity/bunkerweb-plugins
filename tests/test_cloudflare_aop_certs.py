@@ -87,8 +87,9 @@ def job(job, tmp_path, monkeypatch):
 
     def establish(**settings):
         """Generate, upload and enable, then let the shared certificate go."""
-        for _ in range(2):
-            job.run(**settings)
+        job.run(**settings)
+        job.now += timedelta(days=1)
+        job.run(**settings)
         job.remote["zone"][0].status = "active"
         job.run(**settings)
         job.now += timedelta(hours=25)
@@ -119,6 +120,12 @@ def test_stages_delivers_uploads_then_waits_for_active_and_tls_sessions(job, cap
     job.certs.create.assert_not_called()
     job.settings.update.assert_not_called()
 
+    # As for a renewal, a day for the instances that missed the first delivery: each pass sends it again.
+    job.now += timedelta(days=1) - timedelta(seconds=1)
+    assert job.run() == 1
+    job.certs.create.assert_not_called()
+    job.settings.update.assert_not_called()
+    job.now += timedelta(seconds=1)
     job.events.clear()
     assert job.run() == 1
     assert not job.pem.exists()
@@ -135,7 +142,7 @@ def test_stages_delivers_uploads_then_waits_for_active_and_tls_sessions(job, cap
     assert job.run() == 1
     assert job.state()["zones"]["zone"]["since"] == job.now.isoformat()
     job.now += timedelta(hours=25) - timedelta(seconds=1)
-    assert job.run() == 1
+    assert job.run() == 0
     assert not job.state()["services"][SERVICE]["only"]
     job.now += timedelta(seconds=1)
     assert job.run() == 1
@@ -158,14 +165,14 @@ def test_stages_delivers_uploads_then_waits_for_active_and_tls_sessions(job, cap
 def test_redelivers_for_two_days_after_each_change_without_rewriting_the_cache(job):
     assert job.run() == 1
     job.events.clear()
-    job.now += timedelta(hours=1)
+    job.now += timedelta(hours=24)
     assert job.run() == 1
     job.certs.create.assert_called_once()
     # Its end is known from now on.
     assert job.events
     assert job.run() == 1
     job.events.clear()
-    job.now += timedelta(hours=46)
+    job.now += timedelta(hours=23)
     assert job.run() == 1
     job.now += timedelta(hours=1)
     assert job.run() == 0
@@ -199,12 +206,13 @@ def test_redelivers_for_two_days_after_each_change_without_rewriting_the_cache(j
 
 def test_renews_only_inside_thirty_days_and_keeps_both_certificates(job):
     assert job.run() == 1
+    job.now += timedelta(days=1)
     assert job.run() == 1
     assert job.run() == 1
     old = job.remote["zone"][0]
     old.status = "active"
     assert job.run() == 1
-    job.now += timedelta(days=700)
+    job.now += timedelta(days=699)
     assert job.run() == 1
     assert job.state()["services"][SERVICE]["only"]
     assert not job.pem.exists()
@@ -241,7 +249,11 @@ def test_waits_until_every_customer_certificate_is_delivered(job, caplog):
     assert job.run() == 1
     assert set(job.state()["zones"]["zone"]["certificates"]) == {pin(first.certificate), pin(second.certificate)}
     assert any(r.levelname == "WARNING" and "example.com" in r.message and "expir" in r.message for r in caplog.records)
+    # A thirtieth of what is left to the one that Cloudflare presents, when that is less than a day.
+    job.now += timedelta(hours=22)
+    assert job.run() == 1
     job.settings.update.assert_not_called()
+    job.now += timedelta(hours=1)
     assert job.run() == 1
     job.settings.update.assert_called_once_with(zone_id="zone", enabled=True)
     assert not job.pem.exists()
@@ -257,6 +269,7 @@ def test_ignores_expired_and_removed_certificates(job, caplog):
     assert job.pem.exists()
     assert not set(job.state()["zones"]["zone"]["certificates"]).intersection(pin(c.certificate) for c in stale)
     assert "presents an expired" not in caplog.text
+    job.now += timedelta(days=1)
     assert job.run() == 1
     job.certs.create.assert_called_once()
     job.certs.delete.assert_not_called()
@@ -274,10 +287,12 @@ def test_a_customer_certificate_appearing_before_upload_takes_precedence(job):
 
 
 def test_timeout_is_reported_without_reissuing(job, caplog):
-    for _ in range(3):
+    assert job.run() == 1
+    job.now += timedelta(days=1)
+    for _ in range(2):
         assert job.run() == 1
     job.remote["zone"][0].status = "deployment_timed_out"
-    job.now += timedelta(days=710)
+    job.now += timedelta(days=709)
     assert job.run() == 3
     assert "end" not in job.state()["zones"]["zone"]
     assert job.run() == 2
@@ -327,6 +342,7 @@ def test_a_failed_renewal_is_replaced_once_before_the_active_certificate_expires
 def test_an_older_certificate_that_timed_out_stops_nothing(job, caplog):
     job.remote["zone"] = [customer_cert(status="deployment_timed_out"), customer_cert(days=20)]
     assert job.run() == 1
+    job.now += timedelta(days=1)
     assert job.run() == 1
     assert job.enabled == {"zone"}
 
@@ -344,6 +360,7 @@ def test_lost_private_key_starts_over_before_upload(job):
     assert job.run() == 1
     assert job.state() != first
     job.certs.create.assert_not_called()
+    job.now += timedelta(days=1)
     assert job.run() == 1
     assert job.state()["zones"]["zone"]["certificates"] == [pin(job.remote["zone"][0].certificate)]
 
@@ -356,6 +373,7 @@ def test_lost_upload_response_is_reconciled_without_logging_it_or_uploading_twic
         raise APIError(500, f"dummy-token {upload(**kwargs)} {kwargs['private_key']}")
 
     job.certs.create.side_effect = lose_response
+    job.now += timedelta(days=1)
     assert job.run() == 3
     job.client.with_options.assert_called_once_with(max_retries=0)
     assert job.pem.is_file()
@@ -386,6 +404,7 @@ def test_failing_zone_keeps_its_state_while_another_changes(job):
     assert state["zones"]["other"]["certificates"]
     job.settings.get.side_effect = lambda *, zone_id: SimpleNamespace(enabled=zone_id in job.enabled)
     job.certs.create.assert_not_called()
+    job.now += timedelta(days=1)
     assert job.run(**settings) == 1
     assert job.enabled == {"zone", "other"}
 
@@ -404,7 +423,7 @@ def test_an_unreadable_third_zone_does_not_exclude_a_new_certificate(job):
     assert job.run(SERVER_NAME=names) == 3
     assert job.enabled == {"zone"} and not job.remote["other"]
     delivered = job.cache.get_cache(STATE)
-    job.now += timedelta(hours=1)
+    job.now += timedelta(days=1)
     assert job.run(SERVER_NAME=names) == 3
     assert job.enabled == {"zone", "other"}
     assert len(job.remote["other"]) == 1
@@ -442,6 +461,7 @@ def test_every_service_must_already_accept_the_zone_before_upload_or_activation(
     job.certs.create.assert_not_called()
     job.settings.update.assert_not_called()
     assert not job.state()["services"][SERVICE]["only"]
+    job.now += timedelta(days=1)
     assert job.run(**settings) == 1
     assert job.certs.create.call_count == int(not existing)
     job.settings.update.assert_called_once_with(zone_id="other", enabled=True)
@@ -454,6 +474,7 @@ def test_an_exclusive_delegated_zone_does_not_hold_up_its_parent(job):
     settings = {"MULTISITE": "yes", "SERVER_NAME": f"example.com {SERVICE}"}
     for _ in range(2):
         assert job.run(**settings) == 1
+        job.now += timedelta(days=1)
     assert job.enabled == {"zone", "other"}
     assert job.state()["services"][SERVICE] == {"zones": ["zone"], "only": True}
 
@@ -472,6 +493,7 @@ def test_a_service_that_loses_its_delegated_zone_must_accept_the_parent_first(jo
     assert job.run(**settings) == 1
     assert not job.remote["other"]
     assert job.state()["services"][SERVICE] == {"zones": ["other"], "only": False}
+    job.now += timedelta(days=1)
     assert job.run(**settings) == 1
     assert job.enabled == {"zone", "other"}
 
@@ -487,6 +509,7 @@ def test_an_alias_added_to_a_service_without_a_working_token_still_needs_deliver
     job.factory.side_effect = lambda *, api_token, **_: limited if api_token == "unreadable" else job.client
     assert job.run(**settings) == 3
     assert not job.remote["other"] and not job.state()["services"][SERVICE]["only"]
+    job.now += timedelta(days=1)
     assert job.run(**settings) == 3
     assert job.enabled == {"zone", "other"}
 
@@ -769,3 +792,65 @@ def test_the_sdk_cannot_log_the_private_key():
     """In debug, its loggers print each request, unless BunkerWeb's logger module came first."""
     source = (JOBS / "cf-manage-aop-certs.py").read_text()
     assert source.index("\nfrom logger import") < source.index("\nimport cloudflare")
+
+
+def test_a_certificate_uploaded_by_hand_is_turned_on_a_day_after_its_delivery(job):
+    job.remote["zone"].append(customer_cert())
+    assert job.run() == 1
+    job.now += timedelta(hours=23)
+    assert job.run() == 1
+    job.settings.update.assert_not_called()
+    job.now += timedelta(hours=1)
+    assert job.run() == 1
+    job.settings.update.assert_called_once_with(zone_id="zone", enabled=True)
+
+
+def test_zone_aop_turned_off_by_hand_comes_back_at_once(job):
+    """Even if the state has just changed: the instances were already accepting this certificate."""
+    job.establish()
+    job.enabled.clear()
+    assert job.run() == 1
+    assert job.enabled == {"zone"}
+
+
+CUSTOM_CA = {"CLOUDFLARE_AOP_CA_URL": "https://ca.example.com/ca.pem"}
+
+
+def test_with_a_custom_ca_each_name_goes_with_the_zone_found_for_it(job):
+    zones = job.client.zones.list.return_value
+    zones.extend([SimpleNamespace(id="other", name="sub.example.com"), SimpleNamespace(id="third", name="shop.dev")])
+    # Only one of these services has the zone scope, and Cloudflare presents its certificate to the others too.
+    names = {SERVICE: "zone", "sub.example.com": "other", "www.sub.example.com": "other", "www.example.com": "zone", "blog.example.com": "zone"}
+    settings = {
+        "MULTISITE": "yes",
+        "SERVER_NAME": " ".join([*names, "tcp.example.com"]),
+        "CLOUDFLARE_AOP_SCOPE": "global",
+        f"{SERVICE}_CLOUDFLARE_AOP_SCOPE": "zone",
+    }
+    settings |= {"tcp.example.com_SERVER_TYPE": "stream", "blog.example.com_CLOUDFLARE_ZONE_ID": "zone"}
+    assert job.run(**settings, **CUSTOM_CA) == 1
+    assert job.state()["names"] == names
+    # CLOUDFLARE_ZONE_ID chooses between two zones that both cover the name.
+    assert job.run(**settings, **CUSTOM_CA, **{"www.sub.example.com_CLOUDFLARE_ZONE_ID": "zone"}) == 1
+    assert job.state()["names"] == names | {"www.sub.example.com": "zone"}
+    # Any customer of Cloudflare passes the check of the shared CA: the names would add nothing.
+    assert job.run(**settings) == 1
+    assert "names" not in job.state()
+
+
+@pytest.mark.parametrize("error, code", ((APIError(403, "denied"), 1), (APIConnectionError(), 1)))
+def test_the_zone_of_a_name_is_kept_when_it_cannot_be_read_again(job, error, code):
+    settings = {"MULTISITE": "yes", "SERVER_NAME": f"{SERVICE} www.example.com", "CLOUDFLARE_AOP_SCOPE": "global", f"{SERVICE}_CLOUDFLARE_AOP_SCOPE": "zone"}
+    settings |= CUSTOM_CA | {"www.example.com_CLOUDFLARE_API_TOKEN": "limited"}
+    limited = Mock()
+    limited.zones.list.return_value = job.client.zones.list.return_value
+    job.factory.side_effect = lambda *, api_token, **_: limited if api_token == "limited" else job.client
+    assert job.run(**settings) == 1
+    before = job.state()["names"]
+    assert before == {SERVICE: "zone", "www.example.com": "zone"}
+    limited.zones.list.side_effect = error
+    assert job.run(**settings) == code
+    assert job.state()["names"] == before
+    # Never found: nothing says that the certificate of a parent zone is meant for it.
+    assert job.run(**settings | {"SERVER_NAME": f"{SERVICE} new.example.com", "new.example.com_CLOUDFLARE_API_TOKEN": "limited"}) == code
+    assert "new.example.com" not in job.state()["names"]

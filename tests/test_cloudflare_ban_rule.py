@@ -198,8 +198,7 @@ def test_sync_and_rule_on_the_first_pass_after_activation(job, waf):
     job.redis.return_value.scan_iter.return_value = []
     job.redis.return_value.pipeline.return_value.execute.return_value = []
     lists = job.client.rules.lists
-    offices = SimpleNamespace(id="list", kind="ip", name="offices", description="Office networks")
-    lists.list.return_value = [offices]
+    lists.list.return_value = [SimpleNamespace(id="list", kind="ip", name="offices")]
     lists.items.list.return_value = []
     settings = {
         "SERVER_NAME": A,
@@ -215,7 +214,7 @@ def test_sync_and_rule_on_the_first_pass_after_activation(job, waf):
         assert waf.run(**settings) == expected
         if expected:
             assert not waf.rules
-            offices.description = "BunkerWeb"
+            settings["CLOUDFLARE_BAN_LIST_ADOPT"] = "list"
     assert waf.rules["zone"][0].expression == expression(A, ban_list="offices")
 
 
