@@ -1,0 +1,29 @@
+authentik/authentik_helpers.lua
+  s_f8d8a39e33930c::t_74441d6d4ca853 171-173,176-179
+spec/authentik_helpers_spec.lua
+  s_caef5ab200c2bb::t_680e1a7cb9ef8d 192-194,207,314
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b4a4368c7bcc6ab6be87928b670f56c109b5416b",
+  "prompts": {},
+  "sessions": {
+    "s_caef5ab200c2bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ba65544d-c430-4197-a41a-324871ddca44",
+        "model": "unknown"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    },
+    "s_f8d8a39e33930c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7d6023e1-f3a9-48a5-a66c-472bdc9c9bd3",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
