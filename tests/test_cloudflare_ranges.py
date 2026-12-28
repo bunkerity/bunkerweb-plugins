@@ -6,6 +6,7 @@ and stand-ins for the three modules BunkerWeb provides.
 """
 
 import sys
+from fnmatch import fnmatch
 from hashlib import sha256, sha512
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -16,6 +17,7 @@ from threading import Thread
 from types import SimpleNamespace
 
 import pytest
+from jinja2 import Template
 
 PLUGIN = Path(__file__).resolve().parent.parent / "cloudflare"
 sys.path.insert(0, str(PLUGIN / "jobs"))
@@ -101,6 +103,8 @@ def test_an_instance_without_the_plugin_refuses_the_configuration(context):
 class FakeJob:
     """What the job uses of BunkerWeb's utils/jobs.py, with the cache in memory."""
 
+    restore_ok = True
+
     def __init__(self):
         self.files = {}
         self.fresh = False
@@ -120,17 +124,20 @@ class FakeJob:
         if self.refuses:
             return False, "The database is read-only"
         self.files[name] = content
+        (self.job_path / name).write_bytes(content)
         return True, "success"
 
     def del_cache(self, name):
         self.files.pop(name, None)
+        (self.job_path / name).unlink(missing_ok=True)
         return True, ""
 
 
 @pytest.fixture
-def job(monkeypatch):
+def job(monkeypatch, tmp_path):
     """Runs cf-trusted-ips-download.py: job.run() is its exit code, job.pages what the two URLs answer."""
     cache, logs, pages, requested = FakeJob(), [], {"/v4": (200, V4), "/v6": (200, V6)}, []
+    cache.job_path = tmp_path
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -164,6 +171,27 @@ def job(monkeypatch):
     yield SimpleNamespace(run=run, cache=cache, logs=logs, pages=pages, requested=requested, url=url)
     server.shutdown()
     server.server_close()
+
+
+def render_aop(url, cache):
+    template = Template((PLUGIN / "confs/server-http/cloudflare-ssl.conf").read_text())
+    modules = {"pathlib": SimpleNamespace(Path=lambda _: cache.job_path)}
+    settings = {"USE_CLOUDFLARE": "yes", "CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS": "yes", "USE_MTLS": "no", "CLOUDFLARE_AOP_CA_URL": url}
+    return template.render(settings | {"import": lambda name: modules.get(name) or __import__(name)}).replace(
+        str(cache.job_path), "/var/cache/bunkerweb/cloudflare"
+    )
+
+
+def trusted_ca(rendered, cache):
+    """Resolve the same include on each reload without rendering the configuration again."""
+    lines = rendered.splitlines()
+    for line in rendered.splitlines():
+        if line.startswith("include "):
+            pattern = line.removeprefix("include /var/cache/bunkerweb/cloudflare/").removesuffix(";")
+            for name, content in cache.files.items():
+                if fnmatch(name, pattern):
+                    lines.extend(content.decode().splitlines())
+    return [line for line in lines if line.startswith("ssl_client_certificate ")]
 
 
 class TestDownloadJob:
@@ -214,9 +242,131 @@ class TestDownloadJob:
         assert job.run("cf-aop-ca-download.py") == code
         assert job.cache.files["aop_ca.pem"] == (pem.encode() if code == 1 else b"previous")
 
+    def test_the_ca_in_use_is_that_of_the_url(self, job, monkeypatch):
+        script, pem = "cf-aop-ca-download.py", (PLUGIN / "data/aop_ca.pem").read_text()
+        cached = ["ssl_client_certificate /var/cache/bunkerweb/cloudflare/aop_ca.pem;"]
+        first, new = job.url + "/first", job.url + "/new"
+        monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
+        monkeypatch.setenv("CLOUDFLARE_AOP_CA_URL", first)
+        job.cache.fresh = True
+
+        # The configuration is rendered before the first download, which only reloads nginx.
+        rendered = render_aop(first, job.cache)
+        assert not trusted_ca(rendered, job.cache)
+        job.pages["/first"] = (200, pem)
+        assert job.run(script) == 1
+        assert trusted_ca(rendered, job.cache) == trusted_ca(render_aop(first, job.cache), job.cache) == cached
+        assert job.run(script) == 0
+        assert job.requested == ["/first"]
+
+        # However fresh, the CA of another URL is not used, even when the new one can't be read.
+        monkeypatch.setenv("CLOUDFLARE_AOP_CA_URL", new)
+        rendered = render_aop(new, job.cache)
+        job.pages["/new"] = (404, "")
+        assert not trusted_ca(rendered, job.cache)
+        assert job.run(script) == 2
+        assert not trusted_ca(rendered, job.cache)
+        # Nor is it once the configuration is rendered again: it doesn't pass for a CA cached by 1.14.
+        assert not trusted_ca(render_aop(new, job.cache), job.cache)
+        job.pages["/new"] = (200, pem)
+        assert job.run(script) == 1
+        assert trusted_ca(rendered, job.cache) == cached
+        assert not trusted_ca(render_aop(first, job.cache), job.cache)
+
+    def test_the_default_ca_never_waits_for_a_download(self, job, monkeypatch):
+        from cloudflare_helpers import CF_AOP_CA_DEFAULT_URL as url
+
+        bundled = ["ssl_client_certificate /etc/bunkerweb/plugins/cloudflare/data/aop_ca.pem;"]
+        assert trusted_ca(render_aop(url, job.cache), job.cache) == bundled
+        # As after a switch back from a custom CA.
+        job.cache.cache_file("aop_ca.pem", b"custom")
+        job.cache.cache_file("aop_ca-other.conf", b"")
+        assert trusted_ca(render_aop(url, job.cache), job.cache) == bundled
+
+    def test_the_default_ca_is_replaced_by_a_later_download_without_rendering_again(self, job, monkeypatch):
+        from cloudflare_helpers import CF_AOP_CA_DEFAULT_URL as url
+
+        answers = [SimpleNamespace(status_code=503, content=b""), SimpleNamespace(status_code=200, content=(PLUGIN / "data/aop_ca.pem").read_bytes() + b"\n")]
+        monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
+        monkeypatch.setenv("CLOUDFLARE_AOP_CA_URL", url)
+        monkeypatch.setattr("requests.Session.get", lambda *args, **kwargs: answers.pop(0))
+        # Delivered, and still a failure.
+        assert job.run("cf-aop-ca-download.py") == 3
+        assert job.cache.files["aop_ca.pem"] == (PLUGIN / "data/aop_ca.pem").read_bytes()
+        rendered = render_aop(url, job.cache)
+        # It is not a download that could wait for a week.
+        job.cache.fresh = True
+        assert job.run("cf-aop-ca-download.py") == 1
+        assert trusted_ca(rendered, job.cache) == ["ssl_client_certificate /var/cache/bunkerweb/cloudflare/aop_ca.pem;"]
+        assert job.cache.files["aop_ca.pem"].endswith(b"\n\n")
+
+    def test_a_failed_download_keeps_the_ca_of_1_14(self, job, monkeypatch):
+        job.cache.cache_file("aop_ca.pem", b"from 1.14")
+        monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
+        monkeypatch.setattr("requests.Session.get", lambda *args, **kwargs: SimpleNamespace(status_code=503, content=b""))
+        assert job.run("cf-aop-ca-download.py") == 2
+        assert job.cache.files["aop_ca.pem"] == b"from 1.14"
+
+    def test_a_ca_that_went_missing_does_not_break_the_configuration(self, job, monkeypatch):
+        """BunkerWeb 1.6.17 runs the jobs of a plugin together, and one may sweep away what another has just cached."""
+        from cloudflare_helpers import CF_AOP_CA_DEFAULT_URL as url
+
+        job.cache.cache_file(f"aop_ca-{sha256(url.encode()).hexdigest()}.conf", b"")
+        assert trusted_ca(render_aop(url, job.cache), job.cache) == ["ssl_client_certificate /etc/bunkerweb/plugins/cloudflare/data/aop_ca.pem;"]
+
+    def test_an_interrupted_switch_never_trusts_the_former_ca(self, job, monkeypatch):
+        first, new = job.url + "/first", job.url + "/new"
+        pem = (PLUGIN / "data/aop_ca.pem").read_text(encoding="utf-8")
+        monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
+        monkeypatch.setenv("CLOUDFLARE_AOP_CA_URL", first)
+        job.pages["/first"] = job.pages["/new"] = (200, pem)
+        assert job.run("cf-aop-ca-download.py") == 1
+        monkeypatch.setenv("CLOUDFLARE_AOP_CA_URL", new)
+        monkeypatch.setattr(job.cache, "cache_file", lambda *args, **kwargs: (False, "read-only"))
+        assert job.run("cf-aop-ca-download.py") == 2
+        assert not trusted_ca(render_aop(new, job.cache), job.cache)
+
+    @pytest.mark.parametrize("path", ("", "/custom"))
+    def test_an_upgrade_keeps_the_ca_in_use_and_downloads_it_again(self, job, monkeypatch, path):
+        from cloudflare_helpers import CF_AOP_CA_DEFAULT_URL
+
+        url = job.url + path if path else CF_AOP_CA_DEFAULT_URL
+        cached = ["ssl_client_certificate /var/cache/bunkerweb/cloudflare/aop_ca.pem;"]
+        job.cache.fresh = True
+        job.cache.cache_file("aop_ca.pem", b"from 1.14")
+        rendered = render_aop(url, job.cache)
+        assert trusted_ca(rendered, job.cache) == cached
+        pem = (PLUGIN / "data/aop_ca.pem").read_bytes()
+        monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
+        monkeypatch.setenv("CLOUDFLARE_AOP_CA_URL", url)
+        monkeypatch.setattr("requests.Session.get", lambda *args, **kwargs: SimpleNamespace(status_code=200, content=pem))
+        assert job.run("cf-aop-ca-download.py") == 1
+        assert job.cache.files["aop_ca.pem"] == pem
+        assert trusted_ca(rendered, job.cache) == cached
+
+    @pytest.mark.parametrize("context", ("server-http", "server-stream", "default-server-http"))
+    def test_the_shipped_ranges_do_not_outlive_the_first_download(self, job, context):
+        """A range that Cloudflare has removed since the release must not stay trusted until the next rendering."""
+        shipped = (PLUGIN / "data" / CONF).read_bytes()
+        job.pages["/v6"] = (503, "")
+        # Delivered, and still a failure.
+        assert job.run() == 3
+        assert job.cache.files[CONF] == shipped
+        # The first start generates the configuration again once its jobs are done, and nothing does after a later download.
+        template = Template((PLUGIN / f"confs/{context}/cloudflare.conf").read_text())
+        modules = {"pathlib": SimpleNamespace(Path=lambda _: job.cache.job_path / CONF)}
+        settings = {"USE_CLOUDFLARE": "yes", "CLOUDFLARE_ADDITIONAL_TRUSTED_FROM": "", "import": modules.get}
+        assert f"/data/{CONF}" not in template.render(settings)
+        # These ranges are not a download that could wait for a day.
+        job.cache.fresh, job.pages["/v6"] = True, (200, V6)
+        assert job.run() == 1
+        assert directives(job.cache.files[CONF].decode()) == ["173.245.48.0/20", "104.16.0.0/13", "2400:cb00::/32"]
+        assert list(job.cache.files) == [CONF]
+
     @pytest.mark.parametrize("script, setting", (("cf-trusted-ips-download.py", "CLOUDFLARE_IPS_V4_URL"), ("cf-aop-ca-download.py", "CLOUDFLARE_AOP_CA_URL")))
     def test_a_silent_server_is_awaited_only_once(self, job, monkeypatch, script, setting):
         """The scheduler does nothing else until its jobs are done, and what is in use is still good."""
+        job.cache.files[CONF] = b"previous"
         monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
         monkeypatch.setenv("CLOUDFLARE_API_TIMEOUT", "1")
         with create_server(("127.0.0.1", 0)) as silent:
@@ -229,6 +379,8 @@ class TestDownloadJob:
 
     @pytest.mark.parametrize("script, setting", (("cf-trusted-ips-download.py", "CLOUDFLARE_IPS_V4_URL"), ("cf-aop-ca-download.py", "CLOUDFLARE_AOP_CA_URL")))
     def test_a_rate_limit_does_not_dictate_the_wait(self, job, monkeypatch, script, setting):
+        job.cache.files[CONF] = b"previous"
+
         class Limited(BaseHTTPRequestHandler):
             def do_GET(self):
                 self.send_response(429)

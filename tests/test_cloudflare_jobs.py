@@ -127,6 +127,7 @@ def job(tmp_path, monkeypatch, caplog):
     events = []
     cache = FakeJob(tmp_path, events)
     client, redis = Mock(), Mock()
+    client.with_options.return_value = client
     certificates = client.origin_ca_certificates
     certificates.list.return_value = [SimpleNamespace(id="foreign", hostnames=[SERVICE], expires_on="2099-01-01T00:00:00Z")]
     certificates.get.return_value = SimpleNamespace(id="old", expires_on="2099-01-01T00:00:00Z")
@@ -299,6 +300,23 @@ def test_long_name_file_token_and_full_san(job):
     assert csr.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName) == [domain]
 
 
+@pytest.mark.parametrize(
+    "aliases, problem, remedy",
+    [
+        (" ".join(f"h{n}.example.com" for n in range(200)), "201", "200"),
+        ("192.0.2.1", "192.0.2.1", "separate"),
+        ("2001:db8::1", "2001:db8::1", "separate"),
+    ],
+)
+def test_names_that_origin_ca_refuses_keep_the_previous_pair_and_explain_how_to_fix_it(job, caplog, aliases, problem, remedy):
+    before = seed(job)
+    assert job.run(SERVER_NAME=f"{SERVICE} {aliases}") == 2
+    assert snapshot(job.service) == before
+    assert problem in caplog.text and remedy in caplog.text and "SERVER_NAME" in caplog.text
+    job.certs.create.assert_not_called()
+    job.certs.delete.assert_not_called()
+
+
 def test_mismatched_local_key_is_replaced(job):
     seed(job)
     key = ec.generate_private_key(ec.SECP256R1())
@@ -325,6 +343,37 @@ def test_revoked_or_missing_remote_certificate_is_replaced_without_retiring_it(j
     job.certs.delete.assert_not_called()
     assert not retired(job)
     assert_pair(job.service)
+
+
+@pytest.mark.parametrize("error", (None, APIError(404, "not found")))
+def test_the_former_certificate_outlives_a_replacement_revoked_at_cloudflare(job, error):
+    """Its week is over, but the instances have no other valid certificate until the next one reaches them."""
+    seed(job)
+    retire(job, 8, "former")
+    job.certs.get.return_value.revoked_at = "2026-01-01T00:00:00Z"
+    job.certs.get.side_effect = error
+    assert job.run() == 1
+    job.certs.delete.assert_not_called()
+    (entry,) = retired(job)
+    assert entry["id"] == "former"
+    assert datetime.now(timezone.utc) - datetime.fromisoformat(entry["since"]) < timedelta(minutes=1)
+    assert_pair(job.service)
+    # Only once the new one has been delivered for a week.
+    job.certs.get.return_value.revoked_at, job.certs.get.side_effect = None, None
+    retire(job, 8, "former")
+    assert job.run() == 0
+    job.certs.delete.assert_called_once_with("former")
+
+
+@pytest.mark.parametrize("answer", (APIError(403, "refused"), APIError(500, "oops"), APIConnectionError(), None))
+def test_the_former_certificate_is_kept_when_the_replacement_cannot_be_checked(job, answer):
+    seed(job)
+    retire(job, 8, "former")
+    before = snapshot(job.service)
+    job.certs.get.return_value, job.certs.get.side_effect = None, answer
+    assert job.run() == 2
+    job.certs.delete.assert_not_called()
+    assert snapshot(job.service) == before
 
 
 @pytest.mark.parametrize("status", (401, 403, 429, 500))
@@ -458,6 +507,8 @@ def test_an_unreachable_api_is_not_awaited_again_for_each_service(job, issued, c
     job.certs.create.side_effect = silent
     assert job.run(MULTISITE="yes", SERVER_NAME="one.example.com two.example.com three.example.com") == code
     assert job.certs.create.call_count == issued + 1
+    # A lost response may hide a certificate: the SDK must not ask for another by itself.
+    assert all(call.kwargs == {"max_retries": 0} for call in job.client.with_options.call_args_list) and job.client.with_options.called
     assert (job.cache.job_path / "pending_delivery").exists() == bool(issued)
 
 
@@ -467,8 +518,17 @@ def test_an_unreachable_api_is_not_awaited_again_after_a_revocation(job):
     before = snapshot(job.service)
     job.certs.delete.side_effect = APIConnectionError()
     assert job.run(CLOUDFLARE_ORIGIN_CERT_TYPE="ecdsa") == 2
-    job.certs.get.assert_not_called()
+    job.certs.delete.assert_called_once_with("earlier")
+    job.certs.create.assert_not_called()
     assert snapshot(job.service) == before
+
+
+def test_origin_rate_limit_skips_only_the_services_using_that_token(job):
+    before = seed(job)
+    job.certs.get.side_effect = APIError(429, "busy")
+    assert job.run(MULTISITE="yes", SERVER_NAME=f"{SERVICE} next.example.com other.example.org", **{"other.example.org_CLOUDFLARE_API_TOKEN": "other"}) == 3
+    assert snapshot(job.service) == before
+    assert [call.kwargs["hostnames"] for call in job.certs.create.call_args_list] == [["other.example.org"]]
 
 
 def test_no_job_that_shares_the_cache_runs_beside_the_others():

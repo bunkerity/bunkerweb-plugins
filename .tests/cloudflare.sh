@@ -185,8 +185,8 @@ docker compose logs cf-api-mock 2>/dev/null | grep -F "GET /aop-ca.pem 503" >/de
 expect 403 "the untrusted client is denied" evil-client "$www"
 expect "ip=203.0.113.50 cf=203.0.113.50 jwt=" "a Cloudflare-range client gets in and the application sees the real visitor" cf-client "${visitor[@]}" "$www"
 expect 403 "enforce: HTTPS without a client certificate is denied" cf-client "$aop"
-handshake aop.example.com | grep -F "origin-pull.cloudflare.net" >/dev/null || fail "BunkerWeb does not ask for a certificate signed by the CA shipped with the plugin"
-echo "✅ enforce: the CA shipped with the plugin is the one in use"
+handshake aop.example.com | grep -F "No client certificate CA names sent" >/dev/null || fail "a CA is in use although the one of CLOUDFLARE_AOP_CA_URL was never downloaded"
+echo "✅ enforce: no other CA replaces the one of CLOUDFLARE_AOP_CA_URL"
 
 # The certificate just issued has 10 days left, so each pass wants to replace it.
 expiry() {
@@ -203,7 +203,7 @@ old_expiry="$(expiry)" || fail "could not read the expiry date of the served cer
 echo "ℹ️ Daily pass: the lists are back with a new range, no certificate can be issued ..."
 expect 403 "an address of the new range is still denied" new-client "$www"
 docker compose exec -T cfips-mock rm /tmp/down || fail "could not bring the IP lists back"
-ctl "create=ko"
+ctl "create=ko&aop=ok"
 daily_pass 3
 new_range_applied() {
 	[ "$(https_code new-client)" = "200" ]
@@ -211,6 +211,7 @@ new_range_applied() {
 wait_for "the new range was never applied" new_range_applied
 expect "ip=203.0.113.50 cf=203.0.113.50 jwt=" "the new range is trusted without rendering the configuration again" new-client "${visitor[@]}" "$www"
 expect 403 "the untrusted client is still denied" evil-client "$www"
+expect "ip=173.245.48.2 cf= jwt=" "enforce: so is the CA of CLOUDFLARE_AOP_CA_URL, once downloaded" cf-client --cert /certs/client.pem "$aop"
 docker compose logs cf-api-mock 2>/dev/null | grep -F "POST /certificates 400" >/dev/null || fail "the plugin did not try to replace the certificate"
 [ "$(expiry)" = "$old_expiry" ] || fail "the old certificate must stay served when its replacement can't be issued"
 echo "✅ The old certificate stays served when its replacement can't be issued"

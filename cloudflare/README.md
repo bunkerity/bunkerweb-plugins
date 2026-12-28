@@ -87,6 +87,7 @@ Cloudflare can't be reached. The jobs then keep both up to date.
 - [Secrets](#secrets)
 - [Settings](#settings)
 - [Upgrading](#upgrading)
+  - [Going back to 1.14](#going-back-to-114)
 - [Troubleshooting](#troubleshooting)
 - [Notes](#notes)
 
@@ -129,7 +130,7 @@ scheduled jobs in the BunkerWeb scheduler.
 | ------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `cf-trusted-ips-download` | daily        | Downloads Cloudflare's published IPv4/IPv6 ranges, which feed `set_real_ip_from` and the per-request trust check. If either list is unreachable or invalid, the current ranges stay in use. Needs no token. |
 | `cf-manage-origin-certs`  | daily        | Uses the official `cloudflare` Python SDK to issue, renew and revoke a per-server Origin CA certificate, served by the `ssl_certificate` hook.                                                              |
-| `cf-aop-ca-download`      | weekly       | Downloads Cloudflare's Authenticated Origin Pull CA, which then replaces the one shipped with the plugin.                                                                                                   |
+| `cf-aop-ca-download`      | daily        | Downloads Cloudflare's Authenticated Origin Pull CA, which then replaces the one shipped with the plugin. Once this copy is a week old, checks every day whether Cloudflare has published another.          |
 | `cf-edge-ban-sync`        | every minute | Reads BunkerWeb's active bans from Redis and brings a Cloudflare account IP List in line with them (10,000 IPs at most), creating the list if it is missing.                                                |
 
 ## Origin CA certificates
@@ -144,12 +145,17 @@ every day. Without a token, the job only logs a warning and changes nothing.
   `CLOUDFLARE_ORIGIN_CERT_VALIDITY` only applies to the next certificate.
 - **Without interruption:** the new certificate is served first, and the old one is
   revoked seven days later. If the new one can't be issued, the old one stays in
-  service.
+  service. If the new one can't be checked at Cloudflare, or was revoked there in the
+  meantime, the old one is kept until another one has been sent for a week.
 - **Sent again for a week:** the job sends a new certificate, the very first one
   included, to every instance again each day, which reloads NGINX. An instance that
   was unreachable still gets it in time.
 - **Only the plugin's own certificates are revoked.** Those you created yourself, or
   that another BunkerWeb manages, are never touched, even for the same names.
+- **Up to 200 domain names per service, and no IP address.** That is Cloudflare's
+  limit for one certificate. Beyond it, the job names the problem in its logs and the
+  previous certificate stays in service: split the service, or move the address to
+  another one.
 
 The plugin can't revoke everything. In these cases, do it in the Cloudflare
 dashboard, under `SSL/TLS` → `Origin Server`:
@@ -258,6 +264,8 @@ Cloudflare can present a client certificate to your server, and BunkerWeb can re
 > [!NOTE]
 > All Cloudflare customers share this certificate. It proves that a request comes through Cloudflare, not that it comes from your zone.
 
+With a `CLOUDFLARE_AOP_CA_URL` of your own, stay in `log` mode until the `cf-aop-ca-download` job has succeeded: the plugin never uses the shared CA in its place.
+
 # Secrets
 
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_EDGE_BAN_API_TOKEN` support the Docker-secret `<NAME>_FILE` convention: set e.g. `CLOUDFLARE_API_TOKEN_FILE=/run/secrets/cf_token` and the value is read from that file.
@@ -309,6 +317,21 @@ If you come from 1.14:
 - **The API token needs less.** You can remove `Zone:Zone:Read`, and
   `CLOUDFLARE_ZONE_ID` is no longer used.
 
+## Going back to 1.14
+
+1. Set `CLOUDFLARE_AOP_MODE=log` if you use Authenticated Origin Pulls.
+2. If you use `CLOUDFLARE_DENY_NON_TRUSTED_IPS=yes`, first close your firewall to
+   everything but [Cloudflare's ranges](https://www.cloudflare.com/ips/) and the
+   addresses you trust. Version 1.14 doesn't ship these ranges: until it has downloaded
+   them, it lets everyone in.
+3. Install 1.14.
+4. Only open the firewall again once `cf-trusted-ips-download` has succeeded and
+   `/var/cache/bunkerweb/cloudflare/` holds `ipv4.list` and `ipv6.list`, on each
+   instance too.
+5. If the logs of `cf-manage-origin-certs` show a certificate issued in the last week,
+   revoke the one it replaced in the Cloudflare dashboard, under `SSL/TLS` → `Origin
+Server`: version 1.14 won't do it.
+
 # Troubleshooting
 
 - **No requests are denied even with `CLOUDFLARE_DENY_NON_TRUSTED_IPS=yes`.** Check
@@ -347,6 +370,8 @@ If you come from 1.14:
   zone in `Flexible` mode and a feature that isn't turned on at Cloudflare. If you
   also run the core mTLS plugin (`USE_MTLS=yes`), the AOP check is skipped because
   `$ssl_client_verify` would then reflect the core plugin's CA, not Cloudflare's.
+- **Cloudflare answers `HTTP 429`.** The token made too many calls, maybe for other
+  tools. The jobs keep what they already knew and try again on their next pass.
 - **Edge ban sync does nothing.** It requires `USE_CLOUDFLARE_EDGE_BAN_SYNC=yes`,
   `USE_REDIS=yes` (bans are read from Redis), a `CLOUDFLARE_ACCOUNT_ID`, and an
   account-scoped token (`CLOUDFLARE_EDGE_BAN_API_TOKEN`, falling back to

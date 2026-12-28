@@ -21,7 +21,7 @@ from common_utils import bytes_hash  # type: ignore
 from jobs import Job  # type: ignore
 from logger import setup_logger  # type: ignore
 
-from cloudflare_helpers import CF_API_DEFAULT_URL, delivery_status, error_message, get_env_secret, request_type_for  # type: ignore
+from cloudflare_helpers import CF_API_DEFAULT_URL, canonical_ip, delivery_status, error_message, get_env_secret, request_type_for  # type: ignore
 
 LOGGER = setup_logger("CLOUDFLARE.MANAGE-ORIGIN-CERTS", getenv("LOG_LEVEL", "INFO"))
 CLOUDFLARE_API_URL = getenv("CLOUDFLARE_API_URL", CF_API_DEFAULT_URL).rstrip("/")
@@ -133,7 +133,9 @@ def issue(client, domains, cert_type, validity):
         .sign(key, hashes.SHA256())
         .public_bytes(serialization.Encoding.PEM)
     )
-    created = client.origin_ca_certificates.create(csr=csr.decode(), hostnames=domains, request_type=request_type_for(cert_type), requested_validity=validity)
+    # Never sent twice: if only the response was lost, the first one already issued a certificate.
+    certificates = client.with_options(max_retries=0).origin_ca_certificates
+    created = certificates.create(csr=csr.decode(), hostnames=domains, request_type=request_type_for(cert_type), requested_validity=validity)
     return created, key, csr
 
 
@@ -153,6 +155,8 @@ def revoke_due(service, token, client, cert_id, previous):
             except APIConnectionError:
                 raise
             except Exception as error:
+                if getattr(error, "status_code", None) == 429:
+                    raise
                 LOGGER.error(f"Could not revoke origin certificate {item['id']} for {service}: {error_message(error, token)}")
                 failed = True
                 retired.append(item)
@@ -167,6 +171,14 @@ def manage_service(service, token):
     if enabled and not token:
         LOGGER.warning(f"No API token for {service}, skipping origin certificate management")
         return False, False
+    if enabled:
+        names = getenv(f"{service}_SERVER_NAME", service) if MULTISITE else getenv("SERVER_NAME", "")
+        domains = list(dict.fromkeys((names.strip() or service).lower().split()))
+        if len(domains) > 200:
+            raise ValueError(f"SERVER_NAME contains {len(domains)} names. Split them into services of at most 200 names each for Origin CA.")
+        for name in domains:
+            if canonical_ip(name) is not None:
+                raise ValueError(f"Origin CA does not accept the IP address {name} in SERVER_NAME. Move it to a separate service without Origin CA.")
 
     directory = checked_cache_path(JOB.job_path, service)
     files = {name: path.read_bytes() for name in CERT_FILES if (path := checked_cache_path(directory, name)).is_file()}
@@ -174,11 +186,8 @@ def manage_service(service, token):
     registry = checked_cache_path(directory, "retired.json")
     previous = loads(registry.read_bytes()) if registry.is_file() else []
     client = get_client(token) if token else None
-    retired, failed = revoke_due(service, token, client, cert_id, previous)
 
     if enabled:
-        names = getenv(f"{service}_SERVER_NAME", service) if MULTISITE else getenv("SERVER_NAME", "")
-        domains = list(dict.fromkeys((names.strip() or service).lower().split()))
         cert_type = setting("CLOUDFLARE_ORIGIN_CERT_TYPE", "rsa")
         active = cert_id and still_active(client, cert_id)
         changed = not active or needs_renewal(files, domains, cert_type)
@@ -186,6 +195,13 @@ def manage_service(service, token):
         active = bool(cert_id)
         changed = bool(files) or (directory / "csr.conf").is_file()
         files = {}
+
+    if enabled and not active:
+        # The instances may have no other valid certificate until the next one reaches them: its week starts over.
+        since = datetime.now(timezone.utc).isoformat()
+        retired, failed = [item | {"since": since} for item in previous if item["id"] != cert_id], False
+    else:
+        retired, failed = revoke_due(service, token, client, cert_id, previous)
 
     if not changed and retired == previous:
         # An instance cut off from the scheduler may have missed a first certificate as well.
@@ -236,10 +252,13 @@ try:
     if not JOB.restore_ok:
         raise RuntimeError("Cannot manage origin certificates after a failed cache restore")
     servers = getenv("SERVER_NAME", "").split()
+    limited = set()
     for server in servers if MULTISITE else servers[:1]:
         api_token = ""
         try:
             api_token = get_env_secret(f"{server}_CLOUDFLARE_API_TOKEN", "CLOUDFLARE_API_TOKEN").removeprefix("Bearer ").strip()
+            if api_token in limited:
+                continue
             deliver, failed = manage_service(server, api_token)
             cached_any |= deliver
             if failed:
@@ -250,6 +269,8 @@ try:
             status = 2
             break
         except Exception as error:
+            if getattr(error, "status_code", None) == 429:
+                limited.add(api_token)
             LOGGER.error(f"Failed to manage origin certificates for {server}: {error_message(error, api_token)}")
             status = 2
 
