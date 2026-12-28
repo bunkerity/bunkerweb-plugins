@@ -1,0 +1,101 @@
+.tests/cloudflare/cf-api-mock/app.py
+  s_8c6f9b86578744::t_f11328faae13e6 184,187
+.tests/cloudflare/docker-compose.yml
+  s_ba087a645d57d1::t_75912b558d5a50 129,139,149,157
+.tests/cloudflare/replay.py
+  s_ba087a645d57d1::t_e274aa0efc41a6 19,47-49,53
+cloudflare/README.md
+  s_ba087a645d57d1::t_545ea92b54d94c 390,554
+cloudflare/jobs/cf-aop-ca-download.py
+  s_ba087a645d57d1::t_3d806ae87202a9 95-102
+cloudflare/jobs/cf-edge-ban-rule.py
+  s_ba087a645d57d1::t_1880a51aef1a56 44-45,49,56-57,59-60,67,77-78,222,224
+cloudflare/jobs/cf-edge-ban-sync.py
+  s_ba087a645d57d1::t_9b714ff36a2334 116-118,143
+cloudflare/jobs/cf-zone-status.py
+  s_ba087a645d57d1::t_304a3495f94fb6 51,109,111,113-114,116-117
+cloudflare/ui/actions.py
+  s_ba087a645d57d1::t_5f929f4400609c 888-901
+cloudflare/ui/locales/ar.json
+  s_ba087a645d57d1::t_1d1399c61e5ca6 258
+cloudflare/ui/locales/bn.json
+  s_ba087a645d57d1::t_d9fe82b255dbcd 258
+cloudflare/ui/locales/br.json
+  s_ba087a645d57d1::t_84b75db2c99a41 258
+cloudflare/ui/locales/de.json
+  s_ba087a645d57d1::t_5957c76b5c064d 258
+cloudflare/ui/locales/en.json
+  s_ba087a645d57d1::t_23d48d2d70083c 258
+cloudflare/ui/locales/es.json
+  s_ba087a645d57d1::t_78e8b151ea473b 258
+cloudflare/ui/locales/fr.json
+  s_ba087a645d57d1::t_5e87d3db609fc8 258
+cloudflare/ui/locales/hi.json
+  s_ba087a645d57d1::t_2bd464a2c50e9e 258
+cloudflare/ui/locales/id.json
+  s_ba087a645d57d1::t_f524826006e7ff 258
+cloudflare/ui/locales/it.json
+  s_ba087a645d57d1::t_ad5b889e14ceae 258
+cloudflare/ui/locales/ja.json
+  s_ba087a645d57d1::t_a9e55dfe39f094 258
+cloudflare/ui/locales/ko.json
+  s_ba087a645d57d1::t_632ce297429881 258
+cloudflare/ui/locales/pl.json
+  s_ba087a645d57d1::t_85695c07d7b0f9 258
+cloudflare/ui/locales/pt.json
+  s_ba087a645d57d1::t_f910ec295fd862 258
+cloudflare/ui/locales/ru.json
+  s_ba087a645d57d1::t_631c1243230b62 258
+cloudflare/ui/locales/tl.json
+  s_ba087a645d57d1::t_69e70dd4796520 258
+cloudflare/ui/locales/tr.json
+  s_ba087a645d57d1::t_1fd6611e98a286 258
+cloudflare/ui/locales/tw.json
+  s_ba087a645d57d1::t_5a6af70fb98928 258
+cloudflare/ui/locales/ur.json
+  s_ba087a645d57d1::t_7cfc3d10dc9236 258
+cloudflare/ui/locales/zh.json
+  s_ba087a645d57d1::t_31ef7b8e223bdc 258
+tests/test_cloudflare_ban_rule.py
+  s_ba087a645d57d1::t_803629d6fe1d73 559-575
+tests/test_cloudflare_jobs.py
+  s_ba087a645d57d1::t_99405f16d417d9 870-885
+tests/test_cloudflare_ranges.py
+  s_ba087a645d57d1::t_b0f9d238c5756e 269-270,274
+tests/test_cloudflare_ui.py
+  s_46fcb0af5bcec5::t_89e4a0da8aed0d 20,1757-1764
+tests/test_cloudflare_zone_status.py
+  s_ba087a645d57d1::t_59d88247df98b1 175-188
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "22addfcb798a42b562f808ae10a90ec48904413c",
+  "prompts": {},
+  "sessions": {
+    "s_46fcb0af5bcec5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ca28769a-afc4-4c50-bd3e-b33b7c3b24c9",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    },
+    "s_8c6f9b86578744": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a8bb7fd2-4604-40f3-9504-2bbf346d1342",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    },
+    "s_ba087a645d57d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70d4f6e5-c237-4137-8300-c670905254ec",
+        "model": "unknown"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

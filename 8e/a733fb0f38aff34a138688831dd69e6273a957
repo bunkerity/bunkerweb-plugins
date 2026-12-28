@@ -1,0 +1,23 @@
+.tests/cloudflare.sh
+  s_ba087a645d57d1::t_57bfa552ead27d 177-179
+.tests/cloudflare/docker-compose.yml
+  s_ba087a645d57d1::t_fbd6d6b30e8aad 58-59,156-165
+cloudflare/README.md
+  s_ba087a645d57d1::t_d947a2e974e174 299-301
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8ea733fb0f38aff34a138688831dd69e6273a957",
+  "prompts": {},
+  "sessions": {
+    "s_ba087a645d57d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70d4f6e5-c237-4137-8300-c670905254ec",
+        "model": "unknown"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

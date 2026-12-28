@@ -1,0 +1,115 @@
+.pre-commit-config.yaml
+  s_ba087a645d57d1::t_71ef3f0cc8e62d 68
+.tests/cloudflare.sh
+  s_ba087a645d57d1::t_122e1fb59178e7 284,308-315,317-318,320,346,350
+.tests/cloudflare/status.py
+  s_a27f843828dac5::t_f125af2ccd5d08 4,6-8,10,19,26,53-54,66-69,71-76,81,86-90
+AGENTS.md
+  s_ba087a645d57d1::t_feb43e05b7b594 126
+cloudflare/README.md
+  s_7f0de008bda436::t_e6e644960bf78c 8,55,104-105,291,294,366,373,383,385-389,391,395-397,400-440,444-454,464-489
+cloudflare/docs/diagram.mmd
+  s_ba087a645d57d1::t_2c47f24290562e 3,50
+cloudflare/jobs/cf-edge-ban-sync.py
+  s_ba087a645d57d1::t_353f45c540d0a0 3,7,20,55-84,128,175-178
+cloudflare/jobs/cloudflare_helpers.py
+  s_ba087a645d57d1::t_54402470c29724 11,67-83
+cloudflare/plugin.json
+  s_ba087a645d57d1::t_ffa6c7f49e088d 77,79,150,152,159,161,169,171,179,181,190,226
+cloudflare/ui/actions.py
+  s_a27f843828dac5::t_e7d21f215a0256 1,3-4,8,13,19-20,38-52,55,61,64-77,79-89,91-99,101,103-116,120-131,135-144,157-158,206,208-209,226,230-243,245-248,250,252,254-265,267-268,272-276,278,282-283,309-311,322,333-334,348,350,376,384,386,392-393,395,397-402,407-408,413,418-425,430,433,436,439-440,442-443,446-447,451,453-456,458,460,463,466,468,470,472,474,476-477,486,489,492-493,499-500,509-510,512-513,517,520,522,524,527,529,531,535-613,620-624,627,629-630,632-669,671-684,687,689,698,700-714,717-740,744-753,755-756,764-788,790-793
+cloudflare/ui/locales/ar.json
+  s_e3e7b6ced88fea::t_a82592f442e8b2 1-400
+cloudflare/ui/locales/bn.json
+  s_e3e7b6ced88fea::t_9322d9eae97e5e 1-400
+cloudflare/ui/locales/br.json
+  s_e3e7b6ced88fea::t_678deae4979254 1-400
+cloudflare/ui/locales/de.json
+  s_e3e7b6ced88fea::t_23dd1a5c4180ae 1-400
+cloudflare/ui/locales/en.json
+  s_ba087a645d57d1::t_17b61429f63db8 1-400
+cloudflare/ui/locales/es.json
+  s_e3e7b6ced88fea::t_ead44076e08111 1-400
+cloudflare/ui/locales/fr.json
+  s_e3e7b6ced88fea::t_c389d9167ae6cb 1-400
+cloudflare/ui/locales/hi.json
+  s_e3e7b6ced88fea::t_1cb41696f0f11e 1-400
+cloudflare/ui/locales/id.json
+  s_e3e7b6ced88fea::t_821ecea5b19675 1-400
+cloudflare/ui/locales/it.json
+  s_e3e7b6ced88fea::t_2108bf31ef0a44 1-400
+cloudflare/ui/locales/ja.json
+  s_e3e7b6ced88fea::t_a727ee8b54486f 1-400
+cloudflare/ui/locales/ko.json
+  s_e3e7b6ced88fea::t_d766edfb6dd920 1-400
+cloudflare/ui/locales/pl.json
+  s_e3e7b6ced88fea::t_49394a67a6bc83 1-400
+cloudflare/ui/locales/pt.json
+  s_e3e7b6ced88fea::t_e7a4b8ed757655 1-400
+cloudflare/ui/locales/ru.json
+  s_e3e7b6ced88fea::t_852d019c56cc4e 1-400
+cloudflare/ui/locales/tl.json
+  s_e3e7b6ced88fea::t_ba7e2812af679f 1-400
+cloudflare/ui/locales/tr.json
+  s_e3e7b6ced88fea::t_9ea6ba2b6c7745 1-400
+cloudflare/ui/locales/tw.json
+  s_e3e7b6ced88fea::t_2527d9831df5ec 1-400
+cloudflare/ui/locales/ur.json
+  s_e3e7b6ced88fea::t_c2bd3f5bd67cde 1-400
+cloudflare/ui/locales/zh.json
+  s_e3e7b6ced88fea::t_ee26fb1b1d11fe 1-400
+cloudflare/ui/template.html
+  s_bb465eaa6e02d0::t_2445ab564e918c 1-23,26-34,36-41,43,46-187,193-195,201-293,295-307,309-319,322-353,355-384,386-392,394-397,399-411,414-417,419-422,426-475,477-485,487-505,507-511,513-535,537-551,555-638,640-647,649-694,696-757,762
+tests/test_cloudflare_jobs.py
+  s_ba087a645d57d1::t_744610a1088d48 470,472-474,510,513-550,556,559,562,612
+tests/test_cloudflare_ui.py
+  s_ba087a645d57d1::t_a04f94e7d813f6 1-3,13,16,77-80,116,130-134,149,151,155-160,163-175,217-231,235-236,240-253,262,387-389,391,393-419,422-424,428-442,461-462,464,471,474,478-479,483,485-486,503,509,513,516,523,525,528-529,533,540-541,546,550,561-562,566,570-572,578,581-582,585-587,596-599,604,607,613-614,624-627,630-631,636-640,648,656-657,660,666,670,675,677,701,708-715,718-734,737-740,744,746,748-749,753,755-756,758-761,771-773,779,784,789-790,794,802-807,812-815,820-821,824,828,832-840,844,849,851-852,859-877,880-933,936-1034,1036,1039-1041,1043,1045-1049,1052-1058,1061-1063,1070-1071,1078-1080,1095,1104,1107,1110-1114,1117,1119,1121,1125-1128,1130-1135,1141-1143,1145-1149,1151,1153-1156,1159,1162-1166,1168-1195,1210-1211,1216-1222,1224,1226-1230,1237-1240,1243-1257,1263,1268-1272,1276,1287-1290,1296-1298,1305-1308,1316,1330-1377,1412,1417-1418,1421-1422,1426,1436-1437,1442,1448,1471-1472,1476-1478,1481-1490,1494-1497,1501-1502,1505-1507,1509-1525,1528-1533,1535-1541,1545-1547,1551-1556,1558,1561-1567,1569-1572,1575,1577-1578,1581-1585,1590,1594,1598-1610,1613,1616,1618-1619
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "90a6d719a51be2ad82de2d80e5f30e077f67140d",
+  "prompts": {},
+  "sessions": {
+    "s_7f0de008bda436": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "09a6535f-0e8a-445a-b43d-43160702c441",
+        "model": "unknown"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    },
+    "s_a27f843828dac5": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "79bad59f-4b2b-4c62-bfcb-0305e8bdb7ce",
+        "model": "unknown"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    },
+    "s_ba087a645d57d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70d4f6e5-c237-4137-8300-c670905254ec",
+        "model": "unknown"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    },
+    "s_bb465eaa6e02d0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "baa4e03b-7757-43cf-a754-527d2d8bef01",
+        "model": "unknown"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    },
+    "s_e3e7b6ced88fea": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "64d23975-c830-4523-b06c-769820bae4d8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

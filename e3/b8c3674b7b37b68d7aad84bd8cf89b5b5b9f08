@@ -1,0 +1,69 @@
+.tests/cloudflare.sh
+  s_ba087a645d57d1::t_3ac15388ceb4a8 312-313
+.tests/cloudflare/status.py
+  s_ba087a645d57d1::t_49321a3171453d 73
+cloudflare/README.md
+  s_ba087a645d57d1::t_2c44f3fbbc8a7a 291,387
+cloudflare/ui/actions.py
+  s_ba087a645d57d1::t_4bc6004e928560 14,231,257-262,267,270-286,288,601-602
+cloudflare/ui/locales/ar.json
+  s_ba087a645d57d1::t_3ae3327f009003 342,349-350
+cloudflare/ui/locales/bn.json
+  s_ba087a645d57d1::t_af3038ce97980f 342,349-350
+cloudflare/ui/locales/br.json
+  s_ba087a645d57d1::t_0bb9e98e895419 342,349-350
+cloudflare/ui/locales/de.json
+  s_ba087a645d57d1::t_27ea42916628a2 342,349-350
+cloudflare/ui/locales/en.json
+  s_ba087a645d57d1::t_f80ad875c73e59 342,349-350
+cloudflare/ui/locales/es.json
+  s_ba087a645d57d1::t_739755d322bea7 342,349-350
+cloudflare/ui/locales/fr.json
+  s_ba087a645d57d1::t_589aec7499ef84 342,349-350
+cloudflare/ui/locales/hi.json
+  s_ba087a645d57d1::t_4b54d777ee3ec5 342,349-350
+cloudflare/ui/locales/id.json
+  s_ba087a645d57d1::t_4f4c717900165f 342,349-350
+cloudflare/ui/locales/it.json
+  s_ba087a645d57d1::t_fdc242bdf9cf2c 342,349-350
+cloudflare/ui/locales/ja.json
+  s_ba087a645d57d1::t_bae0f9262441f3 342,349-350
+cloudflare/ui/locales/ko.json
+  s_ba087a645d57d1::t_2e6fdbf6a49088 342,349-350
+cloudflare/ui/locales/pl.json
+  s_ba087a645d57d1::t_3bcb84014d8374 342,349-350
+cloudflare/ui/locales/pt.json
+  s_ba087a645d57d1::t_d2b8b4410d331e 342,349-350
+cloudflare/ui/locales/ru.json
+  s_ba087a645d57d1::t_323ad84e52bd87 342,349-350
+cloudflare/ui/locales/tl.json
+  s_ba087a645d57d1::t_1c4a5eaabf8933 342,349-350
+cloudflare/ui/locales/tr.json
+  s_ba087a645d57d1::t_1d132c44811dc5 342,349-350
+cloudflare/ui/locales/tw.json
+  s_ba087a645d57d1::t_f68e17cb898db3 342,349-350
+cloudflare/ui/locales/ur.json
+  s_ba087a645d57d1::t_2fa08c64c5e01f 342,349-350
+cloudflare/ui/locales/zh.json
+  s_ba087a645d57d1::t_dcc1263708ac1c 342,349-350
+cloudflare/ui/template.html
+  s_ba087a645d57d1::t_5fd609271c42f6 493-496,504-506,513-517
+tests/test_cloudflare_ui.py
+  s_ba087a645d57d1::t_ab907612fe30e8 1144-1149,1163-1165,1175-1190,1195,1688-1689
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e3b8c3674b7b37b68d7aad84bd8cf89b5b5b9f08",
+  "prompts": {},
+  "sessions": {
+    "s_ba087a645d57d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70d4f6e5-c237-4137-8300-c670905254ec",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

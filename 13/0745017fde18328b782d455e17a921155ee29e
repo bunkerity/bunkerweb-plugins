@@ -1,0 +1,47 @@
+dnsrecords/jobs/dnsrecords_cloudflare.py
+  s_e3e7b6ced88fea::t_1a619bc4d92c85 19,223,228-233
+dnsrecords/README.md
+  s_e3e7b6ced88fea::t_b5c7ee8e6154da 6,193
+  s_e3e7b6ced88fea::t_3440c8c3aaef8d 90
+  s_e3e7b6ced88fea::t_9ebba130c883c2 1,5,7,67
+dnsrecords/ui/locales/fr.json
+  s_e3e7b6ced88fea::t_35194eb88d7776 434
+  s_e3e7b6ced88fea::t_1a619bc4d92c85 32-35,435,485-486,639
+dnsrecords/ui/template.html
+  s_e3e7b6ced88fea::t_1a619bc4d92c85 29,1226,1890-1893,1952-1953,1963-1964
+dnsrecords/plugin.json
+  s_e3e7b6ced88fea::t_9ebba130c883c2 4
+README.md
+  s_e3e7b6ced88fea::t_6db8fd67af167c 92
+tests/test_dnsrecords_ui.py
+  s_e3e7b6ced88fea::t_35194eb88d7776 1736,1849
+  s_e3e7b6ced88fea::t_2d1c93f188a42e 543-545
+  s_e3e7b6ced88fea::t_3440c8c3aaef8d 1688-1690,1696-1697,1701,1715-1718,1725-1730,1742,1807,1833-1848,1850
+  s_e3e7b6ced88fea::t_edf1da0dd7d29a 1851-1852
+dnsrecords/ui/locales/en.json
+  s_e3e7b6ced88fea::t_35194eb88d7776 434
+  s_e3e7b6ced88fea::t_1a619bc4d92c85 32-35,435,485-486,639
+dnsrecords/ui/actions.py
+  s_e3e7b6ced88fea::t_1a619bc4d92c85 25,488-489,1104,1187,1192-1193,1195-1208,1222
+  s_e3e7b6ced88fea::t_35194eb88d7776 487
+  s_e3e7b6ced88fea::t_5fe9ded7c1f2bd 1116
+tests/test_dnsrecords_cloudflare.py
+  s_e3e7b6ced88fea::t_3440c8c3aaef8d 493-512
+  s_e3e7b6ced88fea::t_35194eb88d7776 513-515
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "130745017fde18328b782d455e17a921155ee29e",
+  "prompts": {},
+  "sessions": {
+    "s_e3e7b6ced88fea": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "64d23975-c830-4523-b06c-769820bae4d8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

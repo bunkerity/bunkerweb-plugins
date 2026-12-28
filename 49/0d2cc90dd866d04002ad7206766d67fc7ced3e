@@ -1,0 +1,28 @@
+tests/test_authentik_ui.py
+  s_eadca0c3319cbb::t_0c8aaf43da894a 4,175-182
+  s_eadca0c3319cbb::t_a42a9a46ddec2a 1-3,5-174
+tests/test_ui_actions.py
+  s_eadca0c3319cbb::t_a42a9a46ddec2a 6-7
+authentik/ui/template.html
+  s_eadca0c3319cbb::t_0c8aaf43da894a 65-168
+  s_eadca0c3319cbb::t_c822bc20f0fd70 1-2
+  s_eadca0c3319cbb::t_474629bc6c2347 3-64,169-246
+authentik/ui/actions.py
+  s_eadca0c3319cbb::t_e825f6c14e4c37 1-91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "490d2cc90dd866d04002ad7206766d67fc7ced3e",
+  "prompts": {},
+  "sessions": {
+    "s_eadca0c3319cbb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c2f64dcc-94f5-4b56-9462-7d4898ddfe7f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

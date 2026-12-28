@@ -1,0 +1,29 @@
+.tests/cloudflare.sh
+  s_ba087a645d57d1::t_695c9e8c3e3fef 374
+cloudflare/README.md
+  s_ba087a645d57d1::t_6e64c6056b9cc7 320
+cloudflare/cloudflare.lua
+  s_ba087a645d57d1::t_e2d60c4015b991 49,381-382
+cloudflare/cloudflare_helpers.lua
+  s_ba087a645d57d1::t_ee54ad183cac31 18-20,32
+spec/cloudflare_helpers_spec.lua
+  s_ba087a645d57d1::t_36a958b666abc6 32-34,66-78
+tests/test_cloudflare_ranges.py
+  s_ba087a645d57d1::t_d7ddace2e24106 295
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "34d34138d57702d404e1431eefdb0a660f94f3a4",
+  "prompts": {},
+  "sessions": {
+    "s_ba087a645d57d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70d4f6e5-c237-4137-8300-c670905254ec",
+        "model": "unknown"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

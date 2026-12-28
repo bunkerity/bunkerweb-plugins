@@ -1,0 +1,38 @@
+.tests/cloudflare/docker-compose.yml
+  s_e164e563f82833::t_0c4cb89b2cf886 31,51-56,81,83-85,89,97,100-101,109-110,119-120,125-135
+  s_e164e563f82833::t_1cb179e3782eb0 136
+.tests/cloudflare/cf-api-mock/app.py
+  s_e164e563f82833::t_974531ab503518 7-8,13-15,42,46,57,64,94-95
+  s_e164e563f82833::t_d6cc6307bbf0c4 27,80,139
+  s_e164e563f82833::t_0c4cb89b2cf886 18-19,76-77
+  s_e164e563f82833::t_75af8b4968ca4b 9,16-17,28-29,37-41,43-45,47-56,58-63,65-72,75,85-86,98,107-108,111-121,123-126,136-137,143,151,159
+.tests/cloudflare.sh
+  s_e164e563f82833::t_d6cc6307bbf0c4 188
+  s_e164e563f82833::t_2321ef0ef42f06 158-159
+  s_e164e563f82833::t_d2aa7568e0be2d 70-71,73-76,171,174
+  s_e164e563f82833::t_492b48ce4996f8 57-66,72,130-157,160-170,172-173,175-187,189-218
+  s_e164e563f82833::t_20ee0b8e04f97a 219
+.tests/cloudflare/daily.py
+  s_e164e563f82833::t_974531ab503518 1-31
+.tests/cloudflare/cfips-mock.conf
+  s_e164e563f82833::t_974531ab503518 8-14,16
+.tests/cloudflare/upstream.conf
+  s_e164e563f82833::t_0c4cb89b2cf886 1-2,8
+  s_e164e563f82833::t_974531ab503518 3-7,9-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "80fed2cbd14760d30d974b0fac8028533eb37200",
+  "prompts": {},
+  "sessions": {
+    "s_e164e563f82833": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ee3cfa55-223d-4ff6-9001-8f8c18631fc1",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

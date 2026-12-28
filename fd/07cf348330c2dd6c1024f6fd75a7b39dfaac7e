@@ -1,0 +1,59 @@
+.tests/cloudflare.sh
+  s_ba087a645d57d1::t_ec60613a0887e4 57-66,70-76,130-219
+.tests/cloudflare/cf-api-mock/app.py
+  s_ba087a645d57d1::t_e8a8046a24c2ad 7-9,13-19,27-29,37-72,75-77,80,85-86,94-95,98,107-108,111-121,123-126,136-137,139,143,151,159
+.tests/cloudflare/cfips-mock.conf
+  s_ba087a645d57d1::t_762893fcdd51ab 8-14,16
+.tests/cloudflare/daily.py
+  s_ba087a645d57d1::t_830727e77abce8 1-31
+.tests/cloudflare/docker-compose.yml
+  s_ba087a645d57d1::t_aedf0f2eac2ed1 31,51-56,81,83-85,89,97,100-101,109-110,119-120,125-136
+.tests/cloudflare/upstream.conf
+  s_ba087a645d57d1::t_19224706c260f7 1-10
+AGENTS.md
+  s_ba087a645d57d1::t_615ed240896763 41,107-110,125
+cloudflare/README.md
+  s_ba087a645d57d1::t_24b6b57f9b015e 8,32,40-45,54,69-73,80,86,89,100-103,110-112,114-119,128-160,166,168-171,183,192,205,211,224,226,245-256,259,267,279,281,290-309,312-317,325-328,333,336-340,349-353,359-361,373-377
+cloudflare/cloudflare.lua
+  s_ba087a645d57d1::t_906916db21fa34 35,111,202,247
+cloudflare/cloudflare_helpers.lua
+  s_ba087a645d57d1::t_adb38e04d8b733 54-59
+cloudflare/docs/diagram.mmd
+  s_ba087a645d57d1::t_a2d9cfd83b093a 3,27,35-40,49
+cloudflare/jobs/cf-aop-ca-download.py
+  s_ba087a645d57d1::t_198d231fe814c4 28-29,68,70
+cloudflare/jobs/cf-manage-origin-certs.py
+  s_ba087a645d57d1::t_ee11d3904943c9 14,30-32,139-140,173,209,223-224,227-231
+cloudflare/jobs/cf-trusted-ips-download.py
+  s_ba087a645d57d1::t_96584c3e717224 32-33,39-41,43
+cloudflare/jobs/cloudflare_helpers.py
+  s_ba087a645d57d1::t_6db01785193674 108-109
+cloudflare/plugin.json
+  s_ba087a645d57d1::t_723556ba614abf 29,141,159,236,248
+spec/cloudflare_helpers_spec.lua
+  s_ba087a645d57d1::t_ae19e12aeefe83 57-63
+tests/fake_scheduler.py
+  s_ba087a645d57d1::t_817e9a40c8a693 27-31,105
+tests/test_cloudflare_aop_certs.py
+  s_ba087a645d57d1::t_41f815e1408e24 16,349
+tests/test_cloudflare_jobs.py
+  s_ba087a645d57d1::t_98fb1e79d5cac9 18,115-116,135,146-148,150,184-185,334-365,388,409,414,423
+tests/test_cloudflare_ranges.py
+  s_ba087a645d57d1::t_5204c986c4cd3e 13,102,151,153,199-211
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fd07cf348330c2dd6c1024f6fd75a7b39dfaac7e",
+  "prompts": {},
+  "sessions": {
+    "s_ba087a645d57d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70d4f6e5-c237-4137-8300-c670905254ec",
+        "model": "unknown"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

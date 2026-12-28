@@ -1,0 +1,23 @@
+cloudflare/cloudflare_helpers.lua
+  s_e164e563f82833::t_b0e33d8452048d 30-35
+cloudflare/cloudflare.lua
+  s_e164e563f82833::t_b0e33d8452048d 33,109,184,229
+spec/cloudflare_helpers_spec.lua
+  s_e164e563f82833::t_b0e33d8452048d 17-23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "17e62faf717f5acbfb28763a3018a15c576c406e",
+  "prompts": {},
+  "sessions": {
+    "s_e164e563f82833": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ee3cfa55-223d-4ff6-9001-8f8c18631fc1",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

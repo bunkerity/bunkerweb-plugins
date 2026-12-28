@@ -1,0 +1,63 @@
+cloudflare/data/aop_ca.pem
+  s_8fb81824254d94::t_d5b39de3beb27c 1-35
+cloudflare/confs/default-server-http/cloudflare.conf
+  s_8fb81824254d94::t_08d393c1101019 4-6
+  s_8fb81824254d94::t_d1810e3e7ffb02 3,7-10
+cloudflare/confs/server-http/cloudflare-ssl.conf
+  s_8fb81824254d94::t_1eeaaf9b8c89c8 5-9,12
+  s_8fb81824254d94::t_d1810e3e7ffb02 3,10-11
+cloudflare/jobs/cf-aop-ca-download.py
+  s_05f791896d2ff5::t_686824fb890094 8
+  s_8fb81824254d94::t_730e2c6336d06b 32-33
+cloudflare/cloudflare.lua
+  s_8fb81824254d94::t_6664c53baf9df8 122-125,127,130-131,141,195-196,198-199,205
+  s_8fb81824254d94::t_56163ec963e8cd 77
+  s_8fb81824254d94::t_08d393c1101019 33,35,37-38,40,43,45-52,107,126,128-129,133-134,136-137,143-153,155-166,197,200-204,206-211,278-283,286,288,299,301-302,317-318,339,341-342,361,369
+cloudflare/jobs/cloudflare_ranges_helpers.py
+  s_8fb81824254d94::t_24d771c1387265 19-20
+  s_8fb81824254d94::t_0379836f7aa844 1-18,21-32
+tests/test_cloudflare_ranges.py
+  s_8fb81824254d94::t_d1810e3e7ffb02 138
+  s_8fb81824254d94::t_f0adf467bd0452 1-137,139-210
+cloudflare/data/trusted_ips.conf
+  s_8fb81824254d94::t_d5b39de3beb27c 1-26
+cloudflare/cloudflare_helpers.lua
+  s_8fb81824254d94::t_f0adf467bd0452 55-56
+  s_8fb81824254d94::t_4daae0ba687a6e 17-34,51-53,57-65,67
+cloudflare/jobs/cf-trusted-ips-download.py
+  s_05f791896d2ff5::t_5f4b53b23a3d65 8
+  s_8fb81824254d94::t_24d771c1387265 7,12,20-21,73-74,77,79-80,85-88,90-114
+spec/cloudflare_helpers_spec.lua
+  s_8fb81824254d94::t_4daae0ba687a6e 18-24
+  s_8fb81824254d94::t_e0b537034a8b13 44-65,72-109
+cloudflare/confs/server-http/cloudflare.conf
+  s_8fb81824254d94::t_d1810e3e7ffb02 3,7-10
+  s_8fb81824254d94::t_08d393c1101019 4-6
+cloudflare/confs/server-stream/cloudflare.conf
+  s_8fb81824254d94::t_08d393c1101019 5-7
+  s_8fb81824254d94::t_d1810e3e7ffb02 8-11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d836163cabad974159395c8dae3874a7f13f67df",
+  "prompts": {},
+  "sessions": {
+    "s_05f791896d2ff5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a5a6-59f9-73e2-9fd8-20ca6b3260c5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    },
+    "s_8fb81824254d94": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "cca45c1d-27d0-4289-962c-5a07d4cd1d00",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

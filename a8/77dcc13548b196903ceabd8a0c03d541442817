@@ -1,0 +1,63 @@
+cloudflare/README.md
+  s_ba087a645d57d1::t_4965b172bb5539 217-242
+cloudflare/jobs/cf-edge-ban-rule.py
+  s_ba087a645d57d1::t_3d3bc000292764 1-6
+cloudflare/jobs/cf-manage-aop-certs.py
+  s_ba087a645d57d1::t_25aa5e94b7de04 1-6
+cloudflare/jobs/cf-manage-origin-certs.py
+  s_ff05f7f334f136::t_99a651d46f0945 14,24-25,145,159-160,174,214,217
+cloudflare/jobs/cloudflare_client.py
+  s_e164e563f82833::t_00ce21f4663ed3 1-70
+cloudflare/jobs/cloudflare_helpers.py
+  s_ba087a645d57d1::t_1759eb0eaadb95 14,84-89
+cloudflare/plugin.json
+  s_ff05f7f334f136::t_f2a9081f750267 166-175,220-228,252-257,262-268
+tests/conftest.py
+  s_ba087a645d57d1::t_ac247c99f4e9ce 1,5-6
+tests/fake_scheduler.py
+  s_ba087a645d57d1::t_bb343a705f5702 1-116
+tests/test_cloudflare_client.py
+  s_6bdc1456a46e3f::t_f59ad6b01d41b9 1-73
+tests/test_cloudflare_jobs.py
+  s_ba087a645d57d1::t_8686d38aa55259 11,18-19,46-48,52,62-64,506
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a877dcc13548b196903ceabd8a0c03d541442817",
+  "prompts": {},
+  "sessions": {
+    "s_6bdc1456a46e3f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a5af-6e97-7e70-87bb-4dab89ab0d7f",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    },
+    "s_ba087a645d57d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70d4f6e5-c237-4137-8300-c670905254ec",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    },
+    "s_e164e563f82833": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ee3cfa55-223d-4ff6-9001-8f8c18631fc1",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    },
+    "s_ff05f7f334f136": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9d0cebc2-eb85-4c51-8e5c-e2ee70cc6b00",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

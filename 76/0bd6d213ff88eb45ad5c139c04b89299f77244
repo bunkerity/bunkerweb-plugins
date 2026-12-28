@@ -1,0 +1,33 @@
+cloudflare/jobs/cf-manage-origin-certs.py
+  s_edeba80228c045::t_342c1122bb1a7e 24,155,211
+cloudflare/jobs/cloudflare_client.py
+  s_edeba80228c045::t_cdedcf88473bdd 8,37-83
+tests/fake_scheduler.py
+  s_ba087a645d57d1::t_9c983eff2c5465 104-105,110-111
+tests/test_cloudflare_client.py
+  s_ba087a645d57d1::t_57b34eddb3e697 30,63-72,76-84,89
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "760bd6d213ff88eb45ad5c139c04b89299f77244",
+  "prompts": {},
+  "sessions": {
+    "s_ba087a645d57d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70d4f6e5-c237-4137-8300-c670905254ec",
+        "model": "unknown"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    },
+    "s_edeba80228c045": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a5ca-2541-7ea2-a647-3998c357d729",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

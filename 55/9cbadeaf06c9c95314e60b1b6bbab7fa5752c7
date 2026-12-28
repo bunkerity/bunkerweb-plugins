@@ -1,0 +1,65 @@
+cloudflare/README.md
+  s_ba087a645d57d1::t_6e68f89c8a606a 388
+cloudflare/ui/actions.py
+  s_ba087a645d57d1::t_58eb6a61b2fff0 13,237,239,244-245,260
+cloudflare/ui/locales/ar.json
+  s_ba087a645d57d1::t_83fa77fcd72856 334,344
+cloudflare/ui/locales/bn.json
+  s_ba087a645d57d1::t_39bba81414a28c 334,344
+cloudflare/ui/locales/br.json
+  s_ba087a645d57d1::t_40ecd17841c74d 334,344
+cloudflare/ui/locales/de.json
+  s_ba087a645d57d1::t_feea644f664cb4 334,344
+cloudflare/ui/locales/en.json
+  s_ba087a645d57d1::t_84fb8a8708cbda 334,344
+cloudflare/ui/locales/es.json
+  s_ba087a645d57d1::t_4894f0152f0e89 334,344
+cloudflare/ui/locales/fr.json
+  s_ba087a645d57d1::t_98a678d367fec6 334,344
+cloudflare/ui/locales/hi.json
+  s_ba087a645d57d1::t_73a6f91d42ad4f 334,344
+cloudflare/ui/locales/id.json
+  s_ba087a645d57d1::t_62d9710d2cc694 344
+cloudflare/ui/locales/it.json
+  s_ba087a645d57d1::t_6acc427ca25f94 334,344
+cloudflare/ui/locales/ja.json
+  s_ba087a645d57d1::t_f3e5fe1263f8fd 344
+cloudflare/ui/locales/ko.json
+  s_ba087a645d57d1::t_30d271e81473fa 344
+cloudflare/ui/locales/pl.json
+  s_ba087a645d57d1::t_b56b7379567f54 334,344
+cloudflare/ui/locales/pt.json
+  s_ba087a645d57d1::t_2f106fcbe68be8 334,344
+cloudflare/ui/locales/ru.json
+  s_ba087a645d57d1::t_f6ea0d14f1fb4e 334,344
+cloudflare/ui/locales/tl.json
+  s_ba087a645d57d1::t_a8309fe7cfb280 334,344
+cloudflare/ui/locales/tr.json
+  s_ba087a645d57d1::t_01de3fd09f15be 334,344
+cloudflare/ui/locales/tw.json
+  s_ba087a645d57d1::t_7dd03ad879b605 344
+cloudflare/ui/locales/ur.json
+  s_ba087a645d57d1::t_a3c7ef745b7376 334,344
+cloudflare/ui/locales/zh.json
+  s_ba087a645d57d1::t_b4b388c392f2fc 344
+cloudflare/ui/template.html
+  s_ba087a645d57d1::t_b777f3dba340e1 197-199,459
+tests/test_cloudflare_ui.py
+  s_ba087a645d57d1::t_ce43cef049a573 1620-1636
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "559cbadeaf06c9c95314e60b1b6bbab7fa5752c7",
+  "prompts": {},
+  "sessions": {
+    "s_ba087a645d57d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70d4f6e5-c237-4137-8300-c670905254ec",
+        "model": "unknown"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

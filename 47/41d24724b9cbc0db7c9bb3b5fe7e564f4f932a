@@ -1,0 +1,37 @@
+cloudflare/README.md
+  s_ba087a645d57d1::t_8d1b5d4806915a 390,553-555
+cloudflare/confs/server-http/cloudflare-ssl.conf
+  s_262709819d3618::t_39009e6c0f99c0 13
+cloudflare/jobs/cf-aop-ca-download.py
+  s_262709819d3618::t_09876cccc9682d 100-105
+cloudflare/ui/actions.py
+  s_ba087a645d57d1::t_8573c72f2ec23a 896
+tests/test_cloudflare_ranges.py
+  s_262709819d3618::t_3d2ce7b6aa8d98 286-304
+tests/test_cloudflare_ui.py
+  s_ba087a645d57d1::t_2656e5022aafa0 1757,1759-1760,1762
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4741d24724b9cbc0db7c9bb3b5fe7e564f4f932a",
+  "prompts": {},
+  "sessions": {
+    "s_262709819d3618": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0864d6e4-a9cc-47f9-99bf-bb2df13261d2",
+        "model": "unknown"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    },
+    "s_ba087a645d57d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70d4f6e5-c237-4137-8300-c670905254ec",
+        "model": "unknown"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

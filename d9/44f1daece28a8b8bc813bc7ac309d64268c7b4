@@ -1,0 +1,51 @@
+tests/test_dnsrecords_ui.py
+  s_e3e7b6ced88fea::t_85e3407e351422 1753-1754
+  s_e3e7b6ced88fea::t_ae31fb07ad3c49 834-836,840
+  s_e3e7b6ced88fea::t_9adf7e9e1477cb 1838
+  s_e3e7b6ced88fea::t_5ac763280fe7e7 1825-1827,1836
+.tests/dnsrecords.sh
+  s_e3e7b6ced88fea::t_ae31fb07ad3c49 15-24,48-49
+dnsrecords/ui/locales/fr.json
+  s_e3e7b6ced88fea::t_ae31fb07ad3c49 614,699-700
+dnsrecords/README.md
+  s_e3e7b6ced88fea::t_5ac763280fe7e7 263
+  s_e3e7b6ced88fea::t_ae31fb07ad3c49 93
+dnsrecords/jobs/dnsrecords_dns.py
+  s_e3e7b6ced88fea::t_ae31fb07ad3c49 117,123,153,156
+dnsrecords/ui/actions.py
+  s_e3e7b6ced88fea::t_85e3407e351422 1074-1075,1147-1150
+  s_e3e7b6ced88fea::t_ae31fb07ad3c49 1076
+  s_e3e7b6ced88fea::t_391028397a089a 1151-1152
+dnsrecords/ui/template.html
+  s_e3e7b6ced88fea::t_85e3407e351422 1858
+  s_e3e7b6ced88fea::t_ae31fb07ad3c49 1552-1553,1857
+dnsrecords/jobs/dnsrecords_rfc2136.py
+  s_e3e7b6ced88fea::t_ae31fb07ad3c49 217-219
+tests/test_dnsrecords_rfc2136.py
+  s_e3e7b6ced88fea::t_ae31fb07ad3c49 471-472
+tests/test_dnsrecords_dns.py
+  s_e3e7b6ced88fea::t_85e3407e351422 486,508,512
+  s_e3e7b6ced88fea::t_ae31fb07ad3c49 476-477
+dnsrecords/jobs/dnsrecords_cloudflare.py
+  s_e3e7b6ced88fea::t_ae31fb07ad3c49 17-19
+dnsrecords/ui/locales/en.json
+  s_e3e7b6ced88fea::t_ae31fb07ad3c49 614,699-700
+tests/test_dnsrecords_lexicon.py
+  s_e3e7b6ced88fea::t_ae31fb07ad3c49 383,1145,1188,1220
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d944f1daece28a8b8bc813bc7ac309d64268c7b4",
+  "prompts": {},
+  "sessions": {
+    "s_e3e7b6ced88fea": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "64d23975-c830-4523-b06c-769820bae4d8",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

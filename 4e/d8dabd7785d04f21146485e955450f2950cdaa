@@ -1,0 +1,19 @@
+tests/test_cloudflare_ban_rule.py
+  s_4d74c4b81f6163::t_786751607d4d5d 324
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4ed8dabd7785d04f21146485e955450f2950cdaa",
+  "prompts": {},
+  "sessions": {
+    "s_4d74c4b81f6163": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a426c2d7-21a9-41ce-9b09-4a6ac3410521",
+        "model": "unknown"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

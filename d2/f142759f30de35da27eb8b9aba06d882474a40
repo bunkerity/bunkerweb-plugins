@@ -1,0 +1,39 @@
+authentik/authentik_helpers.lua
+  s_eadca0c3319cbb::t_741fdb438fe503 64-65,68-72,75-78,113-121,130,138,141-149,162-164,167,198,204-205
+authentik/plugin.json
+  s_eadca0c3319cbb::t_741fdb438fe503 32
+authentik/ui/actions.py
+  s_eadca0c3319cbb::t_741fdb438fe503 22-26
+AGENTS.md
+  s_eadca0c3319cbb::t_a94db523315cc7 120
+authentik/README.md
+  s_eadca0c3319cbb::t_a94db523315cc7 231-235,262-263,265-270,279-281
+.tests/authentik/docker-compose.yml
+  s_eadca0c3319cbb::t_13dd76af6d622c 31-32,61,73,89-91,93
+spec/authentik_helpers_spec.lua
+  s_eadca0c3319cbb::t_13dd76af6d622c 69-72,77-93,164-165,192,194-195,244-266
+  s_eadca0c3319cbb::t_a00b30d548de92 193
+  s_eadca0c3319cbb::t_f88c9fe550a15d 267-268
+authentik/authentik.lua
+  s_eadca0c3319cbb::t_741fdb438fe503 74-87,95-97,153-162,166-170
+tests/test_authentik_ui.py
+  s_eadca0c3319cbb::t_13dd76af6d622c 93-105
+.tests/authentik.sh
+  s_eadca0c3319cbb::t_13dd76af6d622c 155-157,186-197,202-205,207,209-211,221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d2f142759f30de35da27eb8b9aba06d882474a40",
+  "prompts": {},
+  "sessions": {
+    "s_eadca0c3319cbb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c2f64dcc-94f5-4b56-9462-7d4898ddfe7f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

@@ -1,0 +1,26 @@
+authentik/authentik_helpers.lua
+  s_eadca0c3319cbb::t_d816abb8b58133 213-252
+authentik/authentik.lua
+  s_eadca0c3319cbb::t_d816abb8b58133 1,13,16-18,236-261
+  s_eadca0c3319cbb::t_c86f98d6b9ed94 262-263
+.tests/authentik.sh
+  s_eadca0c3319cbb::t_d2a83a5b63f0b8 193-222
+spec/authentik_helpers_spec.lua
+  s_eadca0c3319cbb::t_d816abb8b58133 237-287
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "309d4dfbb360cffdde37eb9d4f8c1bf14c63f478",
+  "prompts": {},
+  "sessions": {
+    "s_eadca0c3319cbb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c2f64dcc-94f5-4b56-9462-7d4898ddfe7f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

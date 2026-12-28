@@ -1,0 +1,24 @@
+authentik/README.md
+  s_eadca0c3319cbb::t_0d9f7f093c3eb3 8,12,14-20,24,30-31,48,70-73,82-84,86,89-91,99,192-198,201-227,233-275,328-332
+  s_eadca0c3319cbb::t_b14f8fc259e454 199-200,228-232
+authentik/docs/diagram.mmd
+  s_eadca0c3319cbb::t_0d9f7f093c3eb3 3,7,9-15,19,25-26,43
+AGENTS.md
+  s_eadca0c3319cbb::t_b14f8fc259e454 120
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e3262d21b56ba10e0421b85b49705a26336a7f0a",
+  "prompts": {},
+  "sessions": {
+    "s_eadca0c3319cbb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c2f64dcc-94f5-4b56-9462-7d4898ddfe7f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

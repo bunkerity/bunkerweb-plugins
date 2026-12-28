@@ -1,0 +1,48 @@
+spec/authentik_helpers_spec.lua
+  s_eadca0c3319cbb::t_de4dbecb5bddc7 288-312,325-347,378
+authentik/ui/template.html
+  s_eadca0c3319cbb::t_6cfd71cf745d9f 125-126,130,132-133,150-154,162-167,169,176-183,200,212,244,250-253
+authentik/authentik_helpers.lua
+  s_eadca0c3319cbb::t_f2e8b6b980d7e5 52-59,178-194,197,200,210-216,277-279,296,302-309
+  s_eadca0c3319cbb::t_25672fcf09883d 310
+.tests/authentik.sh
+  s_eadca0c3319cbb::t_de4dbecb5bddc7 149,214-223,226,254-255,257-264
+  s_eadca0c3319cbb::t_f2e8b6b980d7e5 256
+  s_eadca0c3319cbb::t_3835c6d8e2b87d 265
+tests/test_authentik_ui.py
+  s_eadca0c3319cbb::t_de4dbecb5bddc7 59-61,78,93-95,108,119-130,141,143,149-152
+  s_2572d4b825c9f2::t_a6af94988ceca8 153-157,205-206
+authentik/authentik.lua
+  s_eadca0c3319cbb::t_f2e8b6b980d7e5 21-22,148-150,154,174,272-285
+  s_eadca0c3319cbb::t_038d9705478527 286
+authentik/ui/actions.py
+  s_eadca0c3319cbb::t_f2e8b6b980d7e5 7,40-44,60,81-84,90,96,99-100
+AGENTS.md
+  s_eadca0c3319cbb::t_3d052f69a8c1fa 120
+authentik/README.md
+  s_eadca0c3319cbb::t_79ab6efd82b7d3 280-281
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7105e125f7df2d1b494c24612482b816a460c265",
+  "prompts": {},
+  "sessions": {
+    "s_2572d4b825c9f2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "812df963-9a03-473f-9e7a-79e23492c48d",
+        "model": "unknown"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    },
+    "s_eadca0c3319cbb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c2f64dcc-94f5-4b56-9462-7d4898ddfe7f",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

@@ -1,0 +1,43 @@
+.tests/cloudflare.sh
+  s_ba087a645d57d1::t_d705e8ced56526 206
+.tests/cloudflare/status.py
+  s_ba087a645d57d1::t_8fddeed2eeb8aa 37-40,46-47
+cloudflare/README.md
+  s_ba087a645d57d1::t_3d6535a849f0ca 341,389,541-544,621
+cloudflare/jobs/cf-aop-ca-download.py
+  s_ba087a645d57d1::t_fba8b09c83e067 6,18,36-64,89-90,99-107,130-135
+cloudflare/jobs/cf-edge-ban-rule.py
+  s_ba087a645d57d1::t_d8a9bcbd330c94 30,82-83,90,116,122,199,238-248
+cloudflare/jobs/cf-edge-ban-sync.py
+  s_ba087a645d57d1::t_1157070126ff70 56-60,292-295
+cloudflare/jobs/cf-manage-origin-certs.py
+  s_ba087a645d57d1::t_c9425b4cec9c21 122-124
+cloudflare/ui/actions.py
+  s_ba087a645d57d1::t_e961291e282127 249-269,380-384,411,700,718-720,738-743,776,782,813-814,820,954-958
+cloudflare/ui/template.html
+  s_ba087a645d57d1::t_f339130e49e7fd 590
+tests/test_cloudflare_ban_rule.py
+  s_ba087a645d57d1::t_79cbcee35cfdef 15,243,245,257,355-376,676
+tests/test_cloudflare_jobs.py
+  s_ba087a645d57d1::t_0646c96a0c9484 53,395-396,599-601,604-606,813-819,827
+tests/test_cloudflare_ranges.py
+  s_ba087a645d57d1::t_55affff5360272 286-309
+tests/test_cloudflare_ui.py
+  s_ba087a645d57d1::t_69bb6cf0b7357d 144-146,161,174,218-221,234-235,1107-1112,1271-1282,1477,1479-1481,1489-1504,1628-1648
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "55853852a2d1b0589e11de8d14942fb630bc7bdb",
+  "prompts": {},
+  "sessions": {
+    "s_ba087a645d57d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70d4f6e5-c237-4137-8300-c670905254ec",
+        "model": "unknown"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}

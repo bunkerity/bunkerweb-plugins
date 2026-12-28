@@ -1,0 +1,31 @@
+cloudflare/README.md
+  s_ba087a645d57d1::t_1c6e1a7e7bdc1e 321,561
+cloudflare/ui/actions.py
+  s_7efbeb22839f2d::t_6e90d251781f1f 719
+tests/test_cloudflare_ui.py
+  s_ba087a645d57d1::t_296a7dfa3b3236 1110-1113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "73af0de81a9891bda4fd11173c09a17302c2af32",
+  "prompts": {},
+  "sessions": {
+    "s_7efbeb22839f2d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b1d8-b96b-7ee3-b599-481e7957a563",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    },
+    "s_ba087a645d57d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70d4f6e5-c237-4137-8300-c670905254ec",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "AGASSEAU Alexandre <alexandre.agasseau@youkyi.fr>"
+    }
+  }
+}
