@@ -12,11 +12,12 @@ from base64 import b64encode
 from collections import defaultdict
 from contextlib import suppress
 from importlib import import_module
+from itertools import chain, repeat
 from operator import itemgetter
 from os import environ
 from subprocess import DEVNULL, PIPE, Popen
 from threading import Event, Timer
-from time import sleep
+from time import monotonic, sleep
 from typing import AbstractSet, Callable, Dict, Iterable, List, NamedTuple, Optional, Set, Tuple, Union
 
 if __name__ == "__main__":
@@ -27,9 +28,12 @@ from dnsrecords_dns import PublicZone  # type: ignore
 
 # Seconds without a new line after which the process is killed.
 SILENCE = 30
-# Seconds between the attempts to finish a swap, or to undo it: enough for a limit by the minute, and each one shorter than SILENCE.
+# Seconds between the attempts when a provider asks to slow down, the last one again and again: each one is shorter than SILENCE.
 # ponytail: fixed pauses, read Retry-After if a provider needs another rhythm
-PAUSES = (2, 5, 10, 15, 20, 20, 20)
+PAUSES = (2, 5, 10, 15, 20)
+# Seconds that all the attempts may take: to open a zone, when nothing can be said yet, then to read it or to change a name, then to put back what
+# the name had. The last two make more than the longest limit that is known, the five minutes of DNS Made Easy.
+OPENING, CHANGING, RESTORING = 20, 90, 240
 # All that the process gets of the environment, which holds every setting of every service. In either case, as the proxies are written in both.
 ENVIRONMENT = {
     *("PATH", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME"),
@@ -262,6 +266,13 @@ def _answering(records: List[Record]) -> Set[Tuple[str, str]]:
     return {key for key in _keys(records) if key[0] in {"A", "AAAA", "CNAME"}}
 
 
+def _without_retries(provider) -> None:
+    """These modules try again for minutes without a word, and the process would be killed: Zone does it in their place."""
+    from requests.adapters import HTTPAdapter  # type: ignore
+
+    sys.modules[type(provider).__module__].HTTPAdapter = lambda max_retries: HTTPAdapter()
+
+
 def _mended(module: str, provider) -> Callable:
     """What lists the records with this module, once what it gets wrong is put right."""
     send = provider._request
@@ -307,10 +318,13 @@ def _mended(module: str, provider) -> Callable:
             for value in rrset.get("records") or [{"alias_to": rrset.get("alias_to")}]
         ]
     elif module == "dnsmadeeasy":
+        _without_retries(provider)
         # The API leaves the target empty when it is the apex.
         # https://github.com/octodns/octodns-dnsmadeeasy/blob/main/octodns_dnsmadeeasy/__init__.py ("change relative values to absolute")
         listed_by_module = provider.list_records
         return lambda **filters: [{**row, "content": row["content"] or "@"} for row in listed_by_module(**filters)]
+    elif module == "porkbun":
+        _without_retries(provider)
     elif module == "powerdns":
         # lexicon 3.25 (BunkerWeb 1.6.17) puts any target in the zone, even with a final dot.
         clean = provider._clean_content
@@ -341,20 +355,26 @@ class Zone:
         # The module for Hetzner is an envelope around one of two others.
         self.provider = getattr(self.provider, "_hetzner_impl", self.provider)
         self._list = _mended(self.module.name, self.provider)
+        if self.module.name in {"dnsmadeeasy", "porkbun"}:
+            send = self.provider._request
+            self.provider._request = lambda *args, **options: self._patiently(lambda: send(*args, **options))
         # The modules use it too, to choose what they delete.
         self.provider.list_records = self._listed
+        # Called at each step, and around each pause, to show that the process is not stuck.
+        self.alive: Callable = lambda: None
+        # Whether a name may have lost its records: the next ones would lose theirs as well.
+        self.halted = False
+        self._until = monotonic() + OPENING
         self.provider.authenticate()
         self._known: Dict[str, List[Record]] = defaultdict(list)
-        # Called while a write waits, to show that the process is not stuck.
-        self.alive: Callable = lambda: None
 
     def _patiently(self, call: Callable, anything: bool = False):
         """The result of a call, made again for a while if the provider asks to slow down, or after any error."""
-        for pause in PAUSES:
+        for pause in chain(PAUSES, repeat(PAUSES[-1])):
             try:
                 return call()
             except Exception as error:
-                if not anything and not _limited(_problem(error)):
+                if monotonic() + pause > self._until or not anything and not _limited(_problem(error)):
                     raise
             if hasattr(self.provider, "_zone_data"):
                 # The module for PowerDNS changes its copy of the zone before it asks.
@@ -362,7 +382,6 @@ class Zone:
             self.alive()
             sleep(pause)
             self.alive()
-        return call()
 
     def _full(self, name: str) -> str:
         """The name in full, from any of the forms that the modules use: app, app.example.com., @, @.example.com or .example.com."""
@@ -412,10 +431,12 @@ class Zone:
         return {"type": rtype, "content": content, "ttl": int(row.get("ttl") or 0), "proxied": None}
 
     def records(self, name: str) -> List[Record]:
+        self.alive()
         return [self._record(row) for row in self.provider.list_records(name=self._given(name))]
 
     def load(self) -> None:
         """Read all the names at once, where one name costs as much."""
+        self._until = monotonic() + CHANGING
         if not self.module.by_name:
             for row in self.provider.list_records():
                 self._known[self._full(row["name"])].append(self._record(row))
@@ -435,6 +456,7 @@ class Zone:
         return self._known.get(name, [])
 
     def _create(self, name: str, record: Record) -> None:
+        self.alive()
         rtype, content, ttl = record["type"], record["content"], record["ttl"]
         ttl = next((allowed for allowed in self.module.ttls if allowed >= ttl), ttl)
         if self.module.name == "hetzner":
@@ -445,6 +467,7 @@ class Zone:
             raise Refused
 
     def _delete(self, name: str, record: Record, kept: AbstractSet[Tuple[str, str]] = frozenset()) -> None:
+        self.alive()
         rows = self.provider.list_records(name=self._given(name))
         # In this very answer, since the module for PowerDNS writes it back: it may come from a copy that is late.
         if not kept <= _keys(map(self._record, rows)):
@@ -462,6 +485,17 @@ class Zone:
 
     def _exchange(self, name: str, old: List[Record], new: List[Record]) -> None:
         """Replace all the addresses of a name with a CNAME, or the opposite, in the only request that PowerDNS needs for it."""
+        # Each time, as an attempt that failed may have been made, and somebody may have changed the name during a pause.
+        found = _answering(self.records(name))
+        if found == _keys(new):
+            return
+        if found != _keys(old):
+            raise Problem("provider_error", detail="changed meanwhile")
+        types = {record["type"] for record in old + new}
+        # The copy of the zone that was read just above.
+        replaced = [rrset for rrset in self.provider.zone_data()["rrsets"] if rrset["type"] in types and self._full(rrset["name"]) == name]
+        if any(record.get("disabled") for rrset in replaced for record in rrset["records"]):
+            raise Problem("provider_error", detail="a disabled record would be lost")
         owner = self.provider._fqdn_name(self._given(name))
         rrsets = [{"name": owner, "type": rtype, "changetype": "DELETE", "records": []} for rtype in sorted({record["type"] for record in old})]
         for rtype in sorted({record["type"] for record in new}):
@@ -476,6 +510,7 @@ class Zone:
             self.provider._zone_data = None
 
     def apply(self, name: str, delete: List[Record], create: List[Record], known: Optional[List[Record]] = None) -> List[Record]:
+        self._until = monotonic() + CHANGING
         before = self.records(name)
         if known is not None and _answering(before) != _answering(known):
             raise Problem("provider_error", detail="changed meanwhile")
@@ -506,6 +541,9 @@ class Zone:
                     if _key(record) not in _keys(found):
                         self._create(name, record)
                 found = self.records(name)
+                if not _keys(old) <= _keys(found):
+                    # Refused without a word, or not shown yet.
+                    raise Problem("not_applied")
             return found
 
         failure = None
@@ -537,13 +575,16 @@ class Zone:
                     raise
                 found = []
             if not done(found):
+                self._until = monotonic() + RESTORING
                 found = self._patiently(put_back, anything=True)
             if done(found):
                 return found
         except Exception as error:
             problem = _problem(error)
-            # One that stops the run comes first: the next names would be emptied as well.
+            self.halted = bool(old and wanted)
+            # One that stops the run comes first.
             raise _copy(problem if _stops(problem) else failure or problem, uncertain=True) from None
+        self.halted = not _keys(old) <= _keys(found) and not kept <= _keys(found)
         raise _copy(failure or Problem("not_applied"), uncertain=_keys(found) != _keys(before))
 
     def _settled(self, name: str, enough: Callable) -> List[Record]:
@@ -561,7 +602,9 @@ def _status(error: BaseException) -> Optional[int]:
     response = getattr(error, "response", None)
     if isinstance(response, dict):  # botocore
         return response.get("ResponseMetadata", {}).get("HTTPStatusCode")
-    return getattr(response, "status_code", None)
+    status = getattr(response, "status_code", None)
+    # What DNS Made Easy answers in place of a 429.
+    return 429 if status == 400 and "Rate limit exceeded" in response.text else status
 
 
 def _problem(error: BaseException, opening: bool = False) -> Problem:
@@ -606,9 +649,9 @@ def _main() -> None:
     def say(**line) -> None:
         print(json.dumps(line), file=output, flush=True)
 
-    def tell(problem: Problem, **line) -> bool:
-        """Whether the next requests would fail too."""
-        stop = _stops(problem)
+    def tell(problem: Problem, halted: bool = False, **line) -> bool:
+        """Whether to stop there."""
+        stop = halted or _stops(problem)
         say(**line, code=problem.code, params=problem.params, uncertain=problem.uncertain, stop=stop)
         return stop
 
@@ -628,7 +671,7 @@ def _main() -> None:
         try:
             say(name=change["name"], records=zone.read(change["name"]) if reading else zone.apply(**change))
         except Exception as error:
-            if tell(_problem(error), name=change["name"]):
+            if tell(_problem(error), zone.halted, name=change["name"]):
                 return
 
 

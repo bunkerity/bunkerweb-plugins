@@ -5,7 +5,7 @@ import re
 import sys
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from io import BytesIO
+from io import BytesIO, StringIO
 from itertools import groupby, product
 from os import environ
 from pathlib import Path
@@ -773,7 +773,13 @@ class PowerDNS(BaseHTTPRequestHandler):
             return self.reply(status)
         rrsets = server.stale and server.stale.pop(0) or server.rrsets
         shown = [
-            {"name": f"{name}.", "type": rtype, "ttl": ttl, "comments": [], "records": [{"content": content, "disabled": False} for content in contents]}
+            {
+                "name": f"{name}.",
+                "type": rtype,
+                "ttl": ttl,
+                "comments": [],
+                "records": [{"content": content, "disabled": (name, content) in server.disabled} for content in contents],
+            }
             for (name, rtype), (ttl, contents) in rrsets.items()
         ]
         self.reply(200, {"kind": "Native", "rrsets": shown})
@@ -813,6 +819,8 @@ def powerdns():
         ("lab.example.com", "NS"): (900, ["ns1.example.org."]),
     }
     server.log, server.stale, server.interfere, server.patches = [], [], lambda method, change: None, 0
+    # Name and content.
+    server.disabled = set()
     server.credentials = {"endpoint": f"http://127.0.0.1:{server.server_port}", "api_key": "SECRET"}
     server.zone = lambda: Zone("pdns", _options("pdns", server.credentials), "example.com")
     Thread(target=server.serve_forever, daemon=True).start()
@@ -822,8 +830,17 @@ def powerdns():
 
 
 @pytest.fixture(autouse=True)
-def no_pause(monkeypatch):
-    monkeypatch.setattr(dnsrecords_lexicon, "sleep", lambda seconds: None)
+def clock(monkeypatch):
+    """The time, which only the pauses move forward."""
+    now = [0.0]
+    monkeypatch.setattr(dnsrecords_lexicon, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
+    monkeypatch.setattr(dnsrecords_lexicon, "monotonic", lambda: now[0])
+    return now
+
+
+def silence(signs, clock):
+    """The longest time without a word."""
+    return max(after - before for before, after in zip([0, *signs], [*signs, clock[0]]))
 
 
 @pytest.fixture
@@ -864,15 +881,15 @@ def test_an_address_that_is_not_ours_is_not_swept_away_by_a_swap(powerdns):
 
 @pytest.mark.parametrize("status", [429, 503])
 @pytest.mark.parametrize("name, old, new", [("www.example.com", NAME, NEW), ("free.example.com", OLD, NAME)])
-def test_a_swap_waits_when_the_provider_asks_to_slow_down(name, old, new, status, powerdns, by_halves):
+def test_a_swap_waits_when_the_provider_asks_to_slow_down(name, old, new, status, powerdns, by_halves, clock):
     powerdns.rrsets[name, old["type"]] = (old["ttl"], [f"{old['content']}." if old["type"] == "CNAME" else old["content"]])
     zone, signs = powerdns.zone(), []
-    zone.alive = lambda: signs.append(powerdns.patches)
+    zone.alive = lambda: signs.append(clock[0])
     # From the second write on, for four requests.
     powerdns.interfere = lambda method, change: status if change and 2 <= powerdns.patches < 6 else None
     assert zone.apply(name, [old], [new]) == [new]
     # Before and after each pause, as the process is killed when it says nothing.
-    assert len(signs) == 8 and max(dnsrecords_lexicon.PAUSES) < dnsrecords_lexicon.SILENCE
+    assert silence(signs, clock) == 15 and clock[0] == 32
 
 
 def test_what_was_deleted_comes_back_even_if_the_provider_asks_to_slow_down(powerdns, by_halves):
@@ -885,16 +902,125 @@ def test_what_was_deleted_comes_back_even_if_the_provider_asks_to_slow_down(powe
     assert powerdns.rrsets == before
 
 
-def test_a_limit_that_lasts_stops_the_run(powerdns, by_halves):
+def test_a_limit_that_lasts_stops_the_run(powerdns, by_halves, clock):
     """Nothing more can be done for this name, but the next ones are left alone."""
-    waited = []
+    signs = []
     powerdns.interfere = lambda method, change: 429 if change and powerdns.patches > 1 else None
     zone = powerdns.zone()
-    zone.alive = lambda: waited.append(1)
+    zone.alive = lambda: signs.append(clock[0])
     with pytest.raises(Problem) as raised:
         zone.apply("www.example.com", [NAME], [NEW])
     assert raised.value.uncertain and dnsrecords_lexicon._stops(raised.value)
-    assert len(waited) == 4 * len(dnsrecords_lexicon.PAUSES)
+    assert silence(signs, clock) < dnsrecords_lexicon.SILENCE and 300 < clock[0] < 340
+
+
+@pytest.mark.parametrize("provider, refusal", [("porkbun", (503, {})), ("dnsmadeeasy", (400, {"error": ["Rate limit exceeded"]}))])
+@pytest.mark.parametrize("lasting, ending", [(60, "changed"), (200, "restored"), (3600, "empty")])
+def test_the_modules_that_wait_by_themselves(provider, refusal, lasting, ending, sent, tmp_path, monkeypatch, clock):
+    """The limit is reached right after the deletion: every request is refused from then on, even to read."""
+    zone, signs, limit, rows = sent(provider, tmp_path), [], [], [("app", "A", "203.0.113.7")]
+    monkeypatch.setitem(globals(), "ROWS", rows)
+    answered = requests.adapters.HTTPAdapter.send
+
+    def send(self, request, **options):
+        assert self.max_retries.total == 0, "the module would wait without a word"
+        if limit and clock[0] < limit[0]:
+            response = requests.Response()
+            response.status_code, response._content = refusal[0], json.dumps(refusal[1]).encode()
+            return response
+        response = answered(self, request, **options)
+        if request.method == "DELETE" or "/delete/" in request.url:
+            rows.clear()
+            limit.append(clock[0] + lasting)
+        elif request.method == "POST" and ("/create/" in request.url or provider == "dnsmadeeasy"):
+            body = json.loads(request.body)
+            rows.append((body["name"], body["type"], body.get("content") or body["value"]))
+        return response
+
+    monkeypatch.setattr("requests.adapters.HTTPAdapter.send", send)
+    zone.alive = lambda: signs.append(clock[0])
+    change = "app.example.com", [record("A", "203.0.113.7")], [NAME]
+    if ending == "changed":
+        assert [(row["type"], row["content"]) for row in zone.apply(*change)] == [("CNAME", "bw.example.net")]
+    else:
+        with pytest.raises(Problem):
+            zone.apply(*change)
+        assert rows == ([("app", "A", "203.0.113.7")] if ending == "restored" else [])
+    assert zone.halted is (ending == "empty")
+    assert silence(signs, clock) < dnsrecords_lexicon.SILENCE and clock[0] < 350
+
+
+@pytest.mark.parametrize("status", [403, 422, 500, 502])
+def test_a_name_that_cannot_be_restored_stops_the_account(status, powerdns, by_halves, monkeypatch, capsys):
+    """Whatever the reason: the next names would be emptied as well."""
+    names = [f"n{number}.example.com" for number in range(4)]
+    powerdns.rrsets = {(name, "A"): (600, ["203.0.113.7"]) for name in names}
+    powerdns.interfere = lambda method, change: status if change and change[2] else None
+    request = {"provider": "pdns", "options": _options("pdns", powerdns.credentials), "zone": "example.com"}
+    request["changes"] = [{"name": name, "delete": [OLD], "create": [NAME]} for name in names]
+    monkeypatch.setattr("sys.stdin", StringIO(json.dumps(request)))
+    monkeypatch.setattr("logging.disable", lambda level: None)
+    dnsrecords_lexicon._main()
+    (last,) = [line for line in map(json.loads, capsys.readouterr().out.splitlines()) if "name" in line]
+    assert (last["name"], last["uncertain"], last["stop"]) == (names[0], True, True)
+    assert list(powerdns.rrsets) == [(name, "A") for name in names[1:]]
+
+
+def test_a_name_that_cannot_be_read_after_a_swap_stops_the_account(powerdns, by_halves):
+    zone = powerdns.zone()
+    powerdns.interfere = lambda method, change: 500 if powerdns.patches else None
+    with pytest.raises(Problem) as raised:
+        zone.apply("www.example.com", [NAME], [NEW])
+    assert raised.value.uncertain and zone.halted
+
+
+def test_a_refusal_that_changes_nothing_does_not_stop_the_account(powerdns, by_halves):
+    zone = powerdns.zone()
+    powerdns.interfere = lambda method, change: 422 if change and change[1:] == ("A", ["203.0.113.9"]) else None
+    with pytest.raises(Problem):
+        zone.apply("www.example.com", [NAME], [NEW])
+    assert not zone.halted
+
+
+@pytest.mark.parametrize("old, new, disabled", [(OLD, NAME, "203.0.113.50"), (NAME, NEW, "203.0.113.50"), (OLD, NAME, "former.example.net.")])
+def test_a_swap_never_loses_a_disabled_record(old, new, disabled, powerdns):
+    contents = {"A": ["203.0.113.7"]} if old == OLD else {"CNAME": ["bw.example.net."]}
+    contents.setdefault("CNAME" if disabled.endswith(".") else "A", []).append(disabled)
+    powerdns.rrsets = {("web.example.com", rtype): (old["ttl"], values) for rtype, values in contents.items()}
+    powerdns.disabled = {("web.example.com", disabled)}
+    before, zone = dict(powerdns.rrsets), powerdns.zone()
+    with pytest.raises(Problem) as raised:
+        zone.apply("web.example.com", [old], [new])
+    assert (raised.value.params, raised.value.uncertain) == ({"detail": "a disabled record would be lost"}, False)
+    assert powerdns.rrsets == before and powerdns.log == [] and not zone.halted
+
+
+def test_a_swap_is_not_tried_again_on_a_name_that_changed(powerdns):
+    def interfere(method, change):
+        if change:
+            powerdns.rrsets["app.example.com", "A"] = (600, ["203.0.113.7", "203.0.113.93"])
+            return 503
+
+    powerdns.interfere, zone = interfere, powerdns.zone()
+    with pytest.raises(Problem) as raised:
+        zone.apply("app.example.com", [OLD], [NAME])
+    assert raised.value.params == {"detail": "changed meanwhile"} and powerdns.patches == 1
+    assert powerdns.rrsets["app.example.com", "A"][1] == ["203.0.113.7", "203.0.113.93"] and not zone.halted
+
+
+def test_a_swap_that_was_made_in_spite_of_the_answer_is_not_sent_again(powerdns):
+    zone = powerdns.zone()
+    patch = zone.provider._patch
+
+    def made(*args, **options):
+        patch(*args, **options)
+        response = requests.Response()
+        response.status_code = 503
+        raise requests.HTTPError(response=response)
+
+    zone.provider._patch = made
+    del powerdns.rrsets["app.example.com", "TXT"]
+    assert zone.apply("app.example.com", [OLD], [NAME]) == [NAME] and powerdns.patches == 1
 
 
 def test_a_deletion_refused_for_a_while_is_still_made(powerdns, by_halves):
