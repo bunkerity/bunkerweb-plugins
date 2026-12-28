@@ -249,8 +249,8 @@ def test_waits_until_every_customer_certificate_is_delivered(job, caplog):
     assert job.run() == 1
     assert set(job.state()["zones"]["zone"]["certificates"]) == {pin(first.certificate), pin(second.certificate)}
     assert any(r.levelname == "WARNING" and "example.com" in r.message and "expir" in r.message for r in caplog.records)
-    # A thirtieth of what is left to the one that Cloudflare presents, when that is less than a day.
-    job.now += timedelta(hours=22)
+    # The whole day, although one of them expires within a month: Cloudflare presents neither yet.
+    job.now += timedelta(hours=23)
     assert job.run() == 1
     job.settings.update.assert_not_called()
     job.now += timedelta(hours=1)
@@ -260,6 +260,21 @@ def test_waits_until_every_customer_certificate_is_delivered(job, caplog):
     job.certs.create.assert_not_called()
     job.certs.delete.assert_not_called()
     assert "never-log-this" not in caplog.text + job.cache.get_cache(STATE).decode()
+
+
+@pytest.mark.parametrize("days", (-1, 2))
+def test_an_old_certificate_does_not_shorten_the_wait_before_the_first_activation(job, days):
+    """With zone AOP off, Cloudflare presents nothing whose expiry would have to be beaten."""
+    job.remote["zone"].append(customer_cert(days=days))
+    assert job.run() == 1
+    for hours in (1, 22):
+        job.now += timedelta(hours=hours)
+        assert job.run() == 1
+    job.certs.create.assert_not_called()
+    job.settings.update.assert_not_called()
+    job.now += timedelta(hours=1)
+    assert job.run() == 1
+    job.settings.update.assert_called_once_with(zone_id="zone", enabled=True)
 
 
 def test_ignores_expired_and_removed_certificates(job, caplog):
@@ -593,7 +608,9 @@ def test_replaces_the_certificate_that_cloudflare_presents_once_expired(job, cap
 def test_renews_its_certificate_whatever_older_ones_say(job):
     job.remote["zone"] = [customer_cert(days=3650), customer_cert(days=1)]
     job.now += timedelta(days=2)
-    for _ in range(3):
+    assert job.run() == 1
+    job.now += timedelta(days=1)
+    for _ in range(2):
         assert job.run() == 1
     assert len(job.remote["zone"]) == 3
     job.now += timedelta(days=701)

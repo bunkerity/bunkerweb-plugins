@@ -215,8 +215,8 @@
       "text": "Tidak ada tanda bahwa plugin menyaring kunjungan layanan ini."
     },
     "closed": {
-      "title": "Hanya Cloudflare",
-      "text": "Hanya kunjungan yang lewat Cloudflare yang bisa masuk."
+      "title": "Kunjungan langsung diblokir",
+      "text": "Kunjungan yang tidak lewat Cloudflare ditolak, kecuali dari klien dalam daftar putih BunkerWeb dan alamat yang ditambahkan sebagai tepercaya."
     },
     "watch": {
       "title": "Dipantau, tidak diblokir",
@@ -252,7 +252,7 @@
     },
     "effect": {
       "no": "Siapa pun yang tahu alamat server Anda akan bisa masuk tanpa lewat Cloudflare.",
-      "yes": "Hanya kunjungan yang lewat Cloudflare yang akan masuk, bahkan kunjungan Anda pun ditolak jika langsung ke server. Pastikan dulu layanan ini berstatus Proxied (awan oranye) di halaman DNS Cloudflare.",
+      "yes": "Kunjungan yang tidak lewat Cloudflare akan ditolak, bahkan kunjungan Anda jika langsung ke server. Hanya klien dalam daftar putih BunkerWeb dan alamat yang ditambahkan sebagai tepercaya yang tetap bisa masuk. Pastikan dulu layanan ini berstatus Proxied (awan oranye) di halaman DNS Cloudflare.",
       "detect": "BunkerWeb dalam mode deteksi untuk layanan ini: kunjungan ini hanya akan dicatat.",
       "paused": "Cloudflare dijeda untuk {{names}}: pengunjungnya langsung ke server Anda, dan semuanya akan ditolak.",
       "outside": "Nama-nama ini tidak ada di domain Cloudflare mana pun yang bisa dibaca token: {{names}}. Jika pengunjungnya langsung ke server Anda, semuanya akan ditolak.",

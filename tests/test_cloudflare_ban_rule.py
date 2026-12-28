@@ -463,32 +463,51 @@ def test_a_failed_removal_is_tried_again(waf, failing):
     assert waf.rules["zone"] == []
 
 
-def test_a_new_list_name_replaces_the_rule(waf):
+def test_a_new_list_name_moves_the_rule_in_place(waf):
     """The former list is no longer updated: its rule would keep blocking addresses that BunkerWeb has released."""
     waf.rules["zone"] = other_rules()
     waf.verified("former")
     assert waf.run(CLOUDFLARE_BAN_LIST_NAME="former") == 0
-    assert waf.rules["zone"][-1].expression == expression(A, ban_list="former")
+    placed = waf.rules["zone"][-1]
+    assert placed.expression == expression(A, ban_list="former")
+    placed.action, placed.enabled, placed.description = "managed_challenge", False, "paused by Ops"
     waf.events.clear()
     waf.verified()
     assert waf.run() == 0
-    assert [event for event in waf.events if event[0] in ("create", "delete")] == [("delete", "zone"), ("create", "zone")]
+    assert [action for action, _ in waf.events if action != "zones"] == ["get", "write", "edit"]
     *others, rule = waf.rules["zone"]
-    assert (rule.ref, rule.expression) == ("bunkerweb_bans", expression(A))
+    assert vars(rule) == vars(placed) | {"ref": "bunkerweb_bans", "expression": expression(A)}
     assert others == other_rules()
     assert waf.run(CLOUDFLARE_EDGE_BAN_RULE="no") == 0
     assert waf.rules["zone"] == other_rules()
 
 
-def test_a_former_rule_that_cannot_be_removed_is_not_lost(waf):
+@pytest.mark.parametrize("change", ({}, {"CLOUDFLARE_BAN_LIST_NAME": "former"}, {"CLOUDFLARE_EDGE_BAN_RULE": "no"}))
+def test_a_refused_move_leaves_the_former_rule_in_place(waf, change):
     waf.verified("former")
     assert waf.run(CLOUDFLARE_BAN_LIST_NAME="former") == 0
+    waf.rules["zone"][0].description = "paused by Ops"
+    waf.verified()
+    waf.errors["edit", "zone"] = APIError(400, "refused")
+    assert waf.run() == 2
+    assert [rule.expression for rule in waf.rules["zone"]] == [expression(A, ban_list="former")]
+    waf.errors.clear()
+    waf.verified(change.get("CLOUDFLARE_BAN_LIST_NAME", "bunkerweb_bans"))
+    assert waf.run(**change) == 0
+    expected = [] if "CLOUDFLARE_EDGE_BAN_RULE" in change else [expression(A, ban_list=change.get("CLOUDFLARE_BAN_LIST_NAME", "bunkerweb_bans"))]
+    assert [rule.expression for rule in waf.rules["zone"]] == expected
+
+
+def test_a_former_rule_next_to_the_new_one_is_removed_even_after_a_failure(waf):
+    waf.verified("former")
+    assert waf.run(CLOUDFLARE_BAN_LIST_NAME="former") == 0
+    waf.rules["zone"].append(Rule(**vars(waf.rules["zone"][0]) | {"id": "next", "ref": "bunkerweb_bans", "expression": expression(A)}))
     waf.verified()
     waf.errors["delete", "zone"] = APIError(500, "unavailable")
     assert waf.run() == 2
     waf.errors.clear()
     assert waf.run() == 0
-    assert [rule.ref for rule in waf.rules["zone"]] == ["bunkerweb_bans"]
+    assert [rule.id for rule in waf.rules["zone"]] == ["next"]
 
 
 def test_each_zone_gets_the_names_of_its_own_services(waf):

@@ -215,8 +215,8 @@
       "text": "Walang patunay na sinasala ng plugin ang mga pagbisita sa serbisyong ito."
     },
     "closed": {
-      "title": "Cloudflare lang",
-      "text": "Ang mga pagbisitang dumadaan sa Cloudflare lang ang nakakapasok."
+      "title": "Naka-block ang direktang pagbisita",
+      "text": "Tinatanggihan ang mga pagbisitang hindi dumadaan sa Cloudflare, maliban sa mga client na nasa whitelist ng BunkerWeb at sa mga address na idinagdag bilang pinagkakatiwalaan."
     },
     "watch": {
       "title": "Binabantayan, hindi bina-block",
@@ -252,7 +252,7 @@
     },
     "effect": {
       "no": "Kahit sinong nakakaalam ng address ng iyong server ay makakalampas sa Cloudflare.",
-      "yes": "Ang mga pagbisitang dumadaan sa Cloudflare lang ang makakapasok, at pati ikaw ay hindi makakapasok kung direkta ka sa server. Tiyakin muna na Proxied (orange na ulap) ang serbisyong ito sa pahinang DNS ng Cloudflare.",
+      "yes": "Tatanggihan ang mga pagbisitang hindi dumadaan sa Cloudflare, pati ang sa iyo kung direkta ka sa server. Ang mga client na nasa whitelist ng BunkerWeb at ang mga address na idinagdag bilang pinagkakatiwalaan lang ang makakapasok pa rin. Tiyakin muna na Proxied (orange na ulap) ang serbisyong ito sa pahinang DNS ng Cloudflare.",
       "detect": "Nasa detection mode ang BunkerWeb para sa serbisyong ito: itatala lang ang mga pagbisitang ito.",
       "paused": "Naka-pause ang Cloudflare para sa {{names}}: direktang pumupunta sa iyong server ang mga bisita nito, at tatanggihan silang lahat.",
       "outside": "Wala ang mga pangalang ito sa alinmang Cloudflare domain na nababasa ng token: {{names}}. Kung direktang pumupunta sa iyong server ang mga bisita nila, tatanggihan silang lahat.",

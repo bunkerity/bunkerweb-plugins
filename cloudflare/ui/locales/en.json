@@ -215,8 +215,8 @@
       "text": "Nothing shows that the plugin filters the visits of this service."
     },
     "closed": {
-      "title": "Cloudflare only",
-      "text": "Only the visits that come through Cloudflare get in."
+      "title": "Direct visits blocked",
+      "text": "The visits that bypass Cloudflare are refused, except those of the clients that BunkerWeb whitelists and of the addresses added as trusted."
     },
     "watch": {
       "title": "Watched, not blocked",
@@ -252,7 +252,7 @@
     },
     "effect": {
       "no": "Anyone who knows the address of your server will be able to go around Cloudflare.",
-      "yes": "Only the visits that go through Cloudflare will get in, not even yours if you go straight to the server. First make sure that this service is Proxied (orange cloud) in the DNS page of Cloudflare.",
+      "yes": "The visits that bypass Cloudflare will be refused, even yours if you go straight to the server. Only the clients that BunkerWeb whitelists and the addresses added as trusted will still get in. First make sure that this service is Proxied (orange cloud) in the DNS page of Cloudflare.",
       "detect": "BunkerWeb is in detection mode for this service: these visits will only be noted.",
       "paused": "Cloudflare is paused for {{names}}: its visitors come straight to your server, and all of them will be refused.",
       "outside": "These names are in none of the Cloudflare domains that the token can read: {{names}}. If their visitors come straight to your server, all of them will be refused.",

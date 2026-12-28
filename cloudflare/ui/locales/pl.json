@@ -215,8 +215,8 @@
       "text": "Nic nie potwierdza, że wtyczka filtruje wizyty w tej usłudze."
     },
     "closed": {
-      "title": "Tylko Cloudflare",
-      "text": "Wchodzą tylko wizyty przechodzące przez Cloudflare."
+      "title": "Wizyty bezpośrednie blokowane",
+      "text": "Wizyty omijające Cloudflare są odrzucane, z wyjątkiem klientów z białej listy BunkerWeb i adresów dodanych jako zaufane."
     },
     "watch": {
       "title": "Obserwacja bez blokady",
@@ -252,7 +252,7 @@
     },
     "effect": {
       "no": "Każdy, kto zna adres Twojego serwera, będzie mógł ominąć Cloudflare.",
-      "yes": "Wejdą tylko wizyty przechodzące przez Cloudflare. Nawet Twoje zostaną odrzucone, jeśli połączysz się prosto z serwerem. Najpierw upewnij się, że na stronie DNS w Cloudflare ta usługa ma stan Proxied (pomarańczowa chmurka).",
+      "yes": "Wizyty omijające Cloudflare zostaną odrzucone, nawet Twoje, jeśli połączysz się prosto z serwerem. Nadal wejdą tylko klienci z białej listy BunkerWeb i adresy dodane jako zaufane. Najpierw upewnij się, że na stronie DNS w Cloudflare ta usługa ma stan Proxied (pomarańczowa chmurka).",
       "detect": "Dla tej usługi BunkerWeb działa w trybie wykrywania: te wizyty będą tylko odnotowywane.",
       "paused": "Cloudflare jest wstrzymany dla {{names}}: odwiedzający trafiają prosto na Twój serwer i wszyscy zostaną odrzuceni.",
       "outside": "Te nazwy nie należą do żadnej z domen w Cloudflare, które token może odczytać: {{names}}. Jeśli ich odwiedzający trafiają prosto na Twój serwer, wszyscy zostaną odrzuceni.",

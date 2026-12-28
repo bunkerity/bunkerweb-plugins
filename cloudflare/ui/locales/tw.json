@@ -215,8 +215,8 @@
       "text": "沒有任何跡象顯示外掛程式在過濾此服務的造訪。"
     },
     "closed": {
-      "title": "僅限 Cloudflare",
-      "text": "只有經過 Cloudflare 的造訪能進入。"
+      "title": "直接造訪已封鎖",
+      "text": "繞過 Cloudflare 的造訪會被拒絕，但 BunkerWeb 白名單中的用戶端和新增為可信任的位址除外。"
     },
     "watch": {
       "title": "觀察中，未封鎖",
@@ -252,7 +252,7 @@
     },
     "effect": {
       "no": "任何知道您伺服器位址的人都將能繞過 Cloudflare。",
-      "yes": "只有經過 Cloudflare 的造訪能進入，您自己直接連伺服器也不行。請先確認此服務在 Cloudflare 的 DNS 頁面中為 Proxied（橘色雲朵）。",
+      "yes": "繞過 Cloudflare 的造訪將被拒絕，您自己直接連伺服器也不行。只有 BunkerWeb 白名單中的用戶端和新增為可信任的位址仍能進入。請先確認此服務在 Cloudflare 的 DNS 頁面中為 Proxied（橘色雲朵）。",
       "detect": "此服務的 BunkerWeb 處於偵測模式：這些造訪只會被記錄。",
       "paused": "{{names}} 的 Cloudflare 已暫停：其訪客會直接連到您的伺服器，他們將全部被拒絕。",
       "outside": "這些名稱不在權杖可讀取的任何 Cloudflare 網域中：{{names}}。如果其訪客直接連到您的伺服器，他們將全部被拒絕。",

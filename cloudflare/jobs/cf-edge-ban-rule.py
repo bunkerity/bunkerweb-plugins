@@ -136,10 +136,11 @@ def sync_zone(zone_id, zone, token, names):
     former = owned_rules(rules, placed, saved.get("id")) if placed else []
     # An outage or a lost token must not lift the protection of a service that still wants it.
     names = names | {name for name in UNKNOWN for rule in former if dumps(name) in rule.expression}
-    # Check the new reference for conflicts before deleting the former rule.
+    # Check the new reference for conflicts before changing the former rule. It moves to the new list in place: the zone is
+    # never without a rule, and needs no room for a second one.
     current = former
     if names and placed != LIST_NAME:
-        current = owned_rules(rules, LIST_NAME)
+        current = owned_rules([rule for rule in rules if rule not in former], LIST_NAME) or former
 
     account = API.accounts.get(zone_id)
     proof = VERIFIED.get(account, {})
@@ -156,9 +157,8 @@ def sync_zone(zone_id, zone, token, names):
             raise ValueError(f"{len(hosts)} server names make an expression of {len(expression)} characters, Cloudflare accepts {MAX_EXPRESSION}")
         return expression
 
-    # Validate the replacement before deleting a former rule.
     new_expression = expression_for(names) if names and verified and not current else None
-    obsolete = former if names and placed != ref else []
+    obsolete = former if names and current is not former else []
     keep, covered = [], set()
     for rule in current:
         hosts = names
@@ -182,7 +182,7 @@ def sync_zone(zone_id, zone, token, names):
         for rule, expression in keep:
             if rule.expression != expression:
                 definition = {name: value for name, value in rule.to_dict(mode="json").items() if name not in READ_ONLY}
-                rulesets.rules.edit(rule.id, ruleset_id=ruleset.id, zone_id=zone_id, extra_body=definition | {"expression": expression})
+                rulesets.rules.edit(rule.id, ruleset_id=ruleset.id, zone_id=zone_id, extra_body=definition | {"ref": ref, "expression": expression})
                 LOGGER.info(f"Updated the edge ban rule {ref} of {zone}")
     elif not new_expression:
         remember(zone_id)

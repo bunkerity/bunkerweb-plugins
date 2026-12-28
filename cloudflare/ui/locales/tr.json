@@ -215,8 +215,8 @@
       "text": "Eklentinin bu servisin ziyaretlerini filtrelediğini gösteren bir şey yok."
     },
     "closed": {
-      "title": "Yalnızca Cloudflare",
-      "text": "Yalnızca Cloudflare üzerinden gelen ziyaretler içeri girer."
+      "title": "Doğrudan ziyaretler engelleniyor",
+      "text": "Cloudflare'i atlayan ziyaretler reddedilir; BunkerWeb'in beyaz listesindeki istemciler ve güvenilir olarak eklenen adresler hariç."
     },
     "watch": {
       "title": "İzleniyor, engellenmiyor",
@@ -252,7 +252,7 @@
     },
     "effect": {
       "no": "Sunucunuzun adresini bilen herkes Cloudflare'i atlayabilecek.",
-      "yes": "Yalnızca Cloudflare üzerinden gelen ziyaretler içeri girecek; doğrudan sunucuya giderseniz sizinkiler bile reddedilecek. Önce Cloudflare'in DNS sayfasında bu servisin Proxied (turuncu bulut) olduğundan emin olun.",
+      "yes": "Cloudflare'i atlayan ziyaretler reddedilecek; doğrudan sunucuya giderseniz sizinkiler bile. Yalnızca BunkerWeb'in beyaz listesindeki istemciler ve güvenilir olarak eklenen adresler girmeye devam edecek. Önce Cloudflare'in DNS sayfasında bu servisin Proxied (turuncu bulut) olduğundan emin olun.",
       "detect": "BunkerWeb bu servis için tespit modunda: bu ziyaretler yalnızca not edilecek.",
       "paused": "Cloudflare şu adlar için duraklatılmış: {{names}}. Ziyaretçileri doğrudan sunucunuza geliyor ve hepsi reddedilecek.",
       "outside": "Bu adlar, token'ın okuyabildiği Cloudflare alan adlarının hiçbirinde değil: {{names}}. Ziyaretçileri doğrudan sunucunuza geliyorsa hepsi reddedilecek.",

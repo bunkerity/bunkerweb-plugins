@@ -122,8 +122,9 @@ def manage_zone(client, zone_id, name, previous, accepted):
     path = checked_cache_path(KEY_DIR, f"aop-{zone_id}.pem")
     uploaded = False
     # Before Cloudflare presents something new: a day, for the instances that were offline when it was delivered, then less as
-    # the expiry of what it presents comes closer. A scheduler recreated every day loses the pair, and starts over each time.
-    grace = min(timedelta(days=1), (end - NOW) / 30) if presented else timedelta(days=1)
+    # the expiry of what it presents comes closer. While zone AOP is off, it presents none of them, and
+    # there is no expiry to beat. A scheduler recreated every day loses the pair, and starts over each time.
+    grace = min(timedelta(days=1), (end - NOW) / 30) if presented and enabled else timedelta(days=1)
     waited = NOW - datetime.fromisoformat(previous.get("changed", NOW.isoformat())) >= grace
     if renew:
         cert, key = staged_pair(path, name)

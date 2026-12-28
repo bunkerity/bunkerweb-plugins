@@ -215,8 +215,8 @@
       "text": "Nada indica que el plugin filtre las visitas de este servicio."
     },
     "closed": {
-      "title": "Solo Cloudflare",
-      "text": "Solo entran las visitas que pasan por Cloudflare."
+      "title": "Visitas directas bloqueadas",
+      "text": "Se rechazan las visitas que evitan Cloudflare, salvo las de los clientes en la lista blanca de BunkerWeb y las de las direcciones añadidas como de confianza."
     },
     "watch": {
       "title": "Vigilado, sin bloqueo",
@@ -252,7 +252,7 @@
     },
     "effect": {
       "no": "Cualquiera que conozca la dirección de tu servidor podrá evitar Cloudflare.",
-      "yes": "Solo entrarán las visitas que pasen por Cloudflare: también se rechazarán las tuyas si vas directamente al servidor. Antes, asegúrate de que este servicio está en Proxied (nube naranja) en la página DNS de Cloudflare.",
+      "yes": "Se rechazarán las visitas que evitan Cloudflare, incluso las tuyas si vas directamente al servidor. Solo seguirán entrando los clientes en la lista blanca de BunkerWeb y las direcciones añadidas como de confianza. Antes, asegúrate de que este servicio está en Proxied (nube naranja) en la página DNS de Cloudflare.",
       "detect": "BunkerWeb está en modo de detección para este servicio: estas visitas solo se anotarán.",
       "paused": "Cloudflare está en pausa para {{names}}: sus visitantes llegan directamente a tu servidor y se rechazará a todos.",
       "outside": "Estos nombres no están en ninguno de los dominios de Cloudflare que el token puede leer: {{names}}. Si sus visitantes llegan directamente a tu servidor, se rechazará a todos.",

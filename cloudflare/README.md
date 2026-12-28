@@ -326,14 +326,14 @@ In `zone` scope, the plugin creates a client certificate, uploads it to Cloudfla
 - **Durable Objects** (Cloudflare Workers) reach your server without this certificate. BunkerWeb would deny their requests.
 - **Per-hostname certificates** take precedence at Cloudflare, and the plugin doesn't manage them. If you use some, stay in `global` scope and set `CLOUDFLARE_AOP_CA_URL` to the CA that signed them, in `log` mode until the `cf-aop-ca-download` job has succeeded: the plugin doesn't use the shared CA in its place, with one exception. If you set this URL while upgrading from 1.14, the CA that 1.14 had downloaded stays in use until then. Give the scheduler a volume for `/data` as well: without it, `enforce` mode denies everything each time the scheduler starts, until its jobs are done.
 
-**Then set `CLOUDFLARE_AOP_SCOPE=zone`, while the scheduler can reach all your instances.** Cloudflare must never present a certificate that they don't know yet: in `enforce` mode, one that misses this step denies everything until the pass that follows its return. The `cf-manage-aop-certs` job takes one step at a time, the first one right away and the others every hour:
+**Then set `CLOUDFLARE_AOP_SCOPE=zone`, while the scheduler can reach all your instances.** Cloudflare must never present a certificate that they don't know yet: in `enforce` mode, one that misses this step denies everything until the pass that follows its return. The job stops sending the certificate two days after the last change: restart an instance that comes back later. The `cf-manage-aop-certs` job takes one step at a time, the first one right away and the others every hour:
 
 1. It creates the certificate and sends it to the instances, without its private key.
 2. A day later, it uploads the certificate and its key to Cloudflare, deletes the key and turns on the `Zone-level` setting: from now on, Cloudflare presents this certificate.
 3. It sees that the certificate is active and waits 25 hours, because Cloudflare can resume for a day the TLS sessions that it opened with the shared certificate.
 4. BunkerWeb no longer accepts the shared certificate, and the scheduler logs `Zone AOP for example.com is ready to reject the shared certificate`.
 
-This takes a little more than two days, and the [status page](#status-page) shows how far it has got: the step that each service has reached, and when the change should be over. In the meantime BunkerWeb accepts both certificates, and you are as protected as in `global` scope. During step 2, Cloudflare may present no certificate for a moment, and `enforce` denies the visits that come right then. To let them in, stay in `log` until the status page shows that Cloudflare received the certificate. NGINX also reloads once an hour, for about three days at first, then for two days when a new certificate is delivered and when an old one goes away: that is how an instance that was unreachable still learns about it.
+This takes a little more than two days, and the [status page](#status-page) shows how far it has got: the step that each service has reached, and when the change should be over. In the meantime BunkerWeb accepts both certificates, and you are as protected as in `global` scope. During step 2, Cloudflare may present no certificate for a moment, and `enforce` denies the visits that come right then. To let them in, stay in `log` until the status page shows that Cloudflare received the certificate. NGINX also reloads once an hour, for about four days at first, then for two days when a new certificate is delivered and when an old one goes away: that is how an instance that was unreachable in the meantime still learns about it.
 
 > [!NOTE]
 > If you skipped the steps above and Authenticated Origin Pulls was never on in the zone, `enforce` denies everything until step 2: Cloudflare has no certificate to present.
@@ -385,7 +385,7 @@ With `CLOUDFLARE_EDGE_BAN_RULE=yes`, the plugin creates a WAF custom rule in the
 - **It doesn't know the exceptions of BunkerWeb.** The list holds the bans of all your services. Cloudflare applies them even if this service is in `SECURITY_MODE=detect`, or has the address in its whitelist. To never lock yourself out, add a `Skip` rule for your own addresses.
 - **It goes away with the setting.** The plugin removes it when you turn off `CLOUDFLARE_EDGE_BAN_RULE` or the sync: the list would no longer follow the bans, and would go on blocking addresses that BunkerWeb has released. Do so before you uninstall the plugin or delete its token: nothing else removes the rule. If its token no longer reaches the zone, the plugin tries again every hour for a month, and the status page reminds you of it. Your other rules are never touched, even those on the same list. If one of them has the name of the list as its reference (`ref`), the job reports a conflict and changes nothing.
 - **It stays when the sync fails**, because of a revoked token for example. The list no longer follows the bans either, and the `cf-edge-ban-sync` job logs an error every minute: if that lasts, turn off `CLOUDFLARE_EDGE_BAN_RULE`. When the revoked token is `CLOUDFLARE_API_TOKEN`, the plugin can't remove the rule either: turn it off in the Cloudflare dashboard.
-- **Its reference is the name of the list.** If you change `CLOUDFLARE_BAN_LIST_NAME`, the plugin creates a new rule and removes the former one, along with the action and the state you had chosen. The former list stays in your account.
+- **Its reference is the name of the list.** If you change `CLOUDFLARE_BAN_LIST_NAME`, the plugin moves its rule to the new list, and keeps the action and the state you had chosen. The former list stays in your account.
 - **`CLOUDFLARE_API_TOKEN` writes it**, not the token of the list. If the services of a zone have different tokens, the plugin uses the one of the first service, in the order of `SERVER_NAME`, that has the setting: this token needs the permissions.
 - **It takes one custom rule per zone**, out of 5 on the Free plan, 20 on Pro, 100 on Business and 1,000 on Enterprise.
 - **It holds about 150 server names per zone.** Cloudflare limits an expression to 4,096 characters. Beyond that, the job logs an error and leaves the existing rule as it is.
@@ -399,6 +399,7 @@ With `CLOUDFLARE_EDGE_BAN_RULE=yes`, the plugin creates a WAF custom rule in the
 ## Several deployments
 
 - **On the same Cloudflare account**, give each BunkerWeb deployment that syncs its bans its own `CLOUDFLARE_BAN_LIST_NAME`. With the same name, the second one doesn't sync, because the list isn't its own; with its own, each one also has its own rule. The Free plan only allows one list per account, so only one deployment can sync its bans there.
+- **A copy of the database**, for a staging environment for example, believes that it owns the same list and the same rules: it removes the bans that it doesn't have. Remove the Cloudflare tokens from the copy before you start it. Another list name, or turning the sync off, isn't enough: the copy would then change or remove the rule of the original.
 - **On the same zone**, deployments in `zone` scope should share a certificate that you uploaded yourself (see [Your own zone only](#your-own-zone-only)). Otherwise, when one of them uploads a new certificate, the others refuse it until their next pass.
 
 # Status page
@@ -407,7 +408,7 @@ In BunkerWeb's web UI, open `Cloudflare` under `Plugins Pages` in the menu. The 
 
 - **Whether something is wrong**, in one sentence, then a few figures.
 - **[What to fix](#to-fix)**, from the most urgent, with the services or domains concerned and what to do. The exact names of the settings, permissions and jobs are under `Technical details`.
-- **Your services**, each with who gets in: `Cloudflare only`, `Watched, not blocked` or `Open to direct visits`. Open one to see its details and to [change it](#changing-a-service-from-the-page).
+- **Your services**, each with who gets in: `Direct visits blocked`, `Watched, not blocked` or `Open to direct visits`. Open one to see its details and to [change it](#changing-a-service-from-the-page).
 - **Suspicious visits**: those that failed a check, with one line for each service and check, how many were `Blocked` or `Let in`, and the addresses that they come from. `Let in before blocking was turned on` means that none came in since the first one blocked. [Authenticated Origin Pulls](#authenticated-origin-pulls) explains how to read them before you require the certificate.
 - **Addresses banned at Cloudflare**, if you [sync your bans](#edge-bans): each address with the reason, the service, and when its ban started and ends. If the last sync failed, this is the last known list, with its date: Cloudflare may block something else. The `Bans` page of the web UI lifts them.
 
@@ -533,8 +534,10 @@ If you come from 1.14:
 - **Cloudflare Access headers are now stripped from untrusted connections**, like the
   other `CF-*` headers. This also applies behind any proxy whose address BunkerWeb
   doesn't trust, such as `cloudflared` if you use Cloudflare Tunnel, or a load balancer
-  between Cloudflare and BunkerWeb: add its address to
-  `CLOUDFLARE_ADDITIONAL_TRUSTED_FROM`.
+  between Cloudflare and BunkerWeb. Add its address to
+  `CLOUDFLARE_ADDITIONAL_TRUSTED_FROM` only if it accepts nothing but the connections of
+  Cloudflare. Otherwise, anyone who reaches it directly could choose their own address,
+  forge these headers and get past `CLOUDFLARE_DENY_NON_TRUSTED_IPS`.
 - **Your origin certificates stay in place.** The plugin keeps those it issued, now
   renews them before they expire, and no longer revokes the others it finds in the
   zone.
