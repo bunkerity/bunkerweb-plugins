@@ -189,6 +189,9 @@ describe("authentik helpers", function()
 				["/api/public/..\\admin"] = "/api/public/..%5cadmin",
 				["/api/public/%2e%2e/admin"] = "/api/public/%252e%252e/admin",
 				["/api/public/y"] = "/api/public/x/../y",
+				-- An upstream that parses a URL takes what follows "//" for a host.
+				["/api/public/x"] = "//api/public/x",
+				["/api/public/z"] = "/%2Fapi/public/z",
 				-- "." in a protecting regex does not match a newline.
 				["/api/public/x\n5"] = "/api/public/x%0a5",
 				-- Overlong UTF-8 for a dot, which old servers still decode.
@@ -201,6 +204,7 @@ describe("authentik helpers", function()
 			assert.is_false(decide(rules, "/api/public/a", "/api/public/a?next=/../b;c")[1])
 			assert.is_false(decide(rules, "/api/public/100%.pdf", "/api/public/100%25.pdf")[1])
 			assert.is_false(decide(rules, "/api/public/v1..2")[1])
+			assert.is_false(decide(rules, "/api/public/x", "/api//public/x")[1])
 		end)
 	end)
 
@@ -307,6 +311,7 @@ describe("authentik helpers", function()
 		end)
 		it("refuses a path the upstream may resolve elsewhere", function()
 			assert.is_false(helpers.is_outpost_uri("/ak/..;/admin", "/ak/..;/admin", "/ak"))
+			assert.is_false(helpers.is_outpost_uri("/ak/admin", "//ak/admin", "/ak"))
 		end)
 	end)
 

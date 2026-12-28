@@ -259,15 +259,16 @@ If two rules have the same URL, the one that protects wins.
   working while Authentik is down.
 - **Ambiguous paths stay protected.** NGINX and the application may not resolve
   `/api/public/..;/admin` to the same place, so an exemption is refused when the
-  requested path contains `/..`, a backslash, a `;`, a control character or a
-  double-encoded character.
+  requested path starts with `//`, or contains `/..`, a backslash, a `;`, a control
+  character or a double-encoded character.
   An open location called with `;jsessionid=...` therefore asks for a login.
 - **Rules use the decoded path.** Write `/my docs`, not `/my%20docs`.
 - **An invalid rule closes everything.** If a regex does not compile, or a path is
   encoded, does not start with `/` or contains `//`, all the exemptions of the service
   are disabled and the error log names the rule: `invalid AUTHENTIK_LOCATION_URL ...`.
 - **With a custom `rewrite`, both URIs count.** The one the client asked for and the one
-  it is rewritten to must both be open.
+  it is rewritten to must both be open. This needs BunkerWeb 1.6.17 or later: before
+  that, a rewritten request skips the access checks of every plugin, this one included.
 
 ## Trying rules from the web UI
 

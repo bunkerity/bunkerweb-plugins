@@ -168,11 +168,15 @@ end
 -- A path nginx and the upstream may not resolve to the same place: Tomcat reads /a/..;/b as
 -- /b and /a;/b as /a/b, IIS reads a backslash as a slash, and a leftover %XX may be decoded
 -- a second time. A control character escapes the "." of a protecting regex, and \192 or \193
--- only occur in overlong UTF-8, which old servers read as ASCII. An exemption granted on
--- nginx's reading would then open another URI.
+-- only occur in overlong UTF-8, which old servers read as ASCII. nginx merges a leading "//",
+-- after which a URL parser expects a host: //a/b is /b on a. An exemption granted on nginx's
+-- reading would then open another URI.
 function _M.is_suspicious_path(request_uri)
 	local path = decode(match(request_uri, "^[^?]*"))
-	return find(path, "/..", 1, true) ~= nil or find(path, "[\\;%c\192\193]") ~= nil or find(path, "%%%x%x") ~= nil
+	return find(path, "^//") ~= nil
+		or find(path, "/..", 1, true) ~= nil
+		or find(path, "[\\;%c\192\193]") ~= nil
+		or find(path, "%%%x%x") ~= nil
 end
 
 local DEFAULT_OUTPOST_PATH = "/outpost.goauthentik.io"

@@ -155,6 +155,7 @@ location_cases="200 /api/public/x
 302 /api/public;/admin
 302 /api/public/%2e%2e/admin
 302 /api/public/secret
+302 //api/public/x
 302 /api/public/x%0ay"
 echo "ℹ️ T9: location rules decide which URIs need authentik ..."
 while read -r expected uri ; do
