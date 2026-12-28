@@ -55,6 +55,11 @@ services:
       - aop.example.com_CLOUDFLARE_AOP_MODE=enforce
       - aop.example.com_CLOUDFLARE_DENY_NON_TRUSTED_IPS=no
       - aop.example.com_AUTO_REDIRECT_HTTP_TO_HTTPS=no
+      # BunkerWeb's whitelist ends the checks before those of the plugin. No lookup of the clients' names.
+      - aop.example.com_USE_WHITELIST=yes
+      - aop.example.com_WHITELIST_RDNS=
+      - aop.example.com_WHITELIST_URI=^/public
+      - aop.example.com_WHITELIST_USER_AGENT=monitorbot
       # One address outside Cloudflare, trusted by hand on a single service, as for cloudflared.
       - www.example.com_CLOUDFLARE_ADDITIONAL_TRUSTED_FROM=192.0.2.30
       # Otherwise NGINX answers 400 past a hundred headers, before the plugin can hide the last ones.

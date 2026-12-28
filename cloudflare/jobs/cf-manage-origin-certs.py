@@ -52,6 +52,14 @@ def needs_renewal(files, domains, cert_type):
     )
 
 
+def usable_pair(files):
+    try:
+        cert = x509.load_pem_x509_certificate(files["origin_cert.pem"])
+        return cert.public_key() == serialization.load_pem_private_key(files["private.key"], password=None).public_key()
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
 def already_gone(error):
     message = str(error).casefold()
     return getattr(error, "status_code", None) == 404 or "failed to read certificate from database" in message or "already revoked" in message
@@ -178,7 +186,7 @@ def manage_service(service, token):
         changed = bool(files) or (directory / "csr.conf").is_file()
         files = {}
 
-    if enabled and not active:
+    if enabled and not (active and usable_pair(files)):
         # The instances may have no other valid certificate until the next one reaches them: its week starts over.
         since = datetime.now(timezone.utc).isoformat()
         retired, failed = [item | {"since": since} for item in previous if item["id"] != cert_id], False

@@ -106,6 +106,13 @@ function cloudflare:set()
 	if not self:is_needed() then
 		return self:ret(true, "set not needed")
 	end
+	-- Not in access(), which a client in BunkerWeb's whitelist never reaches.
+	if self.variables["CLOUDFLARE_STRIP_SPOOFED_HEADERS"] == "yes" then
+		local verdict = self:trust_verdict()
+		if verdict then
+			strip_cf_headers(verdict ~= "ko")
+		end
+	end
 	local https_configured = "no"
 	-- Only advertise HTTPS as configured once an origin certificate is actually
 	-- loaded for this server, otherwise BunkerWeb may enable a TLS vhost with no
@@ -353,15 +360,8 @@ function cloudflare:access()
 	-- for a visitor turned away by a wrong setting at Cloudflare.
 	local peer = var.realip_remote_addr
 	local deny = self.variables["CLOUDFLARE_DENY_NON_TRUSTED_IPS"] == "yes"
-	local strip = self.variables["CLOUDFLARE_STRIP_SPOOFED_HEADERS"] == "yes"
-	local verdict
-	if deny or strip then
-		verdict = self:trust_verdict()
-	end
-	if verdict and strip then
-		strip_cf_headers(verdict ~= "ko")
-	end
-	if deny and verdict == "ko" then
+	local verdict = deny and self:trust_verdict()
+	if verdict == "ko" then
 		return deny_untrusted(self, peer)
 	end
 

@@ -131,7 +131,8 @@ scheduled jobs in the BunkerWeb scheduler.
    list (cached for 24 h, or until the ranges change). With
    `CLOUDFLARE_STRIP_SPOOFED_HEADERS=yes`, an untrusted peer loses every `CF-*`
    header it sent, including those of Cloudflare Access (`Cf-Access-Jwt-Assertion`,
-   ...), and `True-Client-IP`. With `CLOUDFLARE_DENY_NON_TRUSTED_IPS=yes`, its
+   ...), and `True-Client-IP`. This already happens in the `set` phase, before
+   BunkerWeb's whitelist can end the checks. With `CLOUDFLARE_DENY_NON_TRUSTED_IPS=yes`, its
    request is denied. The stream `preread` phase enforces only this IP trust check
    (no header stripping, no mTLS).
 3. If `CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS=yes` (and the core mTLS plugin is off),
@@ -170,9 +171,11 @@ every day. Without a token, the job only logs a warning and changes nothing.
   `CLOUDFLARE_ORIGIN_CERT_TYPE` change, or when it was revoked at Cloudflare. A new
   `CLOUDFLARE_ORIGIN_CERT_VALIDITY` only applies to the next certificate.
 - **Without interruption:** the new certificate is served first, and the old one is
-  revoked seven days later. If the new one can't be issued, the old one stays in
-  service. If the new one can't be checked at Cloudflare, or was revoked there in the
-  meantime, the old one is kept until another one has been sent for a week.
+  revoked at the first successful check once seven days have passed, whether or not
+  the new one has reached every instance. If the new one can't be issued, the old one
+  stays in service. It is also kept while the new one can't be checked at Cloudflare.
+  If the new one was revoked there, or if its files are damaged, the old one is kept
+  until another one has been sent for a week.
 - **Sent again for a week:** the job sends a new certificate, the very first one
   included, to every instance again each day, which reloads NGINX. An instance that
   was unreachable still gets it in time.
@@ -321,7 +324,7 @@ In `zone` scope, the plugin creates a client certificate, uploads it to Cloudfla
 - **Custom hostnames** (Cloudflare for SaaS) don't belong to the zone. Leave their services in `global` scope, where the certificate of the zone is accepted too, unless you changed `CLOUDFLARE_AOP_CA_URL`: with another CA, a service only accepts the certificate of the zone that the requested name belongs to, as `cf-manage-aop-certs` found it with the token of the service, `CLOUDFLARE_ZONE_ID` included. Without a token that can read this zone, it accepts none of them.
 - **A service accepts the certificate of each of its zones**, whichever of its names is asked for. If different people manage these zones, give each zone a service of its own.
 - **Durable Objects** (Cloudflare Workers) reach your server without this certificate. BunkerWeb would deny their requests.
-- **Per-hostname certificates** take precedence at Cloudflare, and the plugin doesn't manage them. If you use some, stay in `global` scope and set `CLOUDFLARE_AOP_CA_URL` to the CA that signed them, in `log` mode until the `cf-aop-ca-download` job has succeeded: the plugin never uses the shared CA in its place. Give the scheduler a volume for `/data` as well: without it, `enforce` mode denies everything each time the scheduler starts, until its jobs are done.
+- **Per-hostname certificates** take precedence at Cloudflare, and the plugin doesn't manage them. If you use some, stay in `global` scope and set `CLOUDFLARE_AOP_CA_URL` to the CA that signed them, in `log` mode until the `cf-aop-ca-download` job has succeeded: the plugin doesn't use the shared CA in its place, with one exception. If you set this URL while upgrading from 1.14, the CA that 1.14 had downloaded stays in use until then. Give the scheduler a volume for `/data` as well: without it, `enforce` mode denies everything each time the scheduler starts, until its jobs are done.
 
 **Then set `CLOUDFLARE_AOP_SCOPE=zone`, while the scheduler can reach all your instances.** Cloudflare must never present a certificate that they don't know yet: in `enforce` mode, one that misses this step denies everything until the pass that follows its return. The `cf-manage-aop-certs` job takes one step at a time, the first one right away and the others every hour:
 
@@ -528,8 +531,9 @@ If you come from 1.14:
   redirects it to HTTPS. If your zone is in `Flexible` mode, move it to
   `Full (strict)`, or go back to `log`, before you upgrade.
 - **Cloudflare Access headers are now stripped from untrusted connections**, like the
-  other `CF-*` headers. If you use Cloudflare Tunnel, requests come from
-  `cloudflared` and not from a Cloudflare address: add its address to
+  other `CF-*` headers. This also applies behind any proxy whose address BunkerWeb
+  doesn't trust, such as `cloudflared` if you use Cloudflare Tunnel, or a load balancer
+  between Cloudflare and BunkerWeb: add its address to
   `CLOUDFLARE_ADDITIONAL_TRUSTED_FROM`.
 - **Your origin certificates stay in place.** The plugin keeps those it issued, now
   renews them before they expire, and no longer revokes the others it finds in the
@@ -640,7 +644,7 @@ Start with the [status page](#status-page): it reports many of these problems, a
   logs it, only if no list of ranges can be read (neither the downloaded one nor the
   one shipped with the plugin) or if the check itself fails. Authenticated Origin
   Pulls in `enforce` mode never does. Clients in BunkerWeb's own whitelist skip both
-  checks and keep the headers they sent.
+  checks, but still lose the Cloudflare headers when their address isn't trusted.
 - **The deny decision can't be spoofed.** The trust verdict is computed against
   `realip_remote_addr` — the real TCP peer of the connection — not against any
   client-supplied header, so an attacker connecting directly to the origin can't
