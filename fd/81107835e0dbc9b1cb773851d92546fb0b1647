@@ -1,0 +1,22 @@
+.tests/authentik.sh
+  h_a33a1e80933106 238-261
+.tests/authentik/docker-compose.yml
+  h_a33a1e80933106 77-79,105-107
+.tests/authentik/mock-outpost.conf
+  h_a33a1e80933106 26
+authentik/README.md
+  h_a33a1e80933106 101,104-106
+authentik/confs/server-http/authentik.conf
+  h_a33a1e80933106 20-21,23-24,28,49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fd81107835e0dbc9b1cb773851d92546fb0b1647",
+  "prompts": {},
+  "humans": {
+    "h_a33a1e80933106": {
+      "author": "TheophileDiot <tdiot@bunkerity.com>"
+    }
+  }
+}
