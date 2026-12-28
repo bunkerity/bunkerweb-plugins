@@ -964,7 +964,9 @@ provider ~ "_" ~ one.key %}
               {{ data.info_texts["account.choose"] }}
             </option>
             {% for id, provider in data.info_providers.items() %}
-            <option value="{{ id }}">{{ provider.name }}</option>
+            <option value="{{ id }}">
+              {{ provider.name }}{% if not provider.tried %} (beta){% endif %}
+            </option>
             {% endfor %}
           </select>
         </label>
@@ -1018,6 +1020,12 @@ provider ~ "_" ~ one.key %}
             <p class="small mt-2 mb-0">
               <i class="bx bx-info-circle" aria-hidden="true"></i> {{
               tr("guide.untried") }}
+              <a
+                href="https://github.com/bunkerity/bunkerweb-plugins/issues"
+                target="_blank"
+                rel="noopener noreferrer"
+                >{{ tr("guide.report") }}</a
+              >
             </p>
             {% endif %}
           </div>

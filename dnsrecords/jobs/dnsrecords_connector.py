@@ -127,6 +127,7 @@ class Connector:
 
         A name whose A, AAAA or CNAME records are no longer those that read() returned is left alone: provider_error, "changed meanwhile".
         One that had records never ends up with none because those to create were refused: the former ones are put back.
+        Where a provider needs two requests for this, it may still refuse both for longer than the connector waits. The problem is then uncertain.
         """
         raise NotImplementedError
 

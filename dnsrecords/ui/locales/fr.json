@@ -592,7 +592,8 @@
   "guide": {
     "heading": "Où trouver ces informations",
     "link": "Page d’aide de {{provider}}",
-    "untried": "Le plugin n’a pas encore été essayé avec un vrai compte chez ce fournisseur. Restez en aperçu le temps de vérifier ce qu’il ferait.",
+    "untried": "Bêta : le plugin n’a pas encore été essayé avec un vrai compte chez ce fournisseur. Restez en aperçu le temps de vérifier ce qu’il ferait, puis commencez par un nom sans importance.",
+    "report": "Dites-nous si cela marche",
     "cloudflare": "Chez Cloudflare, créez un jeton d’API avec le modèle « Edit zone DNS », limité à vos domaines. L’ancienne clé globale marche aussi, avec l’adresse e-mail du compte, mais elle donne tous les droits.",
     "cloudns": "Chez ClouDNS, ouvrez « API & Resellers » et ajoutez un utilisateur. Son numéro s’affiche dans la liste. Pour limiter ses droits, créez plutôt un sous-utilisateur « Read and write » et remplissez son numéro ou son nom.",
     "desec": "Chez deSEC, créez un jeton dans la page « Token Management ». Il doit pouvoir écrire dans vos domaines.",

@@ -108,6 +108,9 @@ def test_a_name_is_known_by_the_form_that_the_dns_holds():
         "xn--caf-dma.example.org": "cafe\u0301.example.org",
         "xn--9ca.example.net": "é。example.net",
     }
+    # In the current standard and in the former one, which some tools still use.
+    assert rules.spellings({"SERVER_NAME": "straße.example.com"}) == dict.fromkeys(("xn--strae-oqa.example.com", "strasse.example.com"), "straße.example.com")
+    assert list(rules.spellings({"SERVER_NAME": "❤.example.com"})) == ["xn--qei.example.com"]
 
 
 def test_a_name_goes_to_the_first_service_that_asks_for_it():

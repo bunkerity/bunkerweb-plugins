@@ -928,7 +928,7 @@ def test_a_hostile_value_is_shown_as_text():
     assert structure(hostile) == structure(harmless)
     # A text is only filled once: what a value looks like is not replaced in turn.
     assert "{{7*7}}{{target}}$t(names.all)" in hostile
-    guides = {provider.guide for provider in actions.PROVIDERS.values()}
+    guides = {provider.guide for provider in actions.PROVIDERS.values()} | {"https://github.com/bunkerity/bunkerweb-plugins/issues"}
     for _, attributes, _ in Html(hostile).find("a"):
         assert attributes["href"].startswith("../") or attributes["href"] in guides
 

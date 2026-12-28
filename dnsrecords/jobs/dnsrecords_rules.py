@@ -10,6 +10,7 @@ from re import compile as re_compile
 from shlex import shlex
 from typing import Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 
+import idna
 from dns.rdatatype import RdataType, is_metatype
 
 from dnsrecords_connector import ALIAS_TYPES, Problem, Record, destination, normalise  # type: ignore
@@ -83,7 +84,9 @@ def spellings(env: Mapping[str, str]) -> Dict[str, str]:
     for service in services(env):
         for name in server_names(env, service):
             if not name.isascii():
-                # Too long, or with characters that no domain may have.
+                # Too long, or with characters that no domain may have. The former standard writes "straße" as "strasse", and is the only one with emojis.
+                with suppress(UnicodeError):
+                    found.setdefault(idna.encode(name, uts46=True).decode(), name)
                 with suppress(UnicodeError):
                     found.setdefault(name.encode("idna").decode(), name)
     return found

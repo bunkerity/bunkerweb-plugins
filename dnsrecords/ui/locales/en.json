@@ -592,7 +592,8 @@
   "guide": {
     "heading": "Where to find this",
     "link": "Help page of {{provider}}",
-    "untried": "The plugin has not been tried yet with a real account at this provider. Stay in preview while you check what it would do.",
+    "untried": "Beta: the plugin has not been tried yet with a real account at this provider. Stay in preview while you check what it would do, then start with one name of little importance.",
+    "report": "Tell us whether it works",
     "cloudflare": "At Cloudflare, create an API token with the “Edit zone DNS” template, limited to your domains. The older global key works too, with the email address of the account, but it gives every right.",
     "cloudns": "At ClouDNS, open “API & Resellers” and add a user. Its number shows in the list. To limit its rights, create a “Read and write” sub-user instead and fill in its number or its name.",
     "desec": "At deSEC, create a token on the “Token Management” page. It must be allowed to write in your domains.",

@@ -780,21 +780,24 @@ class PowerDNS(BaseHTTPRequestHandler):
 
     def do_PATCH(self):
         server = self.server
-        ((change,),) = json.loads(self.rfile.read(int(self.headers["Content-Length"]))).values()
-        name, rtype, contents = change["name"].rstrip("."), change["type"], [entry["content"] for entry in change["records"]]
-        server.log.append((name, rtype, contents))
-        status = server.interfere("PATCH", (name, rtype, contents))
-        if status == "after":
-            status = 500
-        elif status:
-            return self.reply(status)
-        others = {other for other_name, other in server.rrsets if other_name == name} - {rtype}
-        if contents and others and "CNAME" in {rtype, *others}:
-            return self.reply(422)
-        server.rrsets.pop((name, rtype), None)
-        if contents:
-            server.rrsets[name, rtype] = (change["ttl"], contents)
-        self.reply(status or 204)
+        (changes,) = json.loads(self.rfile.read(int(self.headers["Content-Length"]))).values()
+        server.patches += 1
+        rrsets, status = dict(server.rrsets), None
+        for change in changes:
+            name, rtype, contents = change["name"].rstrip("."), change["type"], [entry["content"] for entry in change["records"]]
+            server.log.append((name, rtype, contents))
+            status = server.interfere("PATCH", (name, rtype, contents))
+            if status and status != "after":
+                return self.reply(status)
+            others = {other for other_name, other in rrsets if other_name == name} - {rtype}
+            if contents and others and "CNAME" in {rtype, *others}:
+                return self.reply(422)
+            rrsets.pop((name, rtype), None)
+            if contents:
+                rrsets[name, rtype] = (change["ttl"], contents)
+        # All of it, or nothing.
+        server.rrsets = rrsets
+        self.reply(500 if status else 204)
 
 
 @pytest.fixture
@@ -809,7 +812,7 @@ def powerdns():
         ("web.example.com", "A"): (900, ["203.0.113.7", "203.0.113.8"]),
         ("lab.example.com", "NS"): (900, ["ns1.example.org."]),
     }
-    server.log, server.stale, server.interfere = [], [], lambda method, change: None
+    server.log, server.stale, server.interfere, server.patches = [], [], lambda method, change: None, 0
     server.credentials = {"endpoint": f"http://127.0.0.1:{server.server_port}", "api_key": "SECRET"}
     server.zone = lambda: Zone("pdns", _options("pdns", server.credentials), "example.com")
     Thread(target=server.serve_forever, daemon=True).start()
@@ -823,6 +826,12 @@ def no_pause(monkeypatch):
     monkeypatch.setattr(dnsrecords_lexicon, "sleep", lambda seconds: None)
 
 
+@pytest.fixture
+def by_halves(monkeypatch):
+    """As at the other providers, which need a deletion and then a creation."""
+    monkeypatch.setitem(PROVIDERS, "pdns", PROVIDERS["pdns"]._replace(at_once=False))
+
+
 OLD, NEW, NAME = record("A", "203.0.113.7", 600), record("A", "203.0.113.9", 300), record("CNAME", "bw.example.net", 900)
 
 
@@ -833,7 +842,67 @@ def test_an_address_is_added_before_the_old_one_goes(powerdns):
     assert powerdns.log == [("app.example.com", "A", ["203.0.113.9", "203.0.113.7"]), ("app.example.com", "A", ["203.0.113.9"])]
 
 
-def test_a_cname_takes_the_place_of_addresses_and_back(powerdns):
+def test_powerdns_swaps_in_one_request(powerdns):
+    zone = powerdns.zone()
+    both = [record("A", "203.0.113.7", 900), record("A", "203.0.113.8", 900)]
+    new = [NEW, record("AAAA", "2001:db8::9", 300)]
+    assert zone.apply("web.example.com", both, [NAME]) == [NAME] and powerdns.patches == 1
+    assert zone.apply("web.example.com", [NAME], new) == new and powerdns.patches == 2
+    # Refused as a whole, whatever comes next.
+    before = dict(powerdns.rrsets)
+    powerdns.interfere = lambda method, change: 429 if change else None
+    with pytest.raises(Problem):
+        zone.apply("web.example.com", new, [NAME])
+    assert powerdns.rrsets == before
+
+
+def test_an_address_that_is_not_ours_is_not_swept_away_by_a_swap(powerdns):
+    with pytest.raises(Problem):
+        powerdns.zone().apply("web.example.com", [record("A", "203.0.113.7", 900)], [NAME])
+    assert "203.0.113.8" in powerdns.rrsets["web.example.com", "A"][1] and ("web.example.com", "CNAME") not in powerdns.rrsets
+
+
+@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize("name, old, new", [("www.example.com", NAME, NEW), ("free.example.com", OLD, NAME)])
+def test_a_swap_waits_when_the_provider_asks_to_slow_down(name, old, new, status, powerdns, by_halves):
+    powerdns.rrsets[name, old["type"]] = (old["ttl"], [f"{old['content']}." if old["type"] == "CNAME" else old["content"]])
+    zone, signs = powerdns.zone(), []
+    zone.alive = lambda: signs.append(powerdns.patches)
+    # From the second write on, for four requests.
+    powerdns.interfere = lambda method, change: status if change and 2 <= powerdns.patches < 6 else None
+    assert zone.apply(name, [old], [new]) == [new]
+    # Before and after each pause, as the process is killed when it says nothing.
+    assert len(signs) == 8 and max(dnsrecords_lexicon.PAUSES) < dnsrecords_lexicon.SILENCE
+
+
+def test_what_was_deleted_comes_back_even_if_the_provider_asks_to_slow_down(powerdns, by_halves):
+    before = dict(powerdns.rrsets)
+    # The new record never passes, and the former one is refused at first too.
+    powerdns.interfere = lambda method, change: 429 if change and powerdns.patches > 1 and (change[1] == "A" or powerdns.patches < 12) else None
+    with pytest.raises(Problem) as raised:
+        powerdns.zone().apply("www.example.com", [NAME], [NEW])
+    assert (raised.value.params, raised.value.uncertain) == ({"detail": "HTTP 429"}, False)
+    assert powerdns.rrsets == before
+
+
+def test_a_limit_that_lasts_stops_the_run(powerdns, by_halves):
+    """Nothing more can be done for this name, but the next ones are left alone."""
+    waited = []
+    powerdns.interfere = lambda method, change: 429 if change and powerdns.patches > 1 else None
+    zone = powerdns.zone()
+    zone.alive = lambda: waited.append(1)
+    with pytest.raises(Problem) as raised:
+        zone.apply("www.example.com", [NAME], [NEW])
+    assert raised.value.uncertain and dnsrecords_lexicon._stops(raised.value)
+    assert len(waited) == 4 * len(dnsrecords_lexicon.PAUSES)
+
+
+def test_a_deletion_refused_for_a_while_is_still_made(powerdns, by_halves):
+    powerdns.interfere = lambda method, change: 429 if change and powerdns.patches < 3 else None
+    assert powerdns.zone().apply("www.example.com", [NAME], [NEW]) == [NEW]
+
+
+def test_a_cname_takes_the_place_of_addresses_and_back(powerdns, by_halves):
     zone = powerdns.zone()
     both = [record("A", "203.0.113.7", 900), record("A", "203.0.113.8", 900)]
     assert zone.apply("web.example.com", both, [NAME]) == [NAME]
@@ -841,7 +910,7 @@ def test_a_cname_takes_the_place_of_addresses_and_back(powerdns):
     assert [contents for _, _, contents in powerdns.log] == [["203.0.113.8"], [], ["bw.example.net."], [], ["203.0.113.9"]]
 
 
-def test_what_was_deleted_comes_back_when_the_creation_is_refused(powerdns):
+def test_what_was_deleted_comes_back_when_the_creation_is_refused(powerdns, by_halves):
     before = dict(powerdns.rrsets)
     powerdns.interfere = lambda method, change: 422 if change and change[2] == ["203.0.113.9"] else None
     with pytest.raises(Problem) as raised:
@@ -906,7 +975,7 @@ def test_what_a_run_that_stopped_halfway_has_added_is_not_lost(powerdns):
     assert "203.0.113.9" in powerdns.rrsets["app.example.com", "A"][1]
 
 
-def test_an_address_given_by_somebody_else_meanwhile_is_not_replaced(powerdns):
+def test_an_address_given_by_somebody_else_meanwhile_is_not_replaced(powerdns, by_halves):
     del powerdns.rrsets["app.example.com", "TXT"]
 
     def interfere(method, change):

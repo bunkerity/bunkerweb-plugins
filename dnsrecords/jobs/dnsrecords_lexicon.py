@@ -27,6 +27,9 @@ from dnsrecords_dns import PublicZone  # type: ignore
 
 # Seconds without a new line after which the process is killed.
 SILENCE = 30
+# Seconds between the attempts to finish a swap, or to undo it: enough for a limit by the minute, and each one shorter than SILENCE.
+# ponytail: fixed pauses, read Retry-After if a provider needs another rhythm
+PAUSES = (2, 5, 10, 15, 20, 20, 20)
 # All that the process gets of the environment, which holds every setting of every service. In either case, as the proxies are written in both.
 ENVIRONMENT = {
     *("PATH", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME"),
@@ -53,6 +56,8 @@ class Module(NamedTuple):
     by_name: bool = False
     # The TTLs that the API takes, or the lowest one. Another TTL is raised to the next one.
     ttls: Tuple[int, ...] = ()
+    # Whether an address and a CNAME can replace each other in a single request.
+    at_once: bool = False
 
 
 # Each entry gives the page that says how the API names the apex, and whether a target has a final dot.
@@ -120,6 +125,7 @@ PROVIDERS: Dict[str, Module] = {
     "pdns": Module(
         "powerdns",
         {"pdns_server": "endpoint", "auth_token": "api_key", "pdns_server_id": "server_id=localhost", "pdns-disable-notify": "disable_notify="},
+        at_once=True,
     ),
     # https://porkbun.com/api/json/v3/documentation (name "blank for root", lowest TTL "typically 600")
     # Target: the records it gives back have no final dot.
@@ -339,6 +345,24 @@ class Zone:
         self.provider.list_records = self._listed
         self.provider.authenticate()
         self._known: Dict[str, List[Record]] = defaultdict(list)
+        # Called while a write waits, to show that the process is not stuck.
+        self.alive: Callable = lambda: None
+
+    def _patiently(self, call: Callable, anything: bool = False):
+        """The result of a call, made again for a while if the provider asks to slow down, or after any error."""
+        for pause in PAUSES:
+            try:
+                return call()
+            except Exception as error:
+                if not anything and not _limited(_problem(error)):
+                    raise
+            if hasattr(self.provider, "_zone_data"):
+                # The module for PowerDNS changes its copy of the zone before it asks.
+                self.provider._zone_data = None
+            self.alive()
+            sleep(pause)
+            self.alive()
+        return call()
 
     def _full(self, name: str) -> str:
         """The name in full, from any of the forms that the modules use: app, app.example.com., @, @.example.com or .example.com."""
@@ -436,6 +460,21 @@ class Zone:
             if self.provider.delete_record(identifier=identifier, rtype=record["type"], name=self._given(name), content=row["content"]) is False:
                 raise Refused
 
+    def _exchange(self, name: str, old: List[Record], new: List[Record]) -> None:
+        """Replace all the addresses of a name with a CNAME, or the opposite, in the only request that PowerDNS needs for it."""
+        owner = self.provider._fqdn_name(self._given(name))
+        rrsets = [{"name": owner, "type": rtype, "changetype": "DELETE", "records": []} for rtype in sorted({record["type"] for record in old})]
+        for rtype in sorted({record["type"] for record in new}):
+            records = [record for record in new if record["type"] == rtype]
+            contents = [f"{record['content']}." if rtype == "CNAME" else record["content"] for record in records]
+            entries = [{"content": content, "disabled": False} for content in contents]
+            rrsets.append({"name": owner, "type": rtype, "ttl": records[0]["ttl"], "changetype": "REPLACE", "records": entries})
+        try:
+            self.provider._patch(f"/zones/{self.provider._ensure_dot(self.zone)}", data={"rrsets": rrsets})
+            self.provider.notify_slaves()
+        finally:
+            self.provider._zone_data = None
+
     def apply(self, name: str, delete: List[Record], create: List[Record], known: Optional[List[Record]] = None) -> List[Record]:
         before = self.records(name)
         if known is not None and _answering(before) != _answering(known):
@@ -454,12 +493,34 @@ class Zone:
         def done(found: List[Record]) -> bool:
             return kept <= _keys(found) and not unwanted & _keys(found)
 
+        def add(record: Record) -> None:
+            # An attempt that failed may have been made all the same.
+            if not swap or _key(record) not in _keys(self.records(name)):
+                self._create(name, record)
+
+        def put_back() -> List[Record]:
+            found = self.records(name)
+            # Unless somebody has given it another address in the meantime.
+            if kept and not kept & _keys(found) and _answering(found) <= _answering(before):
+                for record in old:
+                    if _key(record) not in _keys(found):
+                        self._create(name, record)
+                found = self.records(name)
+            return found
+
         failure = None
         try:
-            for record in old if swap else []:
-                self._delete(name, record)
-            for record in new:
-                self._create(name, record)
+            if swap and old and new and self.module.at_once and _answering(before) == _keys(old):
+                self._patiently(lambda: self._exchange(name, old, new))
+            elif swap:
+                # From the first deletion on, stopping there would leave the name without any record.
+                for record in old:
+                    self._patiently(lambda record=record: self._delete(name, record))
+                for record in new:
+                    self._patiently(lambda record=record: add(record))
+            else:
+                for record in new:
+                    self._create(name, record)
             if old and not swap:
                 # The modules for DNS Made Easy and NS1 take a refusal for a success.
                 self._settled(name, lambda found: kept <= _keys(found))
@@ -469,17 +530,20 @@ class Zone:
             failure = _problem(error)
         try:
             # A module may fail after the change was made, when it notifies other servers for example.
-            found = self._settled(name, lambda found: failure or done(found))
+            try:
+                found = self._settled(name, lambda found: failure or done(found))
+            except Exception:
+                if not swap:
+                    raise
+                found = []
+            if not done(found):
+                found = self._patiently(put_back, anything=True)
             if done(found):
                 return found
-            # Unless somebody has given it another address in the meantime.
-            if kept and not kept & _keys(found) and _answering(found) <= _answering(before):
-                for record in old:
-                    if _key(record) not in _keys(found):
-                        self._create(name, record)
-                found = self.records(name)
         except Exception as error:
-            raise _copy(failure or _problem(error), uncertain=True) from None
+            problem = _problem(error)
+            # One that stops the run comes first: the next names would be emptied as well.
+            raise _copy(problem if _stops(problem) else failure or problem, uncertain=True) from None
         raise _copy(failure or Problem("not_applied"), uncertain=_keys(found) != _keys(before))
 
     def _settled(self, name: str, enough: Callable) -> List[Record]:
@@ -524,6 +588,16 @@ def _problem(error: BaseException, opening: bool = False) -> Problem:
     return Problem("provider_error", detail=f"HTTP {status}" if status else type(error).__name__)
 
 
+def _limited(problem: Problem) -> bool:
+    """Whether the provider did nothing, and asks to come back later."""
+    return problem.params.get("detail") in {"HTTP 429", "HTTP 503"}
+
+
+def _stops(problem: Problem) -> bool:
+    """Whether the next requests would fail too."""
+    return problem.code == "no_answer" or _limited(problem)
+
+
 def _main() -> None:
     # Some modules print, and log what they send.
     logging.disable(logging.CRITICAL)
@@ -534,7 +608,7 @@ def _main() -> None:
 
     def tell(problem: Problem, **line) -> bool:
         """Whether the next requests would fail too."""
-        stop = problem.code == "no_answer" or problem.params.get("detail") == "HTTP 429"
+        stop = _stops(problem)
         say(**line, code=problem.code, params=problem.params, uncertain=problem.uncertain, stop=stop)
         return stop
 
@@ -543,6 +617,7 @@ def _main() -> None:
     reading = "create" not in changes[0]
     try:
         zone = Zone(**request)
+        zone.alive = say
         say()
         if reading:
             zone.load()

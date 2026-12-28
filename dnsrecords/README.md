@@ -3,7 +3,7 @@
 ![BunkerWeb plugins version](https://img.shields.io/badge/bunkerweb_plugins-1.14-blue)
 
 > [!WARNING]
-> **This plugin is in beta.** Cloudflare was tried on a real account, PowerDNS and BIND on real servers. The 21 other providers were never tried on a real account: see [what each one was verified against](#credentials). Export your zone first, stay in preview mode until you agree with what it shows, then start with one name of little importance.
+> **This plugin is in beta.** Cloudflare was tried on a real account, PowerDNS and BIND on real servers. The 21 other providers were never tried on a real account: see [what each one was verified against](#credentials). If you use one of them, [tell us whether it works](https://github.com/bunkerity/bunkerweb-plugins/issues). Export your zone first, stay in preview mode until you agree with what it shows, then start with one name of little importance.
 
 ```mermaid
 flowchart TD
@@ -188,34 +188,34 @@ At Cloudflare, create an [API token](https://developers.cloudflare.com/fundament
 
 The first column is the value of `DNSRECORDS_PROVIDER`, the second one the keys of `DNSRECORDS_CREDENTIALS`.
 
-| Provider            | Keys of the credentials (_optional_)                                             | Verified against                    |
-| ------------------- | -------------------------------------------------------------------------------- | ----------------------------------- |
-| `cloudflare`        | `api_token`, or `email` and `api_key`                                            | a real account (API token)          |
-| `pdns` (PowerDNS)   | `endpoint`, `api_key`, _`server_id`_, _`disable_notify`_                         | a real PowerDNS 4.9 server          |
-| `rfc2136` (BIND...) | `server`, `name`, `secret`, _`port`_, _`algorithm`_, _`sign_query`_              | a real BIND 9.20 server             |
-| `cloudns`           | `auth_id`, `sub_auth_id` or `sub_auth_user`, then `auth_password`                | documentation and simulated answers |
-| `desec`             | `token`                                                                          | documentation and simulated answers |
-| `digitalocean`      | `token`                                                                          | documentation and simulated answers |
-| `dnsimple`          | `token`                                                                          | documentation and simulated answers |
-| `dnsmadeeasy`       | `api_key`, `secret_key`                                                          | documentation and simulated answers |
-| `dynu`              | `auth_token`                                                                     | documentation and simulated answers |
-| `gandi`             | `token`                                                                          | documentation and simulated answers |
-| `gehirn`            | `api_token`, `api_secret`                                                        | documentation and simulated answers |
-| `google`            | `project_id`, `private_key`, `client_email`                                      | documentation and simulated answers |
-| `hetzner`           | `api_token`                                                                      | documentation and simulated answers |
-| `infomaniak`        | `token`                                                                          | documentation and simulated answers |
-| `ionos`             | `prefix`, `secret`                                                               | documentation and simulated answers |
-| `linode`            | `key`                                                                            | documentation and simulated answers |
-| `luadns`            | `email`, `token`                                                                 | documentation and simulated answers |
-| `njalla`            | `token`                                                                          | documentation and simulated answers |
-| `nsone`             | `api_key`                                                                        | documentation and simulated answers |
-| `ovh`               | `application_key`, `application_secret`, `consumer_key`, _`endpoint`_ (`ovh-eu`) | documentation and simulated answers |
-| `porkbun`           | `key`, `secret`                                                                  | documentation and simulated answers |
-| `route53`           | `access_key_id`, `secret_access_key`                                             | documentation and simulated answers |
-| `scaleway`          | `application_token`                                                              | documentation and simulated answers |
-| `transip`           | `key_file`, `username`                                                           | documentation and simulated answers |
+| Provider            | Keys of the credentials (_optional_)                                             | Verified against             |
+| ------------------- | -------------------------------------------------------------------------------- | ---------------------------- |
+| `cloudflare`        | `api_token`, or `email` and `api_key`                                            | a real account (API token)   |
+| `pdns` (PowerDNS)   | `endpoint`, `api_key`, _`server_id`_, _`disable_notify`_                         | a real PowerDNS 4.9 server   |
+| `rfc2136` (BIND...) | `server`, `name`, `secret`, _`port`_, _`algorithm`_, _`sign_query`_              | a real BIND 9.20 server      |
+| `cloudns`           | `auth_id`, `sub_auth_id` or `sub_auth_user`, then `auth_password`                | beta: simulated answers only |
+| `desec`             | `token`                                                                          | beta: simulated answers only |
+| `digitalocean`      | `token`                                                                          | beta: simulated answers only |
+| `dnsimple`          | `token`                                                                          | beta: simulated answers only |
+| `dnsmadeeasy`       | `api_key`, `secret_key`                                                          | beta: simulated answers only |
+| `dynu`              | `auth_token`                                                                     | beta: simulated answers only |
+| `gandi`             | `token`                                                                          | beta: simulated answers only |
+| `gehirn`            | `api_token`, `api_secret`                                                        | beta: simulated answers only |
+| `google`            | `project_id`, `private_key`, `client_email`                                      | beta: simulated answers only |
+| `hetzner`           | `api_token`                                                                      | beta: simulated answers only |
+| `infomaniak`        | `token`                                                                          | beta: simulated answers only |
+| `ionos`             | `prefix`, `secret`                                                               | beta: simulated answers only |
+| `linode`            | `key`                                                                            | beta: simulated answers only |
+| `luadns`            | `email`, `token`                                                                 | beta: simulated answers only |
+| `njalla`            | `token`                                                                          | beta: simulated answers only |
+| `nsone`             | `api_key`                                                                        | beta: simulated answers only |
+| `ovh`               | `application_key`, `application_secret`, `consumer_key`, _`endpoint`_ (`ovh-eu`) | beta: simulated answers only |
+| `porkbun`           | `key`, `secret`                                                                  | beta: simulated answers only |
+| `route53`           | `access_key_id`, `secret_access_key`                                             | beta: simulated answers only |
+| `scaleway`          | `application_token`                                                              | beta: simulated answers only |
+| `transip`           | `key_file`, `username`                                                           | beta: simulated answers only |
 
-**The last 21 providers of this table were never tried on a real account.** Start with the preview and one name of little importance. The providers of Let's Encrypt that are missing here are not supported.
+**The last 21 providers of this table are in beta: they were never tried on a real account.** Start with the preview and one name of little importance, then [tell us whether it works](https://github.com/bunkerity/bunkerweb-plugins/issues), even when all goes well: that is how they leave the beta. The providers of Let's Encrypt that are missing here are not supported.
 
 Some of them have rules of their own:
 
@@ -237,7 +237,7 @@ A private or shared address, such as `192.168.1.10` or `100.64.0.7`, is written 
 
 The target can be another name that the plugin manages. It is then written first, and a name that already works only moves to it once its name servers answer. Until then it stays as it is, shown as `target_unresolved`.
 
-To replace an address with a `CNAME`, or the opposite, the plugin asks for a single change where it can. RFC 2136 servers make it without interruption. Cloudflare also makes it in one go, but [does not spread it in one piece](https://developers.cloudflare.com/dns/manage-dns-records/how-to/batch-record-changes/): for a moment, some of its servers may have no answer. The other providers need a deletion, then a creation: the name does not answer in between.
+To replace an address with a `CNAME`, or the opposite, the plugin asks for a single change where it can. RFC 2136 servers and PowerDNS make it without interruption. Cloudflare also makes it in one go, but [does not spread it in one piece](https://developers.cloudflare.com/dns/manage-dns-records/how-to/batch-record-changes/): for a moment, some of its servers may have no answer. The other providers need a deletion, then a creation: the name does not answer in between. If the provider asks to slow down at that moment, the plugin tries again for about a minute and a half, then as long to put the former record back. If the limit lasts longer, the name stays empty until a later run, and the plugin does not touch the next names of this account.
 
 The zones are found automatically. If the scheduler cannot find one, for example because its DNS is an internal one, give it in `DNSRECORDS_DOMAINS`: what is written there is taken as it is.
 
