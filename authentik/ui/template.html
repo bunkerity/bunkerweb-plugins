@@ -1,0 +1,290 @@
+{% set data = pre_render.get("data", {}) if pre_render is mapping else {} %} {%
+set services = data.get("services", []) %}
+<input type="hidden" id="authentik-csrf" value="{{ csrf_token() }}" />
+<div
+  id="authentik-alert"
+  class="alert alert-danger{% if not data.get('error') %} d-none{% endif %}"
+  role="alert"
+>
+  {{ data.get("error", "") }}
+</div>
+{% if services %}
+<div class="row g-4">
+  <div class="col-12 col-lg-6">
+    <div class="card p-4 h-100">
+      <h5 class="don-jose">Location rules</h5>
+      <label class="form-label fw-semibold" for="authentik-service"
+        >Service</label
+      >
+      <select id="authentik-service" class="form-select form-select-sm mb-3">
+        {% for service in services %}
+        <option value="{{ loop.index0 }}">{{ service["name"] }}</option>
+        {% endfor %}
+      </select>
+      <div id="authentik-rules"></div>
+      <div class="d-flex flex-wrap gap-2 mt-2">
+        <button
+          type="button"
+          id="authentik-add"
+          class="btn btn-sm btn-outline-primary"
+        >
+          Add rule
+        </button>
+        <button
+          type="button"
+          id="authentik-reset"
+          class="btn btn-sm btn-outline-secondary"
+        >
+          Reset to saved rules
+        </button>
+      </div>
+      <p class="small text-muted mt-3 mb-0">
+        Changes here are not saved. Once a rule does what you want, copy it to
+        the service settings.
+      </p>
+      <p id="authentik-shared" class="small text-muted mt-2 mb-0 d-none">
+        <span class="badge bg-label-secondary">Global</span>
+        This number is also set for all services. To close the location on one
+        service, turn on Protect there: leaving the rule out keeps the global
+        one.
+      </p>
+    </div>
+  </div>
+  <div class="col-12 col-lg-6">
+    <div class="card p-4 h-100">
+      <h5 class="don-jose">URIs to test</h5>
+      <label class="form-label fw-semibold" for="authentik-uris"
+        >One URI per line</label
+      >
+      <textarea
+        id="authentik-uris"
+        class="form-control font-monospace"
+        rows="10"
+        spellcheck="false"
+      ></textarea>
+    </div>
+  </div>
+  <div class="col-12">
+    <div class="card p-4">
+      <h5 class="don-jose">Result</h5>
+      <div class="table-responsive" aria-live="polite">
+        <table class="w-100">
+          <thead>
+            <tr>
+              <th scope="col" class="pb-2 pe-3">URI</th>
+              <th scope="col" class="pb-2 pe-3">Access</th>
+              <th scope="col" class="pb-2">Why</th>
+            </tr>
+          </thead>
+          <tbody id="authentik-results"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<template id="authentik-rule">
+  <div class="d-flex align-items-center gap-3 mb-2" data-rule>
+    <input
+      type="text"
+      class="form-control form-control-sm font-monospace"
+      aria-label="Location URL"
+      spellcheck="false"
+      data-url
+    />
+    <span class="badge bg-label-secondary flex-shrink-0 d-none" data-shared
+      >Global</span
+    >
+    <div class="form-check form-switch mb-0 flex-shrink-0">
+      <label class="form-check-label">
+        <input
+          class="form-check-input"
+          type="checkbox"
+          role="switch"
+          data-protect
+        />
+        Protect
+      </label>
+    </div>
+    <button
+      type="button"
+      class="btn btn-xs btn-text-danger p-1"
+      aria-label="Remove rule"
+      data-remove
+    >
+      <i class="bx bx-trash bx-sm"></i>
+    </button>
+  </div>
+</template>
+
+<script nonce="{{ script_nonce }}">
+  (() => {
+    const services = {{ services|tojson }};
+    const byId = (id) => document.getElementById(`authentik-${id}`);
+    const alertBox = byId("alert");
+    const rules = byId("rules");
+    const results = byId("results");
+    const uris = byId("uris");
+    const reasons = {
+      rule: (url) => `Rule ${url}`,
+      no_rule: () => "No rule matches",
+      suspicious: () => "Suspicious path: exemption refused",
+      invalid_rule: (url) => `Invalid rule ${url}: all exemptions disabled`,
+      regex_error: () => "Regex error: request stays protected",
+      outpost: () => "Authentik login path, always open",
+      refused: () => "NGINX refuses this URI (400)",
+    };
+    let timer;
+    let latest = 0;
+    let typed = false;
+
+    const service = () => services[Number(byId("service").value)];
+    const saved = () => service().rules;
+
+    function addRule({ url, protect, shared = false }) {
+      const row = byId("rule").content.firstElementChild.cloneNode(true);
+      row.querySelector("[data-url]").value = url;
+      row.querySelector("[data-url]").readOnly = shared;
+      row.querySelector("[data-protect]").checked = protect;
+      row.querySelector("[data-shared]").classList.toggle("d-none", !shared);
+      row.querySelector("[data-remove]").classList.toggle("invisible", shared);
+      rules.append(row);
+      return row;
+    }
+
+    function showRules() {
+      rules.replaceChildren();
+      saved().forEach(addRule);
+      byId("shared").classList.toggle(
+        "d-none",
+        !saved().some(({ shared }) => shared),
+      );
+    }
+
+    function showService() {
+      showRules();
+      // URIs typed by the user are kept, to try them on another service.
+      if (typed) {
+        run();
+        return;
+      }
+      const paths = saved()
+        .map(({ url }) => url.replace(/^(=|\^~) /, "").replace(/^(["'])(.*)\1$/, "$2"))
+        .filter((path) => path.startsWith("/") && !path.endsWith("$"));
+      uris.value = [...new Set(["/", ...paths])].join("\n");
+      run();
+    }
+
+    // The verdicts on screen answer the previous question until the next answer arrives.
+    function waiting(state) {
+      results.classList.toggle("opacity-50", state);
+      results.setAttribute("aria-busy", state);
+    }
+
+    function show(verdicts, error) {
+      waiting(false);
+      alertBox.textContent = error || "";
+      alertBox.classList.toggle("d-none", !error);
+      results.replaceChildren(
+        ...verdicts.map(({ uri, protect, reason, url }) => {
+          const row = document.createElement("tr");
+          const badge = document.createElement("span");
+          const [color, label] =
+            reason === "refused"
+              ? ["secondary", "Refused"]
+              : protect
+                ? ["success", "Authentik"]
+                : ["warning", "Direct access"];
+          badge.className = `badge bg-label-${color}`;
+          badge.textContent = label;
+          [uri, badge, reasons[reason]?.(url) ?? reason].forEach((content) => {
+            const cell = document.createElement("td");
+            cell.className = "border-top py-2 pe-3";
+            cell.append(content);
+            row.append(cell);
+          });
+          row.firstElementChild.classList.add("font-monospace", "text-break");
+          return row;
+        }),
+      );
+    }
+
+    async function run() {
+      clearTimeout(timer);
+      // Answers can come back out of order: only the latest question may fill the table.
+      const current = ++latest;
+      waiting(true);
+      const payload = {
+        rules: [...rules.querySelectorAll("[data-rule]")]
+          .map((row) => ({
+            url: row.querySelector("[data-url]").value.trim(),
+            protect: row.querySelector("[data-protect]").checked,
+          }))
+          .filter(({ url }) => url),
+        uris: uris.value
+          .split("\n")
+          .map((uri) => uri.trim())
+          .filter(Boolean),
+        outpost_path: service().outpost_path,
+      };
+      if (!payload.uris.length) {
+        show([]);
+        return;
+      }
+      let verdicts = [];
+      let error = "";
+      try {
+        const response = await fetch(location.pathname, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-CSRFToken": byId("csrf").value,
+          },
+          body: JSON.stringify(payload),
+        });
+        const answer = await response.json();
+        if (answer.data?.status === "ok") {
+          verdicts = answer.data.results;
+        } else {
+          error = answer.data?.message || answer.message || "The test failed";
+        }
+      } catch (_error) {
+        error = "The test failed. Reload the page and try again.";
+      }
+      if (current === latest) show(verdicts, error);
+    }
+
+    function runSoon() {
+      // Whatever is still in flight answers a question that has just changed.
+      latest++;
+      waiting(true);
+      clearTimeout(timer);
+      timer = setTimeout(run, 300);
+    }
+
+    rules.addEventListener("input", runSoon);
+    uris.addEventListener("input", () => {
+      typed = uris.value.trim() !== "";
+      runSoon();
+    });
+    rules.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-remove]");
+      if (!button) return;
+      button.closest("[data-rule]").remove();
+      byId("add").focus();
+      run();
+    });
+    byId("add").addEventListener("click", () => {
+      addRule({ url: "", protect: true }).querySelector("[data-url]").focus();
+    });
+    byId("reset").addEventListener("click", () => {
+      showRules();
+      run();
+    });
+    byId("service").addEventListener("change", showService);
+    showService();
+  })();
+</script>
+{% elif not data.get("error") %}
+<p class="text-center text-primary fw-bold p-2">No service uses Authentik.</p>
+{% endif %}

@@ -1,24 +1,29 @@
 flowchart TD
     accTitle: BunkerWeb Authentik plugin request flow
-    accDescr: A client request first passes BunkerWeb core checks, then authentik.lua calls the Authentik outpost auth endpoint. On 200 the request reaches the upstream with optional identity headers while client-supplied identity headers are stripped. On 401 or 403 the client is redirected to the Authentik SSO login.
+    accDescr: Client-supplied identity headers are stripped from every request first. The request then passes BunkerWeb core checks. If a location rule exempts its URI, it goes straight to the upstream without an identity. Otherwise authentik.lua calls the Authentik outpost auth endpoint. On 200 the request reaches the upstream with optional identity headers. On 401 or 403 the client is redirected to the Authentik SSO login.
 
     client([Client / Browser])
 
-    subgraph bw[BunkerWeb access phase]
+    subgraph bw[BunkerWeb]
         direction TB
-        core["1. Core checks first:<br/>rate limit, bad behavior, antibot,<br/>DNSBL, black / whitelist"]
-        lua["2. authentik.lua:<br/>GET AUTHENTIK_URL + /outpost.goauthentik.io/auth/nginx<br/>(forwards cookies)"]
-        core --> lua
+        strip["1. authentik.lua, set phase:<br/>strip client X-authentik-* headers"]
+        core["2. Core checks, access phase:<br/>rate limit, bad behavior, antibot,<br/>DNSBL, black / whitelist"]
+        exempt{"3. Location exempt?"}
+        lua["4. authentik.lua, access phase:<br/>GET AUTHENTIK_URL + /outpost.goauthentik.io/auth/nginx<br/>(forwards cookies)"]
+        strip --> core
+        core --> exempt
+        exempt -->|"no, or in doubt"| lua
     end
 
     verdict{"Outpost verdict"}
-    allow["Allow to upstream:<br/>forward X-authentik-* (opt-in),<br/>client X-authentik-* stripped"]
+    allow["Allow to upstream:<br/>forward X-authentik-* (opt-in)"]
     redirect["302 to /outpost.goauthentik.io/start"]
     upstream([Upstream app:<br/>reverse proxy or served files])
     outpost[["Authentik outpost:<br/>/auth/nginx, /start, /callback, /sign_out"]]
     server([Authentik server:<br/>SSO login flow])
 
-    client -->|request| core
+    client -->|request| strip
+    exempt -->|yes, no identity| upstream
     lua -.->|auth sub-request| outpost
     outpost -.->|status| verdict
     verdict -->|200| allow
@@ -35,4 +40,4 @@ flowchart TD
     class allow,upstream ok;
     class redirect deny;
     class outpost,server ak;
-    class client,core,lua app;
+    class client,strip,core,exempt,lua app;
