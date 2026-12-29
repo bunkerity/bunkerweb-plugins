@@ -240,7 +240,10 @@ The target can be another name that the plugin manages. It is then written first
 
 To replace an address with a `CNAME`, or the opposite, the plugin asks for a single change where it can. RFC 2136 servers and PowerDNS make it without interruption. Cloudflare also makes it in one go, but [does not spread it in one piece](https://developers.cloudflare.com/dns/manage-dns-records/how-to/batch-record-changes/): for a moment, some of its servers may have no answer. The other providers need a deletion, then a creation: the name does not answer in between. If the provider asks to slow down at that moment, the plugin tries again for about a minute and a half, then for up to four minutes to put the former record back, which it also does after any other error, such as a request that gets no answer within 20 seconds. A provider may still show a record that it has just deleted: the plugin only counts it as put back once it has written it again. If it cannot, or cannot tell, the name may stay empty until a later run: the plugin then stops there for this account, and does not touch its next names. It goes on if the name still answers.
 
-PowerDNS replaces all the addresses of a name together, those that you have disabled included. A name that has one is left as it is, with an error: delete the disabled record, or make the change yourself.
+PowerDNS can keep a record that you have disabled. The plugin never enables or deletes one:
+
+- If the disabled record has the same type and content as one that the plugin must write, the name is left as it is, with an error. Enable the record or delete it yourself.
+- If it has another address, it stays disabled, next to the new one. PowerDNS only accepts one `CNAME` per name, even disabled: it refuses a second one, and the name gets an error. To replace an address with a `CNAME`, or the opposite, PowerDNS replaces all the records of these types together, the disabled ones included: the name is then left as it is, with an error. Delete the disabled record, or make the change yourself.
 
 The zones are found automatically. If the scheduler cannot find one, for example because its DNS is an internal one, give it in `DNSRECORDS_DOMAINS`: what is written there is taken as it is.
 

@@ -501,7 +501,17 @@ class Zone:
             self._known[name] = self.records(name)
         return self._known.get(name, [])
 
+    def _check_disabled(self, name: str, records: List[Record]) -> None:
+        """Refuse to write a record that was disabled at PowerDNS: the module would enable it again."""
+        if self.module.name != "powerdns":
+            return
+        # The copy of the zone that the module is about to use. records() leaves the disabled records out.
+        rrsets = [rrset for rrset in self.provider.zone_data()["rrsets"] if self._full(rrset["name"]) == name]
+        if _keys(records) & {self._seen(rrset["type"], row["content"]) for rrset in rrsets for row in rrset["records"] if row.get("disabled")}:
+            raise Problem("provider_error", detail="a disabled record would be enabled")
+
     def _create(self, name: str, record: Record) -> None:
+        self._check_disabled(name, [record])
         rtype, content, ttl = record["type"], record["content"], record["ttl"]
         ttl = next((allowed for allowed in self.module.ttls if allowed >= ttl), ttl)
         if self.module.name == "hetzner":
@@ -574,6 +584,8 @@ class Zone:
         # What the name must carry in the end, created now or by a run that stopped halfway.
         kept = _answering(before) - _keys(old) | wanted
         new = [record for record in create if _key(record) not in _keys(before)]
+        # Before anything is written, as another address of the name may be free.
+        self._check_disabled(name, new)
         # A CNAME stands alone: what it replaces, or what replaces it, cannot be there at the same time.
         swap = any(record["type"] == "CNAME" for record in old + new)
         # Made as a whole or not at all: there is never anything to put back.

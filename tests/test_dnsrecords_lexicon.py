@@ -1145,6 +1145,62 @@ def test_a_swap_never_loses_a_disabled_record(old, new, disabled, powerdns):
     assert powerdns.rrsets == before and powerdns.log == [] and not zone.halted
 
 
+@pytest.mark.parametrize(
+    "disabled, create",
+    [
+        ("203.0.113.9", [NEW]),
+        # PowerDNS gives back what was written in its database.
+        ("2001:0DB8::0009", [record("AAAA", "2001:db8::9", 300)]),
+        ("BW.example.net.", [NAME]),
+        # The first address is free, and is not written either.
+        ("2001:db8::9", [NEW, record("AAAA", "2001:db8::9", 300)]),
+    ],
+)
+def test_a_disabled_record_is_never_enabled(disabled, create, powerdns):
+    powerdns.rrsets["new.example.com", create[-1]["type"]] = (600, [disabled])
+    powerdns.disabled = {("new.example.com", disabled)}
+    before, zone = dict(powerdns.rrsets), powerdns.zone()
+    assert zone.read("new.example.com") == []
+    with pytest.raises(Problem) as raised:
+        zone.apply("new.example.com", [], create, [])
+    assert (raised.value.params, raised.value.uncertain) == ({"detail": "a disabled record would be enabled"}, False)
+    assert powerdns.rrsets == before and powerdns.patches == 0 and not zone.halted
+
+
+def test_an_address_does_not_move_to_a_disabled_one(powerdns):
+    powerdns.rrsets["app.example.com", "A"] = (600, ["203.0.113.7", "203.0.113.9"])
+    powerdns.disabled, zone = {("app.example.com", "203.0.113.9")}, powerdns.zone()
+    with pytest.raises(Problem):
+        zone.apply("app.example.com", [OLD], [NEW])
+    assert powerdns.patches == 0 and not zone.halted
+
+
+def test_a_disabled_record_with_another_address_stays_disabled(powerdns):
+    powerdns.rrsets["new.example.com", "A"] = (300, ["203.0.113.50"])
+    powerdns.disabled, zone = {("new.example.com", "203.0.113.50")}, powerdns.zone()
+    sent, patch = [], zone.provider._patch
+    zone.provider._patch = lambda url, data: (sent.append(data["rrsets"][0]["records"]), patch(url, data=data))[1]
+    assert zone.apply("new.example.com", [], [NEW], []) == [NEW]
+    assert zone.apply("new.example.com", [NEW], [{**OLD, "ttl": 300}]) == [{**OLD, "ttl": 300}]
+    # In each request, the ones that create and the one that deletes.
+    assert len(sent) == 3 and all({"content": "203.0.113.50", "disabled": True} in records for records in sent)
+
+
+def test_a_former_record_that_was_disabled_meanwhile_is_not_put_back(powerdns, by_halves):
+    def interfere(method, change):
+        if change and change[1] == "A":
+            powerdns.rrsets["www.example.com", "CNAME"] = (900, ["bw.example.net."])
+            powerdns.disabled = {("www.example.com", "bw.example.net.")}
+            return 422
+
+    powerdns.interfere, zone = interfere, powerdns.zone()
+    with pytest.raises(Problem) as raised:
+        zone.apply("www.example.com", [NAME], [NEW])
+    # The name is empty, and only its owner can tell why.
+    assert raised.value.uncertain and zone.halted
+    assert [change for change in powerdns.log if change[1] == "CNAME"] == [("www.example.com", "CNAME", [])]
+
+
 def test_a_swap_is_not_tried_again_on_a_name_that_changed(powerdns):
     def interfere(method, change):
         if change:
