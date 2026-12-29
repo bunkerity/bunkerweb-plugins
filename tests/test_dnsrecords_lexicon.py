@@ -618,7 +618,7 @@ def test_writes_what_the_api_documents(provider, sent, tmp_path):
         lambda: zone._create("app.example.com", record("A", "203.0.113.9", 300)),
         lambda: zone._create("example.com", record("A", "203.0.113.9", 300)),
         lambda: zone._create("app.example.com", record("CNAME", "bw.example.net", 300)),
-        lambda: zone._delete("example.com", record("A", "203.0.113.8")),
+        lambda: zone._delete("example.com", record("A", "203.0.113.8"), set()),
     ):
         change()
         written.append(sent.writes[:])
@@ -638,7 +638,7 @@ def test_hetzner_tokens_of_the_former_dns_console(sent, tmp_path, monkeypatch):
     zone = sent("hetzner", tmp_path)
     assert zone.read("example.com")[:2] == [record("A", "203.0.113.7"), record("A", "203.0.113.8")]
     zone._create("example.com", record("A", "203.0.113.9"))
-    zone._delete("example.com", record("A", "203.0.113.8"))
+    zone._delete("example.com", record("A", "203.0.113.8"), set())
     entry = {"name": "@", "type": "A", "value": "203.0.113.9", "zone_id": "z", "ttl": TTL}
     assert sent.writes == [("POST", "/api/v1/records", entry), ("DELETE", "/api/v1/records/r2", None)]
 
@@ -973,6 +973,73 @@ def test_a_slow_api_does_not_get_the_process_killed(provider, sent, tmp_path, mo
         zone.apply("other.example.com", [record("A", "203.0.113.8")], [NAME])
     assert len(limits) > 3 and set(limits) == {dnsrecords_lexicon.TIMEOUT}
     assert silence(signs, clock) < dnsrecords_lexicon.SILENCE
+
+
+@pytest.mark.parametrize("lasting, ending", [(5, "changed"), (60, "restored"), (10**6, "pending")])
+def test_a_change_that_hetzner_never_finishes(lasting, ending, sent, tmp_path, monkeypatch, clock):
+    """The API makes each change at once, but says for a while that it is still running."""
+    zone, signs, rows = sent("hetzner", tmp_path), [], [("app", "A", "203.0.113.7")]
+    monkeypatch.setitem(globals(), "ROWS", rows)
+    monkeypatch.setattr("lexicon._private.providers.hetzner.sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    answered = requests.adapters.HTTPAdapter.send
+
+    def send(self, request, **options):
+        response = answered(self, request, **options)
+        if request.method == "POST":
+            body = json.loads(request.body)
+            if request.url.endswith("/remove_records"):
+                rows.clear()
+            else:
+                rtype = "A" if "/A/" in request.url or body.get("type") == "A" else "CNAME"
+                rows.append(("app", rtype, body["records"][0]["value"]))
+        elif "/actions/" not in request.url:
+            return response
+        action = {"id": 1, "status": "running" if clock[0] < lasting else "success"}
+        response.status_code, response._content = 200, json.dumps({"action": action}).encode()
+        return response
+
+    monkeypatch.setattr("requests.adapters.HTTPAdapter.send", send)
+    zone.alive = lambda: signs.append(clock[0])
+    change = "app.example.com", [record("A", "203.0.113.7")], [NAME]
+    if ending == "changed":
+        assert [row["type"] for row in zone.apply(*change)] == ["CNAME"]
+    else:
+        with pytest.raises(Problem) as raised:
+            zone.apply(*change)
+        assert raised.value.code == "no_answer" and rows == [("app", "A", "203.0.113.7")]
+    assert silence(signs, clock) < dnsrecords_lexicon.SILENCE and clock[0] < 320
+
+
+def test_an_error_before_the_deletion_costs_nothing(powerdns, by_halves, clock):
+    """Only the deletion itself may have been made in spite of an error."""
+    zone, before, reads = powerdns.zone(), dict(powerdns.rrsets), []
+
+    def interfere(method, change):
+        if method == "GET":
+            reads.append(method)
+            # The first one compares the name with what was read, the second one comes just before the deletion.
+            return 500 if len(reads) == 2 else None
+
+    powerdns.interfere = interfere
+    with pytest.raises(Problem) as raised:
+        zone.apply("www.example.com", [NAME], [NEW])
+    assert (raised.value.params, raised.value.uncertain) == ({"detail": "HTTP 500"}, False)
+    assert powerdns.rrsets == before and powerdns.log == [] and not zone.halted and clock[0] < 10
+
+
+def test_an_address_deleted_by_somebody_else_during_a_swap_is_not_put_back(powerdns):
+    del powerdns.rrsets["app.example.com", "TXT"]
+
+    def interfere(method, change):
+        if change:
+            powerdns.rrsets.pop(("app.example.com", "A"), None)
+            return 503
+
+    powerdns.interfere, zone = interfere, powerdns.zone()
+    with pytest.raises(Problem) as raised:
+        zone.apply("app.example.com", [OLD], [NAME])
+    assert raised.value.params == {"detail": "changed meanwhile"} and powerdns.patches == 1
+    assert ("app.example.com", "A") not in powerdns.rrsets
 
 
 @pytest.mark.parametrize("deletion", [None, "after"])

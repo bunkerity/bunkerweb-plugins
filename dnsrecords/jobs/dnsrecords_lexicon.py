@@ -36,6 +36,8 @@ PAUSES = (2, 5, 10, 15, 20)
 # Seconds that all the attempts may take: to open a zone, when nothing can be said yet, then to read it or to change a name, then to put back what
 # the name had. The last two make more than the longest limit that is known, the five minutes of DNS Made Easy.
 OPENING, CHANGING, RESTORING = 20, 90, 240
+# Seconds given to a change that the API has accepted, but not made yet.
+PENDING = 20
 # All that the process gets of the environment, which holds every setting of every service. In either case, as the proxies are written in both.
 ENVIRONMENT = {
     *("PATH", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "PYTHONPATH", "PYTHONHOME"),
@@ -321,6 +323,22 @@ def _mended(module: str, provider) -> Callable:
         # The module says nothing of the TTL of the values that stay when it deletes one: they would get the default one of the API.
         put = provider._put
         provider._put = lambda url, data: put(url, {"rrset_ttl": max(provider._get_lexicon_option("ttl"), 300), **data})
+    elif module == "hetzner" and hasattr(provider, "_wait_for_action"):
+        # The module asks again until the change is made, without any limit. The one for the former API has nothing to wait for.
+        ask, wait = provider._get_action, provider._wait_for_action
+
+        def waited(action: dict) -> bool:
+            until = monotonic() + PENDING
+
+            def asked(identifier: int) -> dict:
+                if monotonic() > until:
+                    raise Problem("no_answer")
+                return ask(identifier)
+
+            provider._get_action = asked
+            return wait(action)
+
+        provider._wait_for_action = waited
     elif module == "linode":
         # The module gives no TTL, which means a day, and the API only takes it in a second request.
         # https://github.com/StackExchange/dnscontrol/blob/main/providers/linode/linodeProvider.go ("TTL isn't saved when creating a record")
@@ -493,7 +511,8 @@ class Zone:
         if self.provider.create_record(rtype, self._given(name), f"{content}." if rtype == "CNAME" and self.module.dot else content) is False:
             raise Refused
 
-    def _delete(self, name: str, record: Record, kept: AbstractSet[Tuple[str, str]] = frozenset()) -> None:
+    def _delete(self, name: str, record: Record, gone: Set[Tuple[str, str]], kept: AbstractSet[Tuple[str, str]] = frozenset()) -> None:
+        """Delete a record, and add it to `gone` once it is deleted, or may be. An error before that proves that it is still there."""
         rows = self.provider.list_records(name=self._given(name))
         # In this very answer, since the module for PowerDNS writes it back: it may come from a copy that is late.
         if not kept <= _keys(map(self._record, rows)):
@@ -506,8 +525,15 @@ class Zone:
             # Route 53 only deletes a record with its exact TTL, and others would give theirs to the records that stay.
             self.config["ttl"] = int(row.get("ttl") or 0)
             identifier = row["id"] if self.module.by_id else None
-            if self.provider.delete_record(identifier=identifier, rtype=record["type"], name=self._given(name), content=row["content"]) is False:
+            try:
+                deleted = self.provider.delete_record(identifier=identifier, rtype=record["type"], name=self._given(name), content=row["content"])
+            except Exception as error:
+                if _unclear(_problem(error)):
+                    gone.add(_key(record))
+                raise
+            if deleted is False:
                 raise Refused
+        gone.add(_key(record))
 
     def _exchange(self, name: str, old: List[Record], new: List[Record]) -> None:
         """Replace all the addresses of a name with a CNAME, or the opposite, in the only request that PowerDNS needs for it."""
@@ -550,18 +576,11 @@ class Zone:
         new = [record for record in create if _key(record) not in _keys(before)]
         # A CNAME stands alone: what it replaces, or what replaces it, cannot be there at the same time.
         swap = any(record["type"] == "CNAME" for record in old + new)
+        # Made as a whole or not at all: there is never anything to put back.
+        whole = bool(swap and old and new and self.module.at_once and _answering(before) == _keys(old))
 
         # What was deleted, or may have been, and was not written again. A read that still shows it may be late, and proves nothing.
         gone: Set[Tuple[str, str]] = set()
-
-        def drop(record: Record, kept: AbstractSet[Tuple[str, str]] = frozenset()) -> None:
-            try:
-                self._delete(name, record, kept)
-            except Exception as error:
-                if _unclear(_problem(error)):
-                    gone.add(_key(record))
-                raise
-            gone.add(_key(record))
 
         def done(found: List[Record]) -> bool:
             return kept <= _keys(found) and not unwanted & _keys(found)
@@ -574,7 +593,7 @@ class Zone:
         def put_back() -> List[Record]:
             found = self.records(name)
             # Unless somebody has given it another address in the meantime.
-            if kept and not kept & _keys(found) and _answering(found) <= _answering(before):
+            if not whole and kept and not kept & _keys(found) and _answering(found) <= _answering(before):
                 for record in old:
                     if _key(record) not in _keys(found):
                         self._create(name, record)
@@ -587,12 +606,12 @@ class Zone:
 
         failure = None
         try:
-            if swap and old and new and self.module.at_once and _answering(before) == _keys(old):
+            if whole:
                 self._patiently(lambda: self._exchange(name, old, new))
             elif swap:
                 # From the first deletion on, stopping there would leave the name without any record.
                 for record in old:
-                    self._patiently(lambda record=record: drop(record))
+                    self._patiently(lambda record=record: self._delete(name, record, gone))
                 for record in new:
                     self._patiently(lambda record=record: add(record))
             else:
@@ -602,7 +621,7 @@ class Zone:
                 # The modules for DNS Made Easy and NS1 take a refusal for a success.
                 self._settled(name, lambda found: kept <= _keys(found))
                 for record in old:
-                    drop(record, kept)
+                    self._delete(name, record, gone, kept)
         except Exception as error:
             failure = _problem(error)
         try:

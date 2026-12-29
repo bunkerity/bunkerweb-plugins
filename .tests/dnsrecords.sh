@@ -184,7 +184,7 @@ echo "✅ A site moves to a service added at the same time, without ceasing to a
 echo "✅ When a target moves, the names that copy its address follow in the same run"
 [ "$(calls_to_cloudflare POST)" = "$writes" ] || fail "adding a service wrote again what was in place at Cloudflare"
 visit() {
-	docker compose exec -T client curl -s -o /dev/null -w "%{redirect_url}" http://new.example.net:8080/ | grep -q "^http://reached.example.net"
+	docker compose exec -T client curl -s --max-time 10 -o /dev/null -w "%{redirect_url}" http://new.example.net:8080/ | grep -q "^http://reached.example.net"
 }
 wait_for 60 visit || fail "the new service is not reached by its name"
 echo "✅ A new service is reached by its name, with nothing else to do"
@@ -286,8 +286,9 @@ expect_changes
 scheduler_logs | grep -q "own.example.net: no longer managed, to delete by hand in example.net at pdns" || fail "the log does not say what stays at PowerDNS"
 echo "✅ A name whose new account cannot be read is never deleted from the former one"
 
+logs="$(scheduler_logs)" || fail "the log of the scheduler cannot be read"
 for secret in "e2e cloudflare token" dnsrecords-powerdns-key ZG5zZG5zZG5zZG5zZG5zZG5zZG5zZG5zZG5zZG5zZG5z ; do
-	if scheduler_logs | grep -qF -- "$secret" ; then
+	if grep -qF -- "$secret" <<< "$logs" ; then
 		fail "a secret is in the log of the scheduler"
 	fi
 done

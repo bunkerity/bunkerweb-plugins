@@ -483,6 +483,30 @@ def test_name_changed_between_reading_and_writing(dns_server, by_hand, credentia
     assert told(read(Rfc2136(credentials), name)) == theirs
 
 
+@pytest.mark.parametrize("delegated", ["raced8", "deep.raced8"])
+@pytest.mark.parametrize("create", [[], [record("A", "192.0.2.2")], [record("CNAME", "bw.example.net")]])
+def test_address_that_a_new_delegation_needs(dns_server, by_hand, credentials, delegated, create):
+    name = "ns.deep.raced8.example.org"
+    by_hand(("add", name, 300, "A", "192.0.2.1"))
+    read(dns_server, name)
+    by_hand(("add", f"{delegated}.example.org", 300, "NS", f"{name}."))
+    found = dns_server.apply("example.org", [change(name, [record("A", "192.0.2.1")], create)])[name]
+    assert told(found) == ("provider_error", {"detail": "changed meanwhile"}, False)
+    # Without the delegation, the address shows again.
+    by_hand(("delete", f"{delegated}.example.org", "NS"))
+    assert told(read(Rfc2136(credentials), name)) == [("A", "192.0.2.1", 300)]
+
+
+def test_deletion_at_a_name_that_was_delegated(dns_server, by_hand, credentials):
+    by_hand(("add", "raced9.example.org", 300, "A", "192.0.2.1"))
+    read(dns_server, "raced9.example.org")
+    by_hand(("add", "raced9.example.org", 300, "NS", "raced9.example.org."))
+    found = dns_server.apply("example.org", [change("raced9.example.org", [record("A", "192.0.2.1")])])["raced9.example.org"]
+    assert told(found) == ("provider_error", {"detail": "changed meanwhile"}, False)
+    by_hand(("delete", "raced9.example.org", "NS"))
+    assert told(read(Rfc2136(credentials), "raced9.example.org")) == [("A", "192.0.2.1", 300)]
+
+
 # Refused, or no answer
 
 

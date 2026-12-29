@@ -56,10 +56,11 @@ itself, or that you let it take over. By default it writes nothing: it shows
 what it would do.
 
 **You may not need it.** If every name of your domain leads to the same
-BunkerWeb, a single wildcard record (`*.example.com`) does the job, with nothing
-to run and no DNS credentials to protect. This plugin is for the other cases:
-names that must not all lead to BunkerWeb, services behind the Cloudflare proxy
-next to others that are not, several domains or providers, or names that must
+BunkerWeb, a single wildcard record (`*.example.com`) does the job, plus one for
+`example.com` itself, which the wildcard does not cover. There is nothing to run
+and no DNS credentials to protect. This plugin is for the other cases: names
+that must not all lead to BunkerWeb, services behind the Cloudflare proxy next
+to others that are not, several domains or providers, or names that must
 disappear along with their service.
 
 # Table of contents
@@ -90,7 +91,7 @@ See the [plugins section](https://docs.bunkerweb.io/latest/plugins) of the Bunke
 4. In **Destination**, say where your names must lead: the public addresses of BunkerWeb, or a host name. This is the default one. **Find my public IPv4 address** asks `checkip.amazonaws.com`, `api.ipify.org`, `ifconfig.me` and `www.cloudflare.com`, only when you click it, one after the other until two of them answer, and fills in the address if these two agree. It is the one by which the web UI goes out to the Internet: check that visitors reach BunkerWeb by the same one, which is not so behind a load balancer or if the web UI runs elsewhere.
 5. If a service needs something else, open it in **Services**, which lists all the services of BunkerWeb and where their names stand. There you can choose its account, its destination, and whether it goes through Cloudflare. The same choices are in the settings of the service.
 6. Save. **Your names** then lists each name, where it leads, and what the plugin would do. Nothing is written yet: this is the preview. A name that already has records is left alone, unless you decide otherwise: see [Records that already exist](#records-that-already-exist).
-7. Once you are happy with it, choose **Apply** and save. If you changed other settings since that preview, or change some in the same save, the page first asks you to wait for the next one. The plugin makes the changes at once, then checks your names every hour and each time a setting changes.
+7. Once you are happy with it, choose **Apply** and save. If you changed other settings since that preview, or change some in the same save, the page first asks you to wait for the next one, unless that preview had nothing to propose, as in a first setup. The plugin makes the changes at once, then checks your names every hour and each time a setting changes.
 
 By default, the names go through the Cloudflare proxy if they are hosted at Cloudflare, which hides the address of BunkerWeb. At your other providers, they lead straight to BunkerWeb. If you turn off **Behind the Cloudflare proxy** in a service, visitors come straight to BunkerWeb and its address becomes public. Archives of the DNS keep it, so it stays known even if you change your mind. Behind the proxy, also turn on the [Cloudflare plugin](../cloudflare/README.md) of this repository: it gives BunkerWeb the real address of the visitors.
 
