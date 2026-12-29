@@ -29,7 +29,7 @@ status = 0
 cached_any = False
 
 # Tells the configuration which URL the cached CA came from. nginx also includes it, until it has a CA for a custom URL.
-CACHED_CA = b"ssl_client_certificate /var/cache/bunkerweb/cloudflare/aop_ca.pem;\n"
+CACHED_CA = b"ssl_trusted_certificate /var/cache/bunkerweb/cloudflare/aop_ca.pem;\n"
 PENDING_MARKER = "pending_delivery"
 
 

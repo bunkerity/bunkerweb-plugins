@@ -11,7 +11,7 @@ for deps_path in (dirname(__file__), *(join(sep, "usr", "share", "bunkerweb", *p
     if deps_path not in sys_path:
         sys_path.append(deps_path)
 
-from cloudflare import APIConnectionError, APIError, Cloudflare, DefaultHttpxClient  # type: ignore
+from cloudflare import APIConnectionError, APIError  # type: ignore
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
@@ -21,29 +21,15 @@ from common_utils import bytes_hash  # type: ignore
 from jobs import Job  # type: ignore
 from logger import setup_logger  # type: ignore
 
-from cloudflare_helpers import CF_API_DEFAULT_URL, canonical_ip, delivery_status, error_message, get_env_secret, request_type_for  # type: ignore
+from cloudflare_client import CloudflareAPI, server_names, service_token, services, setting  # type: ignore
+from cloudflare_helpers import canonical_ip, delivery_status, error_message, request_type_for  # type: ignore
 
 LOGGER = setup_logger("CLOUDFLARE.MANAGE-ORIGIN-CERTS", getenv("LOG_LEVEL", "INFO"))
-CLOUDFLARE_API_URL = getenv("CLOUDFLARE_API_URL", CF_API_DEFAULT_URL).rstrip("/")
-try:
-    CLOUDFLARE_API_TIMEOUT = float(getenv("CLOUDFLARE_API_TIMEOUT", "10"))
-except ValueError:
-    CLOUDFLARE_API_TIMEOUT = 10.0
 PENDING_MARKER = "pending_delivery"
 CERT_FILES = ("csr.pem", "private.key", "origin_cert.pem", "cert.id")
 # BunkerWeb does not send again what an instance cut off from the scheduler has missed. While an old
 # certificate waits for its revocation, every pass delivers the new one: a week gives each instance several chances.
 RETIRE_AFTER = timedelta(days=7)
-MULTISITE = getenv("MULTISITE", "no") == "yes"
-_clients = {}
-
-
-def get_client(api_token: str) -> Cloudflare:
-    if api_token not in _clients:
-        # When rate limited, the SDK would wait as long as Retry-After asks, up to a minute, twice for each service.
-        http_client = DefaultHttpxClient(event_hooks={"response": [lambda response: response.headers.pop("retry-after", None)]})
-        _clients[api_token] = Cloudflare(api_token=api_token, base_url=CLOUDFLARE_API_URL, timeout=CLOUDFLARE_API_TIMEOUT, http_client=http_client)
-    return _clients[api_token]
 
 
 def needs_renewal(files, domains, cert_type):
@@ -172,16 +158,12 @@ def revoke_due(service, token, client, cert_id, previous):
 
 
 def manage_service(service, token):
-    def setting(name, default):
-        return getenv(f"{service}_{name}", getenv(name, default))
-
-    enabled = setting("USE_CLOUDFLARE", "no") == "yes" and setting("CLOUDFLARE_MANAGE_ORIGIN_CERTS", "yes") == "yes"
+    enabled = setting(service, "USE_CLOUDFLARE", "no") == "yes" and setting(service, "CLOUDFLARE_MANAGE_ORIGIN_CERTS", "yes") == "yes"
     if enabled and not token:
         LOGGER.warning(f"No API token for {service}, skipping origin certificate management")
         return False, False
     if enabled:
-        names = getenv(f"{service}_SERVER_NAME", service) if MULTISITE else getenv("SERVER_NAME", "")
-        domains = list(dict.fromkeys((names.strip() or service).lower().split()))
+        domains = server_names(service)
         if len(domains) > 200:
             raise ValueError(f"SERVER_NAME contains {len(domains)} names. Split them into services of at most 200 names each for Origin CA.")
         for name in domains:
@@ -193,10 +175,10 @@ def manage_service(service, token):
     cert_id = files.get("cert.id", b"").decode().strip()
     registry = checked_cache_path(directory, "retired.json")
     previous = loads(registry.read_bytes()) if registry.is_file() else []
-    client = get_client(token) if token else None
+    client = API.client(token) if token else None
 
     if enabled:
-        cert_type = setting("CLOUDFLARE_ORIGIN_CERT_TYPE", "rsa")
+        cert_type = setting(service, "CLOUDFLARE_ORIGIN_CERT_TYPE", "rsa")
         active = cert_id and still_active(client, cert_id)
         changed = not active or needs_renewal(files, domains, cert_type)
     else:
@@ -219,7 +201,7 @@ def manage_service(service, token):
     new_id = None
     try:
         if enabled and changed:
-            validity = int(setting("CLOUDFLARE_ORIGIN_CERT_VALIDITY", "5475"))
+            validity = int(setting(service, "CLOUDFLARE_ORIGIN_CERT_VALIDITY", "5475"))
             created, key, csr = issue(client, domains, cert_type, validity)
             if not created or not created.id or created.id == cert_id:
                 raise ValueError("Cloudflare did not return a new origin certificate ID")
@@ -256,15 +238,15 @@ def manage_service(service, token):
 status = 0
 cached_any = False
 try:
+    API = CloudflareAPI()
+    limited = set()
     JOB = Job(LOGGER, __file__)
     if not JOB.restore_ok:
         raise RuntimeError("Cannot manage origin certificates after a failed cache restore")
-    servers = getenv("SERVER_NAME", "").split()
-    limited = set()
-    for server in servers if MULTISITE else servers[:1]:
+    for server in services():
         api_token = ""
         try:
-            api_token = get_env_secret(f"{server}_CLOUDFLARE_API_TOKEN", "CLOUDFLARE_API_TOKEN").removeprefix("Bearer ").strip()
+            api_token = service_token(server)
             if api_token in limited:
                 continue
             deliver, failed = manage_service(server, api_token)

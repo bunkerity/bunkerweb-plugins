@@ -3,6 +3,98 @@ local fake = require("spec/helpers/fake_ipmatcher")
 local helpers = require("cloudflare/cloudflare_helpers")
 
 describe("cloudflare helpers", function()
+	describe("failure", function()
+		local bw = { start_time = 123, server_name = "example.com", remote_addr = "203.0.113.1" }
+		local peer = "192.0.2.10"
+
+		it("records the peer and dates the failure even without a stream start time", function()
+			local reason = peer .. " is not trusted"
+			assert.same(
+				{ date = 123, server_name = "example.com", ip = peer, denied = true, reason = reason },
+				helpers.failure(bw, peer, reason, true, "block")
+			)
+			local before = os.time()
+			local stream = helpers.failure({ server_name = "stream.example.com" }, peer, reason, true, "block")
+			assert.is_number(stream.date)
+			assert.is_true(stream.date >= before and stream.date <= os.time())
+		end)
+
+		it("reports no denial in AOP log mode or BunkerWeb detection mode", function()
+			assert.is_false(helpers.failure(bw, peer, "no certificate", false, "block").denied)
+			assert.is_false(helpers.failure(bw, peer, "no certificate", true, "detect").denied)
+			assert.is_false(helpers.failure(bw, peer, "untrusted", true, "detect").denied)
+		end)
+	end)
+
+	describe("aop_allowed", function()
+		local state = {
+			zones = {
+				a = { name = "example.com", certificates = { "old", "new" } },
+				b = { name = "example.net", certificates = { "second" } },
+				c = { name = "example.org", certificates = { "other" } },
+			},
+			services = {
+				ready = { zones = { "a", "b" }, only = true },
+				waiting = { zones = { "a", "b" }, only = false },
+				missing = { zones = {}, only = false },
+			},
+		}
+		local failed = "FAILED:unable to verify the first certificate"
+		for _, scope in ipairs({ "global", "zone" }) do
+			it("requires a verified certificate before the first delivery in " .. scope, function()
+				assert.is_true(helpers.aop_allowed(scope, nil, "ready", "SUCCESS", "shared"))
+				assert.is_false(helpers.aop_allowed(scope, nil, "ready", failed, "old"))
+				assert.is_false(helpers.aop_allowed(scope, nil, "ready", nil, nil))
+			end)
+			for _, name in ipairs({ "ready", "waiting", "missing", "unknown" }) do
+				it("checks the certificates of " .. name .. " in " .. scope, function()
+					local function allowed(verify, cert)
+						return helpers.aop_allowed(scope, state, name, verify, cert)
+					end
+					assert.equals(scope == "global" or name ~= "ready", allowed("SUCCESS", "shared"))
+					assert.equals(scope == "global" or name ~= "ready", allowed(failed, "other"))
+					assert.is_true(allowed(failed, "old"))
+					assert.is_true(allowed(failed, "\tn e\r\nw\n"))
+					assert.is_true(allowed(failed, "second"))
+					assert.is_true(allowed("SUCCESS", "old"))
+					assert.is_false(allowed(failed, "old-more"))
+					assert.is_false(allowed("NONE", nil))
+					assert.is_false(allowed(failed, ""))
+					assert.is_false(allowed(nil, nil))
+				end)
+			end
+			it("with a custom CA, only knows the certificate of the zone of the host in " .. scope, function()
+				local known = {
+					zones = state.zones,
+					services = state.services,
+					names = {
+						["example.com"] = "a",
+						["www.example.com"] = "a",
+						["sub.example.com"] = "unmanaged",
+						["shop.example.com"] = "b",
+					},
+				}
+				local function allowed(name, cert, host)
+					return helpers.aop_allowed(scope, known, name, failed, cert, host)
+				end
+				for _, name in ipairs({ "waiting", "missing", "unknown" }) do
+					assert.is_true(allowed(name, "old", "example.com"))
+					assert.is_true(allowed(name, "old", "www.example.com"))
+					assert.is_false(allowed(name, "other", "www.example.com"))
+					assert.is_false(allowed(name, "old", "badexample.com"))
+					assert.is_false(allowed(name, "old", "com"))
+					-- A zone of its own, then one imposed by CLOUDFLARE_ZONE_ID.
+					assert.is_false(allowed(name, "old", "sub.example.com"))
+					assert.is_false(allowed(name, "old", "shop.example.com"))
+					assert.is_true(allowed(name, "second", "shop.example.com"))
+					assert.is_false(allowed(name, "old", "unknown.example.com"))
+					assert.is_false(helpers.aop_allowed(scope, state, name, failed, "old", "www.example.com"))
+					assert.is_true(helpers.aop_allowed(scope, state, name, "SUCCESS", "custom", "www.example.com"))
+				end
+			end)
+		end
+	end)
+
 	describe("parse_additional", function()
 		it("returns an empty list for nil or empty input", function()
 			assert.same({}, helpers.parse_additional(nil))

@@ -8,9 +8,10 @@ themselves.
 """
 
 from ipaddress import IPv4Address, IPv6Address, ip_network
+from json import loads
 from os import getenv
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 CF_API_DEFAULT_URL = "https://api.cloudflare.com/client/v4"
 CF_IPS_V4_DEFAULT_URL = "https://www.cloudflare.com/ips-v4/"
@@ -63,6 +64,23 @@ def parse_ban_key(key) -> Optional[str]:
     return ip or None
 
 
+def ban_record(value) -> dict:
+    """The reason, the service and the start of a ban from its Redis value, which may be the bare reason."""
+    text = value.decode("utf-8", "replace") if isinstance(value, bytes) else value if isinstance(value, str) else ""
+    try:
+        record = loads(text)
+    except ValueError:
+        record = None
+    if not isinstance(record, dict):
+        record = {"reason": text}
+    service, since = record.get("service"), record.get("date")
+    return {
+        "reason": str(record.get("reason") or ""),
+        "service": "" if service in (None, "unknown", "_") else str(service),
+        "since": int(since) if isinstance(since, (int, float)) and since > 0 else None,
+    }
+
+
 def canonical_ip(value: Optional[str]) -> Optional[IPv4Address | IPv6Address]:
     """Accept individual hosts, including the /32 and /128 forms returned by the API."""
     if not value or "%" in value:
@@ -77,6 +95,12 @@ def canonical_ip(value: Optional[str]) -> Optional[IPv4Address | IPv6Address]:
     if isinstance(address, IPv6Address) and address.ipv4_mapped:
         return address.ipv4_mapped
     return address
+
+
+def find_zone(zones: Dict[str, str], name: str) -> Optional[str]:
+    """The ID of the zone a host name belongs to: the one with the longest name it ends with."""
+    matching = [zone_id for zone_id, zone in zones.items() if f".{name}".endswith(f".{zone}")]
+    return max(matching, key=lambda zone_id: len(zones[zone_id]), default=None)
 
 
 def request_type_for(cert_type: str) -> str:

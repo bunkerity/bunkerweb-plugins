@@ -191,7 +191,7 @@ def trusted_ca(rendered, cache):
             for name, content in cache.files.items():
                 if fnmatch(name, pattern):
                     lines.extend(content.decode().splitlines())
-    return [line for line in lines if line.startswith("ssl_client_certificate ")]
+    return [line for line in lines if line.startswith("ssl_trusted_certificate ")]
 
 
 class TestDownloadJob:
@@ -244,7 +244,7 @@ class TestDownloadJob:
 
     def test_the_ca_in_use_is_that_of_the_url(self, job, monkeypatch):
         script, pem = "cf-aop-ca-download.py", (PLUGIN / "data/aop_ca.pem").read_text()
-        cached = ["ssl_client_certificate /var/cache/bunkerweb/cloudflare/aop_ca.pem;"]
+        cached = ["ssl_trusted_certificate /var/cache/bunkerweb/cloudflare/aop_ca.pem;"]
         first, new = job.url + "/first", job.url + "/new"
         monkeypatch.setenv("CLOUDFLARE_AUTHENTICATED_ORIGIN_PULLS", "yes")
         monkeypatch.setenv("CLOUDFLARE_AOP_CA_URL", first)
@@ -276,7 +276,7 @@ class TestDownloadJob:
     def test_the_default_ca_never_waits_for_a_download(self, job, monkeypatch):
         from cloudflare_helpers import CF_AOP_CA_DEFAULT_URL as url
 
-        bundled = ["ssl_client_certificate /etc/bunkerweb/plugins/cloudflare/data/aop_ca.pem;"]
+        bundled = ["ssl_trusted_certificate /etc/bunkerweb/plugins/cloudflare/data/aop_ca.pem;"]
         assert trusted_ca(render_aop(url, job.cache), job.cache) == bundled
         # As after a switch back from a custom CA.
         job.cache.cache_file("aop_ca.pem", b"custom")
@@ -297,7 +297,7 @@ class TestDownloadJob:
         # It is not a download that could wait for a week.
         job.cache.fresh = True
         assert job.run("cf-aop-ca-download.py") == 1
-        assert trusted_ca(rendered, job.cache) == ["ssl_client_certificate /var/cache/bunkerweb/cloudflare/aop_ca.pem;"]
+        assert trusted_ca(rendered, job.cache) == ["ssl_trusted_certificate /var/cache/bunkerweb/cloudflare/aop_ca.pem;"]
         assert job.cache.files["aop_ca.pem"].endswith(b"\n\n")
 
     def test_a_failed_download_keeps_the_ca_of_1_14(self, job, monkeypatch):
@@ -312,7 +312,7 @@ class TestDownloadJob:
         from cloudflare_helpers import CF_AOP_CA_DEFAULT_URL as url
 
         job.cache.cache_file(f"aop_ca-{sha256(url.encode()).hexdigest()}.conf", b"")
-        assert trusted_ca(render_aop(url, job.cache), job.cache) == ["ssl_client_certificate /etc/bunkerweb/plugins/cloudflare/data/aop_ca.pem;"]
+        assert trusted_ca(render_aop(url, job.cache), job.cache) == ["ssl_trusted_certificate /etc/bunkerweb/plugins/cloudflare/data/aop_ca.pem;"]
 
     def test_an_interrupted_switch_never_trusts_the_former_ca(self, job, monkeypatch):
         first, new = job.url + "/first", job.url + "/new"
@@ -331,7 +331,7 @@ class TestDownloadJob:
         from cloudflare_helpers import CF_AOP_CA_DEFAULT_URL
 
         url = job.url + path if path else CF_AOP_CA_DEFAULT_URL
-        cached = ["ssl_client_certificate /var/cache/bunkerweb/cloudflare/aop_ca.pem;"]
+        cached = ["ssl_trusted_certificate /var/cache/bunkerweb/cloudflare/aop_ca.pem;"]
         job.cache.fresh = True
         job.cache.cache_file("aop_ca.pem", b"from 1.14")
         rendered = render_aop(url, job.cache)
