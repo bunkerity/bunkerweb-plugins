@@ -15,6 +15,11 @@ updates:
     commit-message:
       prefix: "deps/gha"
     target-branch: "dev"
+    groups:
+      # CodeQL fails when init and analyze are not at the same version.
+      codeql-action:
+        patterns:
+          - "github/codeql-action/*"
 
   # npm (Prettier tooling)
   - package-ecosystem: "npm"
