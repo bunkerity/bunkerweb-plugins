@@ -15,6 +15,7 @@ body:
         - clamav
         - coraza
         - discord
+        - dnsrecords
         - slack
         - virustotal
         - webhook

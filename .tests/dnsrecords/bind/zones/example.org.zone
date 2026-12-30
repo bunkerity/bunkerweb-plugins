@@ -1,0 +1,22 @@
+$TTL 300
+@           SOA   ns1 hostmaster 1 3600 600 86400 60
+@           NS    ns1
+@           A     192.0.2.10
+@           MX    10 mail
+@           TXT   "v=spf1 mx -all"
+ns1         A     192.0.2.53
+mail        A     192.0.2.25
+; Names that already exist, for the tests that need one.
+foreign     A     192.0.2.80
+pair        A     192.0.2.81
+pair        A     192.0.2.82
+alias       CNAME foreign
+shared      A     192.0.2.83
+shared      TXT   "kept"
+; An alias cannot live next to these. The mail goes to a name that the e2e test removes from BunkerWeb.
+staff       RP    hostmaster .
+staff       MX    10 mail.example.net.
+; Every name under wild answers, whether it exists or not.
+*.wild      A     192.0.2.99
+; Another server is in charge of what is under elsewhere.
+elsewhere   NS    ns1.example.net.

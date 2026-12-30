@@ -1,0 +1,5 @@
+$TTL 300
+@           SOA   ns1 hostmaster 1 3600 600 86400 60
+@           NS    ns1
+ns1         A     192.0.2.53
+foreign     A     192.0.2.80

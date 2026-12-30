@@ -1,0 +1,14 @@
+$TTL 3600
+$ORIGIN example.net.
+@       IN SOA  ns1 hostmaster 1 3600 600 604800 300
+@       IN NS   ns1
+@       IN TXT  "v=spf1 -all"
+ns1     IN A    192.0.2.53
+; What the plugin must leave alone.
+other   IN A    203.0.113.7
+mail    IN TXT  "hello"
+www     IN CNAME other
+two     1800 IN A 203.0.113.7
+two     1800 IN A 203.0.113.8
+; Another server answers for what is below.
+lab     IN NS   ns1.example.org.

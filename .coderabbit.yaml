@@ -20,7 +20,7 @@ reviews:
   high_level_summary: true
   high_level_summary_in_walkthrough: true
   high_level_summary_instructions: |
-    Summarise the PR by plugin (`clamav`, `coraza`, `discord`, `slack`, `virustotal`, `webhook`) and by shared area (`.tests`, `.github`, `misc`, repo root).
+    Summarise the PR by plugin (`clamav`, `coraza`, `discord`, `dnsrecords`, `slack`, `virustotal`, `webhook`) and by shared area (`.tests`, `.github`, `misc`, repo root).
     For Coraza, distinguish changes to `coraza.lua` (the OpenResty client) from changes to `coraza/api/**` (the standalone Go HTTP service shipped as `bunkerity/bunkerweb-coraza`).
     Always call out: security impact, user-visible behaviour changes, `plugin.json` schema changes, `COMPATIBILITY.json` updates, plugin version bumps, packaging or deployment impact, and whether documentation/tests were updated.
     Flag any drift between the per-plugin version in `plugin.json` and the collection version tracked in `COMPATIBILITY.json` / the README badge.
