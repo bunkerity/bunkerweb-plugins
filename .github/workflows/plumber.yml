@@ -21,7 +21,7 @@ jobs:
           sparse-checkout: .github
           persist-credentials: false
       - name: Run Plumber
-        uses: getplumber/plumber@6452d3d9c12dfa4aecaecde6bc6c528eea3b21a5 # v0.4.55
+        uses: getplumber/plumber@f2818a49b87f65b0b8f73c6bd5d255a4ac6f194d # v0.7.40
         with:
           verify-attestation: true
           config-file: .github/plumber/plumber.yaml
